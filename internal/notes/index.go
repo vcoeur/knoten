@@ -72,9 +72,10 @@ func readContent(content Content) *reading {
 	return result
 }
 
+// countWords splits a folded text as SQLite does: in Hindi or Tamil, for example, a word also ends at a vowel sign.
 func countWords(text string) (total, different int) {
 	words := map[string]struct{}{}
-	for word := range strings.FieldsFuncSeq(text, func(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicode.M, unicode.Co) }) {
+	for word := range strings.FieldsFuncSeq(text, func(r rune) bool { return !isWordRune(r) }) {
 		words[word] = struct{}{}
 		total++
 	}

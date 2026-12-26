@@ -24,7 +24,7 @@ var (
 	// ErrConflict means that the note has changed since the revision that an edit started from.
 	// The error is a *ConflictError, which holds the current note.
 	ErrConflict = errors.New("the note has changed since the revision that this edit started from")
-	// ErrTitleTaken means that another live note has the title.
+	// ErrTitleTaken means that another live note has the title. The error is a *TitleTakenError, which names that note.
 	ErrTitleTaken = errors.New("another note has this title")
 	// ErrInTrash means that the note must be restored before it can be changed.
 	ErrInTrash = errors.New("the note is in the trash")
@@ -46,6 +46,20 @@ func (e *ConflictError) Error() string {
 
 // Unwrap makes errors.Is(err, ErrConflict) true.
 func (e *ConflictError) Unwrap() error { return ErrConflict }
+
+// TitleTakenError refuses a title that another live note has. It matches ErrTitleTaken.
+type TitleTakenError struct {
+	Title string
+	// HolderID is the note that has the title. The viewer may see it: see Notebook.Create.
+	HolderID string
+}
+
+func (e *TitleTakenError) Error() string {
+	return fmt.Sprintf("%v: %q is the title of note %s", ErrTitleTaken, e.Title, e.HolderID)
+}
+
+// Unwrap makes errors.Is(err, ErrTitleTaken) true.
+func (e *TitleTakenError) Unwrap() error { return ErrTitleTaken }
 
 // Content is what the user writes in a note.
 type Content struct {

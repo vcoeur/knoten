@@ -218,3 +218,46 @@ func TestASaveDuringARebuild(t *testing.T) {
 		}
 	}
 }
+
+// The limits on words are only worth something if words are counted as SQLite will split them.
+func TestWordsAreCountedAsSearchSplitsThem(t *testing.T) {
+	notebook := newNotebook(t)
+	for name, body := range map[string]string{
+		"Latin": "C'est l'été, e\u0301té! x_y a-b 1.5", "Hindi": "हिन्दी में लिखी भाषा और भाषा", "Tamil": "தமிழ் மொழியில் எழுதிய சொற்கள்",
+		"vowel signs alone": strings.Repeat("a\u093e", 50), "Chinese": "中文 笔记", "Thai": "ภาษาไทย",
+	} {
+		createNote(t, notebook, name, body)
+		var total, different int
+		err := notebook.store.Write(t.Context(), func(transaction *sql.Tx) error {
+			if _, err := transaction.ExecContext(t.Context(), `CREATE VIRTUAL TABLE temp.places USING fts5vocab(main, search_owner, instance)`); err != nil {
+				return err
+			}
+			err := transaction.QueryRowContext(t.Context(), `SELECT count(*), count(DISTINCT term) FROM temp.places
+				WHERE col = 'body' AND doc = (SELECT number FROM notes WHERE title = ?)`, name).Scan(&total, &different)
+			if err != nil {
+				return err
+			}
+			_, err = transaction.ExecContext(t.Context(), `DROP TABLE temp.places`)
+			return err
+		})
+		must(t, 0, err)
+		if gotTotal, gotDifferent := countWords(fold(body)); gotTotal != total || gotDifferent != different {
+			t.Errorf("%s: counted %d words, %d of them different, but search has %d and %d", name, gotTotal, gotDifferent, total, different)
+		}
+	}
+	_, err := notebook.Create(t.Context(), Owner(), Content{Title: "Too many", Body: strings.Repeat("a\u093e", MaxTotalWords+1)}, false)
+	requireError(t, "too many words that end with a vowel sign", err, ErrTooLong)
+}
+
+// Agents have their own search table, so that hidden notes use none of the time and memory of an agent's search.
+func TestAgentsSearchTheirOwnTable(t *testing.T) {
+	notebook := newNotebook(t)
+	createNote(t, notebook, "Visible", "alpha")
+	executeSQL(t, notebook, `DELETE FROM search_owner`)
+	if found := search(t, notebook, Agent("robot", ReadAccess), "alpha"); len(found) != 1 {
+		t.Errorf("an agent finds %q: it does not search its own table", found)
+	}
+	if found := search(t, notebook, Owner(), "alpha"); len(found) != 0 {
+		t.Errorf("the owner finds %q: this test proves nothing", found)
+	}
+}

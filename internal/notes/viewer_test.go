@@ -52,6 +52,15 @@ var steps = []step{
 	{"Resolve", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Resolve(ctx, v, "shared alias")
 	}},
+	{"ResolveTrashed", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.ResolveTrashed(ctx, v, "hidden in TRASH")
+	}},
+	{"ResolveTrashed", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.ResolveTrashed(ctx, v, "trashed")
+	}},
+	{"CloseTitles", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.CloseTitles(ctx, v, "secret plans")
+	}},
 	{"EqualTitles", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.EqualTitles(ctx, v) }},
 	{"List", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.List(ctx, v, Filter{}, Page{Limit: 2})
@@ -89,6 +98,7 @@ var steps = []step{
 	{"UnresolvedLinks", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.UnresolvedLinks(ctx, v)
 	}},
+	{"Kinds", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.Kinds(ctx, v) }},
 	{"Tags", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.Tags(ctx, v) }},
 	{"Revisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Revisions(ctx, v, e.visible.ID)
@@ -156,6 +166,9 @@ var steps = []step{
 		return n.Import(ctx, v, Imported{ID: "00000000-0000-4000-8000-000000000001", Created: time.UnixMilli(1), Updated: time.UnixMilli(2),
 			Content: Content{Title: "Secret plan"}})
 	}},
+	{"CheckImport", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.CheckImport(ctx, v, Imported{ID: e.hidden.ID, Created: time.UnixMilli(1), Updated: time.UnixMilli(2), Content: Content{Title: "Secret plan"}})
+	}},
 	{"Purge", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return nil, n.Purge(ctx, v, e.hiddenInTrash.ID, e.hiddenInTrash.RevisionID)
 	}},
@@ -204,8 +217,9 @@ var steps = []step{
 
 // Functions and methods that need no viewer, because they give access to no notes by themselves.
 var withoutNotes = map[string]bool{
-	"New": true, "Owner": true, "Agent": true, "IsAgentName": true, "ParseProperties": true, "Properties.String": true, "Properties.MarshalJSON": true,
+	"New": true, "Owner": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "ParseProperties": true, "Properties.String": true, "Properties.MarshalJSON": true,
 	"Properties.UnmarshalJSON": true, "Note.InTrash": true, "ConflictError.Error": true, "ConflictError.Unwrap": true,
+	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true,
 }
 
 func TestEveryExportedCallIsCovered(t *testing.T) {
@@ -344,7 +358,7 @@ func TestOwnersSeeHiddenNotes(t *testing.T) {
 		}
 	}
 	// TestAgentTakesTheTitleOfAHiddenNote covers EqualTitles: the owner cannot make two notes with one title here.
-	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles"}
+	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport"}
 	for _, asked := range steps {
 		if !differs[asked.method] && !slices.Contains(same, asked.method) {
 			t.Errorf("%s: the owner's answers do not depend on the hidden notes, so the test for agents proves nothing", asked.method)
@@ -372,7 +386,7 @@ func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
 	needs := map[string]role{"Append": agentAppending, "Create": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
-		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner}
+		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {
 		viewer := Agent("robot", access)
 		for _, asked := range steps {

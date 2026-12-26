@@ -1,0 +1,215 @@
+# Commands of knoten, Go version
+
+One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema --json` describes everything on this page for programs.
+
+## Start
+
+```bash
+knoten init                                  # Creates an encrypted database and its key
+knoten create "Tree" --body "Needs [[Water]]. #garden"
+knoten read "Tree"
+knoten search "gard"
+```
+
+**Copy the key file to another device.** Without the key, the notes and their backups are lost.
+
+| Command | What it does |
+|---|---|
+| `knoten init` | Creates the database, and a key if there is none. `--plain` creates it without encryption. No other command creates a database, except `backup restore` |
+| `knoten status` | Shows which database is used, by whom, and how many notes it has |
+| `knoten version` | Shows the version |
+| `knoten schema` | Lists the commands. With `--json`, also flags, errors, limits and environment variables |
+
+## Where things are
+
+| What | Order in which knoten looks for it |
+|---|---|
+| Database | `--database PATH`, `KNOTEN_DATABASE`, then `knoten.db` in the data folder of the system: `~/.local/share/knoten/` on Linux, `~/Library/Application Support/knoten/` on macOS, `%LOCALAPPDATA%\knoten\` on Windows |
+| Key | `KNOTEN_KEY`, which holds the key itself, then the file named by `--key-file PATH` or `KNOTEN_KEY_FILE`, then `knoten.key` in the settings folder of the system: `~/.config/knoten/` on Linux, `~/Library/Application Support/knoten/` on macOS, `%APPDATA%\knoten\` on Windows |
+
+The key file must be an ordinary file, not a pipe. The key is only looked for if the database is encrypted. It is never printed, and it cannot be given as an argument, because other programs can see arguments. There is no settings file.
+
+## Naming a note
+
+A note is named by its id, its exact title or one of its aliases. Case does not count. knoten never guesses, because a wrong guess would change the wrong note. If it finds nothing, it lists close titles, and says if the note is in the trash.
+
+Put `--` before a title or a text that starts with a dash, and flags before that: `knoten read --json -- "-1 degree"`.
+
+`restore` and `purge` look in the trash. If several notes there have the title, they list the ids.
+
+## Read
+
+| Command | What it shows |
+|---|---|
+| `knoten read NOTE` | A note, with its revision |
+| `knoten list` | Notes, the last changed first |
+| `knoten search QUERY` | Notes with every word. [The README](README.md#search) describes the rules |
+| `knoten links NOTE` | The links in a note, and where they lead |
+| `knoten backlinks NOTE` | The notes that link to it |
+| `knoten graph NOTE` | The notes around it, and every link between them. `--depth` is 1, up to 5. `--direction` is `both`, `out` or `in` |
+| `knoten unresolved` | Links that lead to no note |
+| `knoten tags`, `knoten kinds` | What is in use, and how often |
+| `knoten duplicates` | Notes that share a title |
+
+`list` and `search` take `--kind` and `--tag`. They and `trash` and `inbox list` take `--limit` (50, up to 500) and `--offset`.
+
+Text for people never contains control characters from notes: they are shown as `�`. Use `--json` to get a text exactly.
+
+## Write
+
+| Command | What it does |
+|---|---|
+| `knoten create TITLE` | Creates a note: `--body-file`, `--body`, `--kind`, `--alias`, `--set-property`, `--set-property-json`, `--properties-file`, `--hidden` |
+| `knoten edit NOTE` | Opens the text in your editor (`VISUAL`, then `EDITOR`) |
+| `knoten edit NOTE --from REVISION` | Changes what the flags say: those of `create` without `--hidden`, and `--title`, `--no-aliases`, `--unset-property`. `--alias` replaces all aliases |
+| `knoten append NOTE` | Adds a text at the end, on a new line |
+| `knoten rename NOTE TITLE` | Changes the title. The old one becomes an alias, so links keep working |
+| `knoten delete NOTE` | Moves a note to the trash |
+| `knoten trash` | Lists the trash |
+| `knoten restore NOTE` | Takes a note out of the trash. `--title` gives it another title |
+| `knoten purge NOTE` | Removes a note in the trash for good, with its history |
+| `knoten hide NOTE`, `knoten unhide NOTE` | Hides a note from agents, or lets them see it again. To read a note yourself, use `knoten read` |
+
+**Texts** come from `--body-file PATH`, from standard input with `--body-file -`, or from `--body TEXT`. They are kept byte for byte. A file is safer, because a shell changes some characters.
+
+**No change is lost.** `edit` needs the revision that you read. If someone has changed the note since, nothing is saved, and the error gives the current revision. The other commands that change a note take `--from` too, but do not need it.
+
+**Texts are kept.** If a command fails after it has read a text from standard input, a pipe or your editor, it keeps the text in a new file and names it. A text from an ordinary file or from `--body` is still where it was. After a conflict, the error names a file with your text in these cases too. These files are in folders called `knoten-text-…` in the temporary folder of the system, which it empties from time to time. **They are not encrypted**, so delete them when you no longer need them. If this file cannot be written either, for example on a full disk, the error says so, and a text from standard input or a pipe is lost. Values of properties are not kept.
+
+**In the editor**, Ctrl+C is for the editor and does not stop knoten. If you close the window, knoten saves what the editor has written, or keeps the file. If the text comes back unchanged, knoten says so and keeps the file, which is not encrypted, because some editors return before you have finished. Tell those to wait, for example with `EDITOR="code --wait"`.
+
+**Many at once.** `knoten create --batch FILE` and `knoten edit --batch FILE` read a JSON list. An item that fails does not stop the others, and each one is reported.
+
+```json
+[{"title": "Tree", "kind": "topic", "body": "...", "aliases": ["Trees"], "properties": {"height": 12}, "hidden": false}]
+```
+
+```json
+[{"note": "Tree", "from": "REVISION", "title": "...", "kind": "...", "body": "...", "aliases": [], "properties": {},
+  "set_properties": {"height": 13}, "unset_properties": ["width"], "hidden": true}]
+```
+
+A field that is left out stays as it is. `properties` replaces them all. A field given twice is refused, also with other capital letters. Only the first few items that name a missing note get `close_titles`.
+
+## History
+
+| Command | What it does |
+|---|---|
+| `knoten history NOTE` | Lists the revisions |
+| `knoten history show REVISION` | Shows the note as it was |
+| `knoten revert NOTE REVISION` | Brings back an earlier content, as a new revision |
+
+For a note with the title "show", write `knoten history -- show`.
+
+## Files
+
+| Command | What it does |
+|---|---|
+| `knoten upload FILE` | Stores a file, and shows the link to write in a note |
+| `knoten download HASH` | Saves it under its own name, or at `--output PATH`. It never replaces a file, and the file has its name only once it is complete |
+| `knoten attachments clean` | Removes the files that no note and no revision uses, if they were uploaded more than a day ago |
+
+## Capture
+
+| Command | What it does |
+|---|---|
+| `knoten inbox add TEXT` | Makes a note of the kind `fleeting` with the tag `#inbox` from a text, a file or a web address |
+| `knoten inbox list` | Lists them. A note leaves this list when you change its kind or remove the tag |
+
+A file is recognised because it exists, and a web address by `http://` or `https://`. `--as-text`, `--as-file` and `--as-url` decide it, and `--body-file` gives a longer text. A web address is only written down: nothing is downloaded.
+
+## Safety
+
+| Command | What it does |
+|---|---|
+| `knoten backup PATH` | Writes a complete, checked copy, also while other programs write |
+| `knoten backup restore PATH` | Replaces the database by a backup. [The README](README.md#restoring-a-backup) describes what stays. It says if the restored database has no key, if only the replaced one had none, or if the replaced one does not open with this key |
+| `knoten check` | Reads everything and reports damage. The exit code is 2 if there is any |
+| `knoten repair` | Builds search, links and tags again |
+| `knoten compact` | Gives free space back to the disk |
+
+`purge`, `backup restore` and `attachments clean` ask first. Without a terminal, or with `--json`, they need `--yes`.
+
+## Markdown files
+
+[Notes as Markdown files](markdown.md) describes the files, and what an import keeps and changes.
+
+| Command | What it does |
+|---|---|
+| `knoten export FOLDER` | Writes the notes as Markdown files, or brings an earlier export up to date. `--include-hidden` adds the hidden notes. `--watch` keeps the folder up to date until Ctrl+C |
+| `knoten import FOLDER` | Adds the notes of an export, of a vault of the Python version or of any folder of Markdown files. `--dry-run` only reports what would happen |
+
+**The files are not encrypted.** A file that someone else wrote or changed is never replaced. The exit code of an export is 1 if the folder is not as it should be, for example because of such a file.
+
+`knoten import` never changes the folder, and never replaces a note. Start with `--dry-run`. The report has the summary first, then what to look at, up to 10 of each kind, and then only the number of the expected changes. `--report PATH` writes all of it to a new file, and `--json` prints all of it. The exit code is 1 if anything could not be read or stored, or is there already with another content or another id, or if a private note of the Python version was not found: the other notes are imported. A dry run finds the same, except for what changes until the import.
+
+For a vault of the Python version, `knoten import` looks for its index. If it does not find it, the report starts with a warning. Give its place with `--python-index PATH` then, before the first real import, because the ids of the notes depend on it, and so does what agents can read. An index that does not fit the folder is refused, and the message says what to do if you changed many texts by hand. `--skip-trash` leaves out the deleted notes.
+
+With `--json`, `knoten export --watch` prints **one document on each line**: the report of the first export, and of each one that changed something. An error that may pass is a line with `error`. The last line after Ctrl+C is `{"stopped":true}`, and the exit code is 0.
+
+## Agents
+
+`knoten skill install` copies instructions for agents to `~/.config/agents/skills/knoten/`. `--project`, `--claude` and `--dest FOLDER` choose another place, and `--force` replaces a skill that is there. The Python version uses the same places. `knoten skill status` shows what is installed.
+
+| Setting | Effect |
+|---|---|
+| `KNOTEN_AGENT` or `--agent NAME` | Every command runs as this agent: it does not see hidden notes, and the history tells the owner what it changed |
+| `KNOTEN_AGENT_ACCESS` or `--access` | `read`, `append` or `write`, which is the usual one |
+
+A flag can lower what the environment gives, never raise it, and nothing turns an agent back into the owner. Only the owner can use `init`, `hide`, `unhide`, `purge`, `attachments clean`, `backup`, `backup restore`, `check`, `repair`, `compact` and `import`, and `--include-hidden` of `export`. An `export` of an agent has only the notes that this agent can see.
+
+**This is a rule of good conduct, not protection.** A program that runs as you can read the key, and then every note.
+
+## Output for programs
+
+Every command takes `--json`, and then prints one JSON document on standard output. Only `export --watch` prints several.
+
+- Names are in `snake_case`. Dates are in RFC 3339, in UTC, with milliseconds.
+- A list is `{"data": [...], "total": n}`. `total` counts all pages.
+- A change answers with the note, without its text, its `revision`, and `changed`. That is `false` if the note was already like that, so nothing was saved.
+- `id` is always a note, and `revision` a revision, also in `history` and `history show`.
+- An error is `{"error": "<kind>", "message": "...", "code": n}`, sometimes with more fields. Decide by `error`: messages can change.
+- `text_file` in an error is a file that holds the text of the note that you gave, and nothing else. It is only there if there is such a file: see [Write](#write).
+- `batch_file` is a file that holds what you gave for `--batch` and that could not be read or used, as JSON: the whole list, or one item. It is only there if the batch did not come from an ordinary file. It is never the text of a note.
+- `text_is_cut` means that what you gave was too long, and only its start is in the file.
+- `key_changed` of `backup restore` is `true` if the replaced database had no key and the backup has one, and `false` if both have the same key or none, or if nothing was replaced. It is `null` if the replaced database does not open with the key of the backup. That is so for every restore between two different keys, and for one of a backup without a key over a database with one: a database with a damaged start looks the same.
+- `knoten schema --json` lists these fields of errors in `error_fields`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | It worked |
+| 1 | The request must be corrected. For a batch: at least one item failed |
+| 2 | Something is wrong with the system, the database, or the command was stopped |
+
+A shell shows another code if the program is killed by a signal, for example 141 when `head` closes the pipe.
+
+| Error | Code | Meaning |
+|---|---|---|
+| `usage` | 1 | The command line or an environment variable is wrong |
+| `not_found` | 1 | There is no such note, revision or attachment. `close_titles` can help, and `in_trash` lists notes with this name in the trash |
+| `ambiguous` | 1 | Several notes in the trash have this name: see `candidates` |
+| `conflict` | 1 | The note has changed since `--from`: see `current_revision` and `text_file` |
+| `title_taken` | 1 | Another note has this title: see `taken_by`, its id |
+| `in_trash`, `not_in_trash` | 1 | The note must be restored first, or is not in the trash |
+| `over_limit` | 1 | A note or a name is larger than allowed |
+| `invalid` | 1 | A title, a kind, a text, properties or a file name cannot be used |
+| `forbidden` | 1 | This agent may not do that |
+| `confirmation_needed` | 1 | The command needs `--yes` |
+| `unavailable` | 1 | A command of the Python version that this one does not have |
+| `no_database` | 1 | There is no database at this place |
+| `not_a_database` | 1 | The file is not a knoten database |
+| `key` | 1 | The key is missing, wrong or badly protected |
+| `exists` | 1 | The file is already there, and knoten does not replace it |
+| `file` | 1 | A file or a folder cannot be read or written |
+| `newer_version` | 2 | A newer version of knoten has changed the database |
+| `restore_interrupted` | 2 | A restore was stopped halfway. The message says how to go on |
+| `in_use` | 2 | Another program uses the database, the folder of an export or the Python index. Try again in a moment |
+| `damaged` | 2 | The database or an attachment is damaged |
+| `stopped` | 2 | The command was stopped, for example with Ctrl+C |
+| `system` | 2 | Anything else |
+
+After `stopped` or `system`, look before you repeat a command that adds something: the change may have been saved.
+
+## Not in this version
+
+The commands `sync`, `verify`, `reindex`, `reset`, `path`, `config`, `mcp`, `similar`, `citekeys` and `reference` of the Python version are left out, and each says what to use instead, if there is something.

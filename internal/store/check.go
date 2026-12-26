@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/ncruces/go-sqlite3"
 )
 
-// ErrDamaged means that Check found the database damaged.
+// ErrDamaged means that a part of the database that was read, or that Check looked at, is damaged.
 var ErrDamaged = errors.New("the database is damaged")
 
 // Check reads the whole database and returns ErrDamaged, with details, if anything is wrong with
@@ -22,13 +20,9 @@ func (s *Store) Check(ctx context.Context) error {
 		return fmt.Errorf("check the database: %w", err)
 	}
 	defer database.Close()
-	err = inTransaction(ctx, database, &sql.TxOptions{ReadOnly: true}, func(transaction *sql.Tx) error {
+	return inTransaction(ctx, database, &sql.TxOptions{ReadOnly: true}, func(transaction *sql.Tx) error {
 		return errors.Join(checkStructure(ctx, transaction), checkForeignKeys(ctx, transaction))
 	})
-	if errors.Is(err, sqlite3.IOERR_DATA) || errors.Is(err, sqlite3.CORRUPT) || errors.Is(err, sqlite3.NOTADB) {
-		return fmt.Errorf("%w: %w", ErrDamaged, err)
-	}
-	return err
 }
 
 func checkStructure(ctx context.Context, transaction *sql.Tx) error {

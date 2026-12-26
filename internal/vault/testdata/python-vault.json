@@ -1,0 +1,433 @@
+{
+ "files": {
+  ".attachments/33af2e3436504788a0d9f03aba87615e.png": "iVBORw0KGgogaW52ZW50ZWQgcGljdHVyZSAA/w==",
+  ".attachments/a806952a60154eb1be9996e73bd04e18.txt": "aW52ZW50ZWQgdGV4dAo=",
+  ".trash/note/! Deleted.262774c0-73ba-4bf1-b399-5cce86762f76.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogRGVsZXRlZApyZWFzb246IHRlc3QKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MTBaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NToxMFoiCi0tLQoKVGhlIGZpcnN0IGRlbGV0ZWQgbm90ZS4K",
+  ".trash/note/- Deleted too.f3b2bdc1-98e0-4f82-94d4-1426804f138e.md": "LS0tCmtpbmQ6IGZsZWV0aW5nCmZhbWlseTogZmxlZXRpbmcKdGl0bGU6IERlbGV0ZWQgdG9vCmNyZWF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjExWiIKdXBkYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MTFaIgotLS0KCkFub3RoZXIgZGVsZXRlZCBub3RlLgo=",
+  "entity/$ Example Corp.md": "LS0tCmtpbmQ6IG9yZ2FuaXphdGlvbgpmYW1pbHk6IG9yZ2FuaXphdGlvbgp0aXRsZTogRXhhbXBsZSBDb3JwCmNyZWF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjA2WiIKdXBkYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDZaIgotLS0KCk1ha2VzIFtbJSBFeGFtcGxlIEVuZ2luZV1dLgo=",
+  "entity/% Example Engine.md": "LS0tCmtpbmQ6IGVudGl0eQpmYW1pbHk6IGVudGl0eQp0aXRsZTogRXhhbXBsZSBFbmdpbmUKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDZaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowNloiCi0tLQoKQSBtYWNoaW5lLiAjbWFjaGluZQo=",
+  "entity/& Computation.md": "LS0tCmtpbmQ6IHRvcGljCmZhbWlseTogdG9waWMKdGl0bGU6IENvbXB1dGF0aW9uCmNyZWF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjA3WiIKdXBkYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDdaIgotLS0KClNlZSBbW0tleTIwMjY9IEEgQm9va11dIGFuZCBbW21pc3Npbmcgbm90ZV1dLgo=",
+  "entity/@ Ada Example.md": "LS0tCmtpbmQ6IHBlcnNvbgpmYW1pbHk6IHBlcnNvbgp0aXRsZTogQWRhIEV4YW1wbGUKYm9ybjogMTgxNQphY3RpdmU6IGZhbHNlCmNyZWF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjA2WiIKdXBkYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDZaIgotLS0KCkVuZ2luZWVyIGF0IFtbJCBFeGFtcGxlIENvcnBdXS4K",
+  "files/2026-04-15+ Raw data.txt.md": "LS0tCmtpbmQ6IGZpbGUKZmFtaWx5OiBmaWxlCnRpdGxlOiBSYXcgZGF0YS50eHQKc291cmNlOiAyMDI2LTA0LTE1CmF0dGFjaG1lbnQ6IGE4MDY5NTJhNjAxNTRlYjFiZTk5OTZlNzNiZDA0ZTE4LnR4dApjcmVhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowOVoiCnVwZGF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjA5WiIKLS0tCgoK",
+  "files/Key2026+ A map.png.md": "LS0tCmtpbmQ6IGZpbGUKZmFtaWx5OiBmaWxlCnRpdGxlOiBBIG1hcC5wbmcKc291cmNlOiBLZXkyMDI2CmF0dGFjaG1lbnQ6IDMzYWYyZTM0MzY1MDQ3ODhhMGQ5ZjAzYWJhODc2MTVlLnBuZwpjcmVhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowOVoiCnVwZGF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjA5WiIKLS0tCgoK",
+  "journal/2026-04/2026-04-15 A journal entry.md": "LS0tCmtpbmQ6IGpvdXJuYWwKZmFtaWx5OiBqb3VybmFsCnRpdGxlOiBBIGpvdXJuYWwgZW50cnkKc291cmNlOiAyMDI2LTA0LTE1CmNyZWF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjA3WiIKdXBkYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDdaIgotLS0KCldyb3RlIFtbISBBIHRob3VnaHRdXS4KV2l0aCB0d28ga2luZHMgb2YgbGluZSBlbmRzLgo=",
+  "journal/2026-04/2026-04-15.md": "LS0tCmtpbmQ6IGRheQpmYW1pbHk6IGRheQp0aXRsZTogMjAyNi0wNC0xNQpzb3VyY2U6IDIwMjYtMDQtMTUKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDdaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowN1oiCi0tLQoKQW5jaG9yIG9mIHRoZSBkYXkuCg==",
+  "literature/Key2026. One idea.md": "LS0tCmtpbmQ6IGxpdGVyYXR1cmUKZmFtaWx5OiBsaXRlcmF0dXJlCnRpdGxlOiBPbmUgaWRlYQpzb3VyY2U6IEtleTIwMjYKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDdaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowN1oiCi0tLQoKRnJvbSBbW0tleTIwMjY9IEEgQm9va3x0aGUgYm9va11dIGFuZCBbW0AgQWRhIEV4YW1wbGUjTGlmZV1dLgo=",
+  "literature/Key2026= A Book.md": "LS0tCmtpbmQ6IGJvb2sKZmFtaWx5OiByZWZlcmVuY2UKdGl0bGU6IEEgQm9vawpzb3VyY2U6IEtleTIwMjYKeWVhcjogMjAyNgpwcmljZTogMTIuNQp2ZXJzaW9uOiAxLjEwCmRvaTogMTAuMTIzNC9leGFtcGxlCmF1dGhvcnM6IFsiW1tAIEFkYSBFeGFtcGxlXV0iLCAiU29tZW9uZSwgRWxzZSJdCmVtcHR5OiAKbm90aGluZzogW10KbmVzdGVkOiAieydhJzogWzEsIDJdfSIKcXVvdGU6ICJTaGUgc2FpZCBcInllc1wiOiBcXG8vICMgcmVhbGx5Igp1cmw6ICJodHRwczovL2V4YW1wbGUub3JnLyN0b3AiCnppcDogMDEyMzQKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDdaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowN1oiCi0tLQoKVGhlIGFuY2hvci4K",
+  "note/! A thought.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogQSB0aG91Z2h0CmNyZWF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjA4WiIKdXBkYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDhaIgotLS0KCi0tLQpUaGlzIGJvZHkgc3RhcnRzIHdpdGggYSBsaW5lLgotLS0KCgoKSXQgaGFzIGVtcHR5IGxpbmVzLgo=",
+  "note/! Deleted.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogRGVsZXRlZApjcmVhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NToxMVoiCnVwZGF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjExWiIKLS0tCgpBIGxpdmUgbm90ZSB3aXRoIHRoZSB0aXRsZSBvZiBhIGRlbGV0ZWQgb25lLgo=",
+  "note/! Empty.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogRW1wdHkKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDlaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowOVoiCi0tLQoKCg==",
+  "note/! Links to a placeholder.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogTGlua3MgdG8gYSBwbGFjZWhvbGRlcgpjcmVhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NToxMloiCnVwZGF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjEyWiIKLS0tCgpTZWUgW1shIE5vdCByZWFkYWJsZV1dLgo=",
+  "note/! New name.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogTmV3IG5hbWUKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDlaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NToxMFoiCi0tLQoKVGhpcyBub3RlIHdhcyByZW5hbWVkLgo=",
+  "note/! Not readable.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogTm90IHJlYWRhYmxlCmNyZWF0ZWQ6ICIyMDI2LTAxLTAyVDAzOjA0OjA1WiIKdXBkYXRlZDogIjIwMjYtMDEtMDJUMDM6MDQ6MDVaIgpyZXN0cmljdGVkOiB0cnVlCi0tLQoKX0JvZHkgbm90IGZldGNoYWJsZSDigJQgdGhlIGN1cnJlbnQgQVBJIHRva2VuIGRvZXMgbm90IGhhdmUgUkVBRCBwZXJtaXNzaW9uIGZvciB0aGlzIG5vdGUuIE9wZW4gaXQgaW4geW91ciByZW1vdGUgYmFja2VuZCdzIHdlYiBVSSAoYXMgYSB1c2VyIHdpdGggYWNjZXNzKSB0byBzZWUgaXRzIGNvbnRlbnQuXwo=",
+  "note/! Points to it.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogUG9pbnRzIHRvIGl0CmNyZWF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjEwWiIKdXBkYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MTBaIgotLS0KClNlZSBbWyEgTmV3IG5hbWVdXSBhbmQgW1shIE5ldyBuYW1lfHRoYXRdXS4K",
+  "note/! Uses files.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogVXNlcyBmaWxlcwpjcmVhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowOVoiCnVwZGF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjA5WiIKLS0tCgohW1tLZXkyMDI2KyBBIG1hcC5wbmddXSBhbmQgIVtbS2V5MjAyNisgQSBtYXAucG5nfGxhcmdlXV0sIFtbS2V5MjAyNisgQSBtYXAucG5nXV0sIGAhW1tLZXkyMDI2KyBBIG1hcC5wbmddXWAuCg==",
+  "note/! été.md": "LS0tCmtpbmQ6IHBlcm1hbmVudApmYW1pbHk6IHBlcm1hbmVudAp0aXRsZTogw6l0w6kKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDlaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowOVoiCi0tLQoKQWNjZW50czogw6kgw7wg5ryi5a2XIPCfmIAuIFNlZSBbWyEgw4lUw4ldXS4K",
+  "note/- - a list in the title.md": "LS0tCmtpbmQ6IGZsZWV0aW5nCmZhbWlseTogZmxlZXRpbmcKdGl0bGU6IC0gYSBsaXN0IGluIHRoZSB0aXRsZQpjcmVhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowOFoiCnVwZGF0ZWQ6ICIyMDI2LTEyLTI2VDAxOjU1OjA4WiIKLS0tCgotIGl0ZW0K",
+  "note/- 1984.md": "LS0tCmtpbmQ6IGZsZWV0aW5nCmZhbWlseTogZmxlZXRpbmcKdGl0bGU6IDE5ODQKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDhaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowOFoiCi0tLQoKQSBudW1iZXIgYXMgdGhlIHRpdGxlLgo=",
+  "note/- C# and | pipes.md": "LS0tCmtpbmQ6IGZsZWV0aW5nCmZhbWlseTogZmxlZXRpbmcKdGl0bGU6ICJDIyBhbmQgfCBwaXBlcyIKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDhaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowOFoiCi0tLQoKQSB0aXRsZSB0aGF0IGxpbmtzIGNhbm5vdCBuYW1lLgo=",
+  "note/Without a prefix.md": "LS0tCmtpbmQ6IGZsZWV0aW5nCmZhbWlseTogZmxlZXRpbmcKdGl0bGU6IFdpdGhvdXQgYSBwcmVmaXgKY3JlYXRlZDogIjIwMjYtMTItMjZUMDE6NTU6MDlaIgp1cGRhdGVkOiAiMjAyNi0xMi0yNlQwMTo1NTowOVoiCi0tLQoKTm8gcHJlZml4Lgo="
+ },
+ "notes": [
+  {
+   "id": "70fe12a1-f2e3-4f6e-880d-8aca8bce17f7",
+   "path": "entity/$ Example Corp.md",
+   "filename": "$ Example Corp",
+   "family": "organization",
+   "kind": "organization",
+   "source": null,
+   "body": "Makes [[% Example Engine]].\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:06Z",
+   "updated": "2026-12-26T01:55:06Z",
+   "links": {
+    "% Example Engine": "650d9fd9-bf42-47e2-92f1-975cc875bfba"
+   }
+  },
+  {
+   "id": "650d9fd9-bf42-47e2-92f1-975cc875bfba",
+   "path": "entity/% Example Engine.md",
+   "filename": "% Example Engine",
+   "family": "entity",
+   "kind": "entity",
+   "source": null,
+   "body": "A machine. #machine\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:06Z",
+   "updated": "2026-12-26T01:55:06Z",
+   "links": {}
+  },
+  {
+   "id": "c323504a-8fe1-441a-bae4-3fc0b65668a2",
+   "path": "entity/& Computation.md",
+   "filename": "& Computation",
+   "family": "topic",
+   "kind": "topic",
+   "source": null,
+   "body": "See [[Key2026= A Book]] and [[missing note]].\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:07Z",
+   "updated": "2026-12-26T01:55:07Z",
+   "links": {
+    "Key2026= A Book": "70debdfe-ff82-4854-8c9a-10596a22af3c",
+    "missing note": null
+   }
+  },
+  {
+   "id": "7063baff-75c7-4126-8edd-f5d0e668854b",
+   "path": "entity/@ Ada Example.md",
+   "filename": "@ Ada Example",
+   "family": "person",
+   "kind": "person",
+   "source": null,
+   "body": "Engineer at [[$ Example Corp]].\n",
+   "frontmatter": {
+    "born": 1815,
+    "active": false
+   },
+   "created": "2026-12-26T01:55:06Z",
+   "updated": "2026-12-26T01:55:06Z",
+   "links": {
+    "$ Example Corp": "70fe12a1-f2e3-4f6e-880d-8aca8bce17f7"
+   }
+  },
+  {
+   "id": "5481a31e-14af-4cde-910a-b7b8b506289b",
+   "path": "files/2026-04-15+ Raw data.txt.md",
+   "filename": "2026-04-15+ Raw data.txt",
+   "family": "file",
+   "kind": "file",
+   "source": "2026-04-15",
+   "body": "\n",
+   "frontmatter": {
+    "attachment": "a806952a60154eb1be9996e73bd04e18.txt"
+   },
+   "created": "2026-12-26T01:55:09Z",
+   "updated": "2026-12-26T01:55:09Z",
+   "links": {}
+  },
+  {
+   "id": "174fd8fe-2c6c-41a5-ad3b-001c0a99b4cb",
+   "path": "files/Key2026+ A map.png.md",
+   "filename": "Key2026+ A map.png",
+   "family": "file",
+   "kind": "file",
+   "source": "Key2026",
+   "body": "\n",
+   "frontmatter": {
+    "attachment": "33af2e3436504788a0d9f03aba87615e.png"
+   },
+   "created": "2026-12-26T01:55:09Z",
+   "updated": "2026-12-26T01:55:09Z",
+   "links": {}
+  },
+  {
+   "id": "31961b2f-7d07-4151-9a9c-6346c6cbc03c",
+   "path": "journal/2026-04/2026-04-15 A journal entry.md",
+   "filename": "2026-04-15 A journal entry",
+   "family": "journal",
+   "kind": "journal",
+   "source": "2026-04-15",
+   "body": "Wrote [[! A thought]].\nWith two kinds of line ends.\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:07Z",
+   "updated": "2026-12-26T01:55:07Z",
+   "links": {
+    "! A thought": "7b4aaaa6-537d-4eb8-907d-323a406855b0"
+   }
+  },
+  {
+   "id": "0d9df18f-381a-4694-aff7-d44730e14958",
+   "path": "journal/2026-04/2026-04-15.md",
+   "filename": "2026-04-15",
+   "family": "day",
+   "kind": "day",
+   "source": "2026-04-15",
+   "body": "Anchor of the day.\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:07Z",
+   "updated": "2026-12-26T01:55:07Z",
+   "links": {}
+  },
+  {
+   "id": "d83bc388-010f-4c39-8345-f9bd59e8fdf6",
+   "path": "literature/Key2026. One idea.md",
+   "filename": "Key2026. One idea",
+   "family": "literature",
+   "kind": "literature",
+   "source": "Key2026",
+   "body": "From [[Key2026= A Book|the book]] and [[@ Ada Example#Life]].\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:07Z",
+   "updated": "2026-12-26T01:55:07Z",
+   "links": {
+    "@ Ada Example": null,
+    "Key2026= A Book": null
+   }
+  },
+  {
+   "id": "70debdfe-ff82-4854-8c9a-10596a22af3c",
+   "path": "literature/Key2026= A Book.md",
+   "filename": "Key2026= A Book",
+   "family": "reference",
+   "kind": "book",
+   "source": "Key2026",
+   "body": "The anchor.\n",
+   "frontmatter": {
+    "year": 2026,
+    "price": 12.5,
+    "version": "1.10",
+    "doi": "10.1234/example",
+    "authors": [
+     "[[@ Ada Example]]",
+     "Someone, Else"
+    ],
+    "empty": null,
+    "nothing": [],
+    "nested": {
+     "a": [
+      1,
+      2
+     ]
+    },
+    "quote": "She said \"yes\": \\o/ # really",
+    "url": "https://example.org/#top",
+    "zip": "01234"
+   },
+   "created": "2026-12-26T01:55:07Z",
+   "updated": "2026-12-26T01:55:07Z",
+   "links": {}
+  },
+  {
+   "id": "7b4aaaa6-537d-4eb8-907d-323a406855b0",
+   "path": "note/! A thought.md",
+   "filename": "! A thought",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "body": "---\nThis body starts with a line.\n---\n\n\n\nIt has empty lines.\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:08Z",
+   "updated": "2026-12-26T01:55:08Z",
+   "links": {}
+  },
+  {
+   "id": "ba9fde60-f08b-4651-9d20-ffe15bca8487",
+   "path": "note/! Deleted.md",
+   "filename": "! Deleted",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "body": "A live note with the title of a deleted one.\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:11Z",
+   "updated": "2026-12-26T01:55:11Z",
+   "links": {}
+  },
+  {
+   "id": "8d3a77aa-0250-444f-a173-e9bbeb895f85",
+   "path": "note/! Empty.md",
+   "filename": "! Empty",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "body": "\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:09Z",
+   "updated": "2026-12-26T01:55:09Z",
+   "links": {}
+  },
+  {
+   "id": "a6d0e16e-0a7a-412e-b3c6-7a91ab381bee",
+   "path": "note/! Links to a placeholder.md",
+   "filename": "! Links to a placeholder",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "body": "See [[! Not readable]].\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:12Z",
+   "updated": "2026-12-26T01:55:12Z",
+   "links": {
+    "! Not readable": null
+   }
+  },
+  {
+   "id": "c6190fe8-ac6c-4275-b9ef-ff52e6558a7a",
+   "path": "note/! New name.md",
+   "filename": "! New name",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "body": "This note was renamed.\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:09Z",
+   "updated": "2026-12-26T01:55:10Z",
+   "links": {}
+  },
+  {
+   "id": "11111111-2222-4333-8444-555555555555",
+   "path": "note/! Not readable.md",
+   "filename": "! Not readable",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "body": "_Body not fetchable — the current API token does not have READ permission for this note. Open it in your remote backend's web UI (as a user with access) to see its content._\n",
+   "frontmatter": {},
+   "created": "2026-01-02T03:04:05Z",
+   "updated": "2026-01-02T03:04:05Z",
+   "links": {}
+  },
+  {
+   "id": "9a3bbfd7-225e-460b-8ad7-49041dd69d88",
+   "path": "note/! Points to it.md",
+   "filename": "! Points to it",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "body": "See [[! New name]] and [[! New name|that]].\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:10Z",
+   "updated": "2026-12-26T01:55:10Z",
+   "links": {
+    "! New name": "c6190fe8-ac6c-4275-b9ef-ff52e6558a7a"
+   }
+  },
+  {
+   "id": "9383fcdd-ba63-4b73-a336-59e4853e48f0",
+   "path": "note/! Uses files.md",
+   "filename": "! Uses files",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "body": "![[Key2026+ A map.png]] and ![[Key2026+ A map.png|large]], [[Key2026+ A map.png]], `![[Key2026+ A map.png]]`.\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:09Z",
+   "updated": "2026-12-26T01:55:09Z",
+   "links": {
+    "Key2026+ A map.png": null
+   }
+  },
+  {
+   "id": "fc65ce02-0f9b-4b8c-95f3-77be009092b4",
+   "path": "note/! été.md",
+   "filename": "! été",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "body": "Accents: é ü 漢字 😀. See [[! ÉTÉ]].\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:09Z",
+   "updated": "2026-12-26T01:55:09Z",
+   "links": {
+    "! ÉTÉ": null
+   }
+  },
+  {
+   "id": "fa872acf-8eec-4074-8c9a-87d45d658757",
+   "path": "note/- - a list in the title.md",
+   "filename": "- - a list in the title",
+   "family": "fleeting",
+   "kind": "fleeting",
+   "source": null,
+   "body": "- item\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:08Z",
+   "updated": "2026-12-26T01:55:08Z",
+   "links": {}
+  },
+  {
+   "id": "77064827-f59e-41af-adca-5a9adf643510",
+   "path": "note/- 1984.md",
+   "filename": "- 1984",
+   "family": "fleeting",
+   "kind": "fleeting",
+   "source": null,
+   "body": "A number as the title.\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:08Z",
+   "updated": "2026-12-26T01:55:08Z",
+   "links": {}
+  },
+  {
+   "id": "fbcdf4af-61ef-4680-9cf8-858086b24c31",
+   "path": "note/- C# and | pipes.md",
+   "filename": "- C# and | pipes",
+   "family": "fleeting",
+   "kind": "fleeting",
+   "source": null,
+   "body": "A title that links cannot name.\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:08Z",
+   "updated": "2026-12-26T01:55:08Z",
+   "links": {}
+  },
+  {
+   "id": "42f5679f-0773-4480-8e9a-7a09a4cc6f79",
+   "path": "note/Without a prefix.md",
+   "filename": "Without a prefix",
+   "family": "fleeting",
+   "kind": "fleeting",
+   "source": null,
+   "body": "No prefix.\n",
+   "frontmatter": {},
+   "created": "2026-12-26T01:55:09Z",
+   "updated": "2026-12-26T01:55:09Z",
+   "links": {}
+  }
+ ],
+ "trash": [
+  {
+   "id": "262774c0-73ba-4bf1-b399-5cce86762f76",
+   "filename": "! Deleted",
+   "title": "Deleted",
+   "family": "permanent",
+   "kind": "permanent",
+   "source": null,
+   "original_path": "note/! Deleted.md",
+   "trash_path": ".trash/note/! Deleted.262774c0-73ba-4bf1-b399-5cce86762f76.md",
+   "frontmatter_json": "{\"reason\": \"test\"}",
+   "body_sha256": "04f989b26fdf490a4b806e536557f280077af7d321280a5fc5d6171c26e9e6b4",
+   "permissions": "ALL",
+   "created_at": "2026-12-26T01:55:10Z",
+   "updated_at": "2026-12-26T01:55:10Z",
+   "deleted_at": "2026-12-26T01:55:11Z",
+   "pending_remote_delete": 0
+  },
+  {
+   "id": "f3b2bdc1-98e0-4f82-94d4-1426804f138e",
+   "filename": "- Deleted too",
+   "title": "Deleted too",
+   "family": "fleeting",
+   "kind": "fleeting",
+   "source": null,
+   "original_path": "note/- Deleted too.md",
+   "trash_path": ".trash/note/- Deleted too.f3b2bdc1-98e0-4f82-94d4-1426804f138e.md",
+   "frontmatter_json": "{}",
+   "body_sha256": "11ecb4103095d1f1d5f47eff2bab9dbd7579d161e88ad3cfbf61f694f15e62c4",
+   "permissions": "ALL",
+   "created_at": "2026-12-26T01:55:11Z",
+   "updated_at": "2026-12-26T01:55:11Z",
+   "deleted_at": "2026-12-26T01:55:12Z",
+   "pending_remote_delete": 0
+  }
+ ],
+ "attachments": [
+  {
+   "storage_key": "33af2e3436504788a0d9f03aba87615e.png",
+   "original_name": "map.png",
+   "content_type": "image/png",
+   "size_bytes": 28,
+   "source": null,
+   "created_at": "2026-12-26T01:55:09Z"
+  },
+  {
+   "storage_key": "a806952a60154eb1be9996e73bd04e18.txt",
+   "original_name": "raw.txt",
+   "content_type": "text/plain",
+   "size_bytes": 14,
+   "source": null,
+   "created_at": "2026-12-26T01:55:09Z"
+  }
+ ]
+}

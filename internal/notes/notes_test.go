@@ -466,14 +466,17 @@ func TestImport(t *testing.T) {
 	deleteNote(t, notebook, id)
 	other := "4" + id[1:]
 	for name, bad := range map[string]Imported{
-		"an id in use":       {ID: id, Created: created, Updated: updated},
-		"no id":              {Created: created, Updated: updated},
-		"an id in uppercase": {ID: strings.ToUpper(other), Created: created, Updated: updated},
-		"no dates":           {ID: other},
-		"dates in disorder":  {ID: other, Created: updated, Updated: created},
-		"before year 1":      {ID: other, Created: time.Date(0, 12, 31, 0, 0, 0, 0, time.UTC), Updated: updated},
-		"in the future":      {ID: other, Created: created, Updated: time.Now().Add(clockDifference + time.Minute)},
-		"after year 9999":    {ID: other, Created: created, Updated: time.Unix(1<<55, 0)},
+		"an id in use":            {ID: id, Created: created, Updated: updated},
+		"no id":                   {Created: created, Updated: updated},
+		"an id in uppercase":      {ID: strings.ToUpper(other), Created: created, Updated: updated},
+		"no dates":                {ID: other},
+		"dates in disorder":       {ID: other, Created: updated, Updated: created},
+		"before year 1":           {ID: other, Created: time.Date(0, 12, 31, 0, 0, 0, 0, time.UTC), Updated: updated},
+		"in the future":           {ID: other, Created: created, Updated: time.Now().Add(clockDifference + time.Minute)},
+		"after year 9999":         {ID: other, Created: created, Updated: time.Unix(1<<55, 0)},
+		"deleted too early":       {ID: other, Created: created, Updated: updated, Deleted: updated.Add(-time.Second)},
+		"deleted in the future":   {ID: other, Created: created, Updated: updated, Deleted: time.Now().Add(clockDifference + time.Minute)},
+		"deleted after year 9999": {ID: other, Created: created, Updated: updated, Deleted: time.Unix(1<<55, 0)},
 	} {
 		bad.Content = Content{Title: "Another"}
 		_, err := notebook.Import(t.Context(), Owner(), bad)
@@ -486,6 +489,65 @@ func TestImport(t *testing.T) {
 	notebook.now = func() time.Time { return time.Date(12_000, 1, 1, 0, 0, 0, 0, time.UTC) }
 	_, err = notebook.Import(t.Context(), Owner(), Imported{ID: "5" + id[1:], Created: created, Updated: notebook.now(), Content: Content{Title: "Wrong clock"}})
 	requireError(t, "after year 9999 by a wrong clock", err, ErrBadImport)
+}
+
+func TestImportOfADeletedNote(t *testing.T) {
+	notebook := newNotebook(t)
+	live := createNote(t, notebook, "Plan", "")
+	created := time.Date(2019, 3, 4, 5, 6, 7, 8_000_000, time.UTC)
+	updated, deleted := created.Add(time.Hour), created.Add(48*time.Hour)
+	const id = "3f0c5a52-9d7e-4b1a-8c3d-0123456789ab"
+	content := Content{Title: "PLAN", Body: "buried #tag [[Nowhere]]", Aliases: []string{"Older"}}
+	note, err := notebook.Import(t.Context(), Owner(), Imported{ID: id, Created: created, Updated: updated, Deleted: deleted, Content: content})
+	if must(t, note, err).ID != id || !note.Created.Equal(created) || !note.Deleted.Equal(deleted) || !note.Updated.Equal(deleted) || note.Body != content.Body {
+		t.Errorf("got %+v", note)
+	}
+	// Several deleted notes can have one title.
+	twin, err := notebook.Import(t.Context(), Owner(), Imported{ID: "4" + id[1:], Created: created, Updated: updated, Deleted: updated, Content: content, Hidden: true})
+	must(t, twin, err)
+	requireHealthy(t, notebook)
+
+	history, err := notebook.Revisions(t.Context(), Owner(), id)
+	if len(must(t, history, err)) != 1 || !history[0].Deleted || history[0].Author != authorImport || !history[0].Created.Equal(deleted) {
+		t.Errorf("the note was live, or its history is wrong: %+v", history)
+	}
+	trash, err := notebook.Trash(t.Context(), Owner(), Page{})
+	if must(t, trash, err).Total != 2 || trash.Notes[0].ID != id || !trash.Notes[0].Deleted.Equal(deleted) || !trash.Notes[1].Deleted.Equal(updated) {
+		t.Errorf("the trash holds %+v", trash)
+	}
+	tags, err := notebook.Tags(t.Context(), Owner())
+	if len(must(t, tags, err)) != 0 || len(search(t, notebook, Owner(), "buried")) != 0 {
+		t.Errorf("a deleted note is found: %+v", tags)
+	}
+	found, err := notebook.Resolve(t.Context(), Owner(), "plan")
+	if must(t, found, err).ID != live.ID {
+		t.Errorf("the title leads to %+v", found)
+	}
+
+	_, err = notebook.Restore(t.Context(), Owner(), id, note.RevisionID, "")
+	requireError(t, "restoring onto a taken title", err, ErrTitleTaken)
+	restored, err := notebook.Restore(t.Context(), Owner(), id, note.RevisionID, "Plan B")
+	if must(t, restored, err).InTrash() || !restored.Created.Equal(created) || len(search(t, notebook, Owner(), "buried")) != 1 {
+		t.Errorf("restored %+v", restored)
+	}
+	if err := notebook.Purge(t.Context(), Owner(), twin.ID, twin.RevisionID); err != nil {
+		t.Fatal(err)
+	}
+	requireHealthy(t, notebook)
+}
+
+func TestTakenTitlesNameTheirNote(t *testing.T) {
+	notebook := newNotebook(t)
+	holder := createNote(t, notebook, "Plan", "")
+	createAs(t, notebook, Owner(), Content{Title: "Secret"}, true)
+	robot := Agent("robot", WriteAccess)
+	_, err := notebook.Create(t.Context(), robot, Content{Title: "PLAN"}, false)
+	var taken *TitleTakenError
+	if !errors.As(err, &taken) || taken.HolderID != holder.ID || !errors.Is(err, ErrTitleTaken) {
+		t.Errorf("got %v", err)
+	}
+	_, err = notebook.Create(t.Context(), robot, Content{Title: "Secret"}, false)
+	must(t, 0, err)
 }
 
 func TestSizeLimits(t *testing.T) {
@@ -713,5 +775,76 @@ func TestLinksOfANoteWithMany(t *testing.T) {
 	t.Logf("%v", elapsed)
 	if elapsed > time.Second {
 		t.Errorf("%d links took %v", MaxEntries, elapsed)
+	}
+}
+
+func TestFindingNotesByName(t *testing.T) {
+	notebook := newNotebook(t)
+	insight := createAs(t, notebook, Owner(), Content{Title: "Core insight", Kind: "topic"}, false)
+	createNote(t, notebook, "Été à Nîmes", "")
+	createNote(t, notebook, "Unrelated", "")
+	for wanted, want := range map[string][]string{
+		"core insigth": {"Core insight"}, "insight": {"Core insight"}, "ete a nime": {"Été à Nîmes"}, "zzz": {}, "": {}, "\xff": {},
+	} {
+		if found, err := notebook.CloseTitles(t.Context(), Owner(), wanted); !slices.Equal(titles(must(t, found, err)), want) {
+			t.Errorf("close to %q: got %q, want %q", wanted, titles(found), want)
+		}
+	}
+	for number := range 7 {
+		createNote(t, notebook, fmt.Sprint("Numbered ", number), "")
+	}
+	if found, err := notebook.CloseTitles(t.Context(), Owner(), "numbered 3"); len(must(t, found, err)) != 5 || found[0].Title != "Numbered 3" {
+		t.Errorf("got %q", titles(found))
+	}
+	if kinds, err := notebook.Kinds(t.Context(), Owner()); !slices.Equal(must(t, kinds, err), []KindCount{{"note", 9}, {"topic", 1}}) {
+		t.Errorf("got %+v", kinds)
+	}
+
+	first := deleteNote(t, notebook, insight.ID)
+	second := deleteNote(t, notebook, createNote(t, notebook, "CORE insight", "").ID)
+	third := deleteNote(t, notebook, createAs(t, notebook, Owner(), Content{Title: "Other", Aliases: []string{"Core insight", "Nickname"}}, false).ID)
+	for wanted, want := range map[string][]string{
+		"core Insight": {second.ID, first.ID}, "nickname": {third.ID}, "Unrelated": {}, "absent": {},
+	} {
+		found, err := notebook.ResolveTrashed(t.Context(), Owner(), wanted)
+		ids := []string{}
+		for _, note := range must(t, found, err) {
+			ids = append(ids, note.ID)
+		}
+		if slices.Sort(ids); !slices.Equal(ids, slices.Sorted(slices.Values(want))) {
+			t.Errorf("%q in the trash: got %q", wanted, ids)
+		}
+	}
+}
+
+func TestCheckImportSavesNothing(t *testing.T) {
+	notebook := newNotebook(t)
+	good := Imported{ID: "00000000-0000-4000-8000-000000000001", Created: time.UnixMilli(1), Updated: time.UnixMilli(2), Content: Content{Title: "Good"}}
+	if err := notebook.CheckImport(t.Context(), Owner(), good); err != nil {
+		t.Error(err)
+	}
+	for name, test := range map[string]struct {
+		change func(*Imported)
+		want   error
+	}{
+		"id":     {func(note *Imported) { note.ID = "1" }, ErrBadImport},
+		"dates":  {func(note *Imported) { note.Updated = time.UnixMilli(0) }, ErrBadImport},
+		"future": {func(note *Imported) { note.Updated = time.Now().Add(time.Hour) }, ErrBadImport},
+		"trash":  {func(note *Imported) { note.Deleted = time.UnixMilli(1) }, ErrBadImport},
+		"title":  {func(note *Imported) { note.Content.Title = "a#b" }, ErrBadTitle},
+		"kind":   {func(note *Imported) { note.Content.Kind = "My kind" }, ErrBadKind},
+		"links":  {func(note *Imported) { note.Content.Body = strings.Repeat("[[a]] ", MaxEntries+1) }, ErrTooLong},
+	} {
+		note := good
+		test.change(&note)
+		checked := notebook.CheckImport(t.Context(), Owner(), note)
+		_, imported := notebook.Import(t.Context(), Owner(), note)
+		requireError(t, name, checked, test.want)
+		if imported == nil || imported.Error() != checked.Error() {
+			t.Errorf("%s: the check says %v, and the import %v", name, checked, imported)
+		}
+	}
+	if list, err := notebook.List(t.Context(), Owner(), Filter{}, Page{}); must(t, list, err).Total != 0 {
+		t.Errorf("%d notes were saved", list.Total)
 	}
 }

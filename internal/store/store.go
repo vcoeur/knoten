@@ -31,6 +31,8 @@ var (
 	ErrNotEncrypted = errors.New("the database is not encrypted, but a key was given")
 	// ErrNotKnoten means that the file is something other than a knoten database.
 	ErrNotKnoten = errors.New("the file is not a knoten database")
+	// ErrLocked means that another program was changing the database for longer than this one waits.
+	ErrLocked = errors.New("another program is changing the database: try again in a moment")
 	// ErrNewerVersion means that a later version of knoten changed the database.
 	ErrNewerVersion = errors.New("the database was written by a newer version of knoten")
 )
@@ -132,6 +134,14 @@ type transactionSource interface {
 }
 
 func inTransaction(ctx context.Context, database transactionSource, options *sql.TxOptions, use func(*sql.Tx) error) error {
+	err := runTransaction(ctx, database, options, use)
+	if errors.Is(err, sqlite3.IOERR_DATA) || errors.Is(err, sqlite3.CORRUPT) || errors.Is(err, sqlite3.NOTADB) {
+		return fmt.Errorf("%w: %w", ErrDamaged, err)
+	}
+	return err
+}
+
+func runTransaction(ctx context.Context, database transactionSource, options *sql.TxOptions, use func(*sql.Tx) error) error {
 	transaction, err := database.BeginTx(ctx, options)
 	if err != nil {
 		return fmt.Errorf("start a transaction: %w", err)
@@ -146,9 +156,12 @@ func inTransaction(ctx context.Context, database transactionSource, options *sql
 	return nil
 }
 
+// CheckKey tells whether a key opens a database, with the errors of Open. It changes no file.
+func CheckKey(path string, key Key) error { return checkBeforeOpening(path, key) }
+
 // checkBeforeOpening proves, without changing any file, that this program can use the database with this key.
 func checkBeforeOpening(path string, key Key) error {
-	encrypted, err := looksEncrypted(path)
+	encrypted, err := IsEncrypted(path)
 	if err != nil {
 		return err
 	}
@@ -178,8 +191,9 @@ func checkBeforeOpening(path string, key Key) error {
 	return checkVersion(identity.schemaVersion, len(migrations))
 }
 
-// looksEncrypted tells whether the file lacks the readable header of every plain SQLite database.
-func looksEncrypted(path string) (bool, error) {
+// IsEncrypted tells whether a database needs a key. It only reads the start of the file, so any file without the header of
+// a plain SQLite database counts as encrypted. It returns ErrMissing if there is no file.
+func IsEncrypted(path string) (bool, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, ErrMissing

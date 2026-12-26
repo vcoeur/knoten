@@ -2,8 +2,12 @@ package notes
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/vcoeur/knoten/internal/store"
 )
 
 // dropReferences removes the foreign keys from the schema. Real damage does not respect them, and Check has to find it
@@ -135,4 +139,29 @@ func TestRepairOfADamagedSearchIndex(t *testing.T) {
 	if len(search(t, notebook, Owner(), "word")) != 1 {
 		t.Error("search does not work after the repair")
 	}
+}
+
+// After an error of the disk, SQLite ends the transaction by itself. The problems found until then must still be told.
+func TestCheckOfDamagedPages(t *testing.T) {
+	path, key := filepath.Join(t.TempDir(), "notes.db"), store.GenerateKey()
+	notebook := openNotebook(t, path, key, store.Create)
+	note := createNote(t, notebook, "Large", strings.Repeat("wood ", 20_000))
+	if err := notebook.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	must(t, content, err)
+	for position := len(content) / 2; position < len(content)/2+20_000; position += 100 {
+		content[position] ^= 0xff
+	}
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notebook = openNotebook(t, path, key, store.Open)
+	problems, err := notebook.Check(t.Context(), Owner())
+	if len(must(t, problems, err)) == 0 {
+		t.Error("the damage was not found")
+	}
+	_, err = notebook.Revision(t.Context(), Owner(), note.RevisionID)
+	requireError(t, "reading damaged pages", err, store.ErrDamaged)
 }
