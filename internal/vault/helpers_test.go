@@ -148,7 +148,7 @@ func allNotes(t testing.TB, notebook *notes.Notebook) map[string]notes.Note {
 	must(t, live, err)
 	trash, err := notebook.Trash(t.Context(), notes.Owner(), notes.Page{Limit: 500})
 	for _, note := range must(t, trash, err).Notes {
-		live[note.ID] = note
+		live[note.ID] = note.Summary
 	}
 	full := map[string]notes.Note{}
 	for id := range live {

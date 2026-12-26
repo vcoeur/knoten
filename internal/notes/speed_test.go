@@ -60,60 +60,71 @@ func TestSpeed(t *testing.T) {
 	}
 	t.Logf("%d notes made in %v", count, time.Since(started).Round(time.Millisecond))
 
-	const limit = 100 * time.Millisecond
-	measure := func(name string, hasLimit bool, action func(number int) error) {
+	const calls = 60
+	measure := func(name string, action func(number int) error) (times []time.Duration) {
 		t.Helper()
-		var times []time.Duration
-		for number := range 60 {
+		for number := range calls {
 			started := time.Now()
 			if err := action(number); err != nil {
 				t.Fatal(err)
 			}
 			times = append(times, time.Since(started))
 		}
-		slices.Sort(times)
-		p95 := times[len(times)*95/100]
-		t.Logf("%-28s median %8v, p95 %8v", name, times[len(times)/2].Round(10*time.Microsecond), p95.Round(10*time.Microsecond))
-		measured := times[len(times)/2]
-		if isFullGate() { // Otherwise other tests run at the same time, and a few slow calls say nothing.
-			measured = p95
+		sorted := slices.Sorted(slices.Values(times))
+		t.Logf("%-28s median %8v, p95 %8v", name, sorted[calls/2].Round(10*time.Microsecond), sorted[calls*95/100].Round(10*time.Microsecond))
+		return times
+	}
+	// Only the fastest call of each query is judged: other work on the computer makes calls slower, but never faster.
+	const limit = 60 * time.Millisecond
+	measureEach := func(name string, choices []string, action func(choice string) error) {
+		t.Helper()
+		times := measure(name, func(number int) error { return action(choices[number%len(choices)]) })
+		slowest := time.Duration(0)
+		for choice := range choices {
+			fastest := times[choice]
+			for number := choice; number < calls; number += len(choices) {
+				fastest = min(fastest, times[number])
+			}
+			slowest = max(slowest, fastest)
 		}
-		if hasLimit && measured > limit {
-			t.Errorf("%s takes %v, more than %v", name, measured, limit)
+		t.Logf("%-28s fastest call of the slowest query %v", name, slowest.Round(10*time.Microsecond))
+		if slowest > limit {
+			t.Errorf("%s takes at least %v, more than %v", name, slowest, limit)
 		}
 	}
-	find := func(viewer Viewer, queries ...string) func(int) error {
-		return func(number int) error {
-			_, err := notebook.Search(t.Context(), viewer, queries[number%len(queries)], Filter{}, Page{})
+	find := func(name string, viewer Viewer, queries ...string) {
+		t.Helper()
+		measureEach(name, queries, func(query string) error {
+			_, err := notebook.Search(t.Context(), viewer, query, Filter{}, Page{})
 			return err
-		}
+		})
 	}
-	measure("search, usual words", true, find(Owner(), "mico", "cha lou", "coeu", "lare mi", "tierne"))
-	measure("search, words in most notes", true, find(Owner(), "la re mi", "la", "re", "mi co de"))
-	measure("search, two letters", true, find(Owner(), "la", "co", "de", "ch", "oe"))
-	measure("search, one letter", true, find(Owner(), "l", "c", "é", "a"))
-	measure("search, word and one letter", true, find(Owner(), "la r", "mi c", "re l", "co p"))
-	measure("search, phrase", true, find(Owner(), `"la re"`, `"mi co" la`))
-	measure("search by an agent", true, find(Agent("robot", ReadAccess), "la re mi", "cha", "la"))
-	measure("open a note", true, func(int) error {
-		_, err := notebook.Get(t.Context(), Owner(), ids[random.IntN(count)])
+	find("search, usual words", Owner(), "mico", "cha lou", "coeu", "lare mi", "tierne")
+	find("search, words in most notes", Owner(), "la re mi", "la", "re", "mi co de")
+	find("search, two letters", Owner(), "la", "co", "de", "ch", "oe")
+	find("search, one letter", Owner(), "l", "c", "é", "a")
+	find("search, word and one letter", Owner(), "la r", "mi c", "re l", "co p")
+	find("search, phrase", Owner(), `"la re"`, `"mi co" la`)
+	find("search by an agent", Agent("robot", ReadAccess), "la re mi", "cha", "la")
+	measureEach("open a note", ids[:5], func(id string) error {
+		_, err := notebook.Get(t.Context(), Owner(), id)
 		return err
 	})
-	measure("open with links, backlinks", false, func(int) error {
+	measure("open with links, backlinks", func(int) error {
 		id := ids[random.IntN(count)]
 		if _, err := notebook.Links(t.Context(), Owner(), id); err != nil {
 			return err
 		}
-		_, err := notebook.Backlinks(t.Context(), Owner(), id)
+		_, err := notebook.Backlinks(t.Context(), Owner(), id, WholeList)
 		return err
 	})
-	measure("list", false, func(int) error {
+	measure("list", func(int) error {
 		_, err := notebook.List(t.Context(), Owner(), Filter{Tag: "tag3"}, Page{})
 		return err
 	})
-	measure("all tags", false, func(int) error { _, err := notebook.Tags(t.Context(), Owner()); return err })
-	measure("links that lead nowhere", false, func(int) error { _, err := notebook.UnresolvedLinks(t.Context(), Owner()); return err })
-	measure("save an edit", false, func(position int) error {
+	measure("all tags", func(int) error { _, err := notebook.Tags(t.Context(), Owner(), WholeList); return err })
+	measure("links that lead nowhere", func(int) error { _, err := notebook.UnresolvedLinks(t.Context(), Owner(), WholeList); return err })
+	measure("save an edit", func(position int) error {
 		current, err := notebook.Get(t.Context(), Owner(), ids[position])
 		if err != nil {
 			return err

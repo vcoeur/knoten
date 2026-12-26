@@ -90,13 +90,13 @@ var steps = []step{
 		return n.Links(ctx, v, e.hidden.ID)
 	}},
 	{"Backlinks", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.Backlinks(ctx, v, e.visible.ID)
+		return n.Backlinks(ctx, v, e.visible.ID, WholeList)
 	}},
 	{"Backlinks", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.Backlinks(ctx, v, e.hidden.ID)
+		return n.Backlinks(ctx, v, e.hidden.ID, WholeList)
 	}},
 	{"UnresolvedLinks", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.UnresolvedLinks(ctx, v)
+		return n.UnresolvedLinks(ctx, v, WholeList)
 	}},
 	{"Size", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Size(ctx, v, e.visible.ID)
@@ -116,13 +116,17 @@ var steps = []step{
 	{"Graph", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Graph(ctx, v, e.hidden.ID, 1, OutOfNotes)
 	}},
-	{"Kinds", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.Kinds(ctx, v) }},
-	{"Tags", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.Tags(ctx, v) }},
-	{"Revisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.Revisions(ctx, v, e.visible.ID)
+	{"Kinds", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Kinds(ctx, v, WholeList)
+	}},
+	{"Tags", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Tags(ctx, v, WholeList)
 	}},
 	{"Revisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.Revisions(ctx, v, e.hidden.ID)
+		return n.Revisions(ctx, v, e.visible.ID, Page{Limit: 2})
+	}},
+	{"Revisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Revisions(ctx, v, e.hidden.ID, Page{})
 	}},
 	{"Revision", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Revision(ctx, v, e.visible.RevisionID)
@@ -444,10 +448,16 @@ func TestHiddenHistory(t *testing.T) {
 	edit(t, notebook, note.ID, Change{Body: pointer("after")})
 	shown := edit(t, notebook, note.ID, Change{Hidden: pointer(false)})
 
-	history, err := notebook.Revisions(t.Context(), agent, note.ID)
-	if must(t, history, err); len(history) != 2 || history[0].ID != shown.RevisionID || history[0].ParentID != note.RevisionID ||
+	history := historyOf(t, notebook, agent, note.ID)
+	if len(history) != 2 || history[0].ID != shown.RevisionID || history[0].ParentID != note.RevisionID ||
 		history[1].ID != note.RevisionID || history[1].ParentID != "" {
 		t.Errorf("an agent sees this history: %+v", history)
+	}
+	for position := range history { // The parent is on the next page.
+		page, err := notebook.Revisions(t.Context(), agent, note.ID, Page{Offset: position, Limit: 1})
+		if must(t, page, err); page.Total != 2 || len(page.Revisions) != 1 || page.Revisions[0] != history[position] {
+			t.Errorf("page %d of the history is %+v", position+1, page)
+		}
 	}
 	if one, err := notebook.Revision(t.Context(), agent, shown.RevisionID); must(t, one, err).ParentID != note.RevisionID {
 		t.Errorf("an agent sees parent %s", one.ParentID)
@@ -463,7 +473,7 @@ func TestHiddenHistory(t *testing.T) {
 	if _, err := notebook.Attachment(t.Context(), agent, file.Hash); err != nil {
 		t.Errorf("an attachment of a visible revision: %v", err)
 	}
-	if owned, err := notebook.Revisions(t.Context(), Owner(), note.ID); len(must(t, owned, err)) != 5 {
+	if owned := historyOf(t, notebook, Owner(), note.ID); len(owned) != 5 {
 		t.Errorf("the owner sees %d revisions, want 5", len(owned))
 	}
 
@@ -554,8 +564,7 @@ func TestAuthors(t *testing.T) {
 	} {
 		got := []string{}
 		for _, id := range []string{imported.ID, note.ID} {
-			history, err := notebook.Revisions(t.Context(), viewer, id)
-			for _, revision := range must(t, history, err) {
+			for _, revision := range historyOf(t, notebook, viewer, id) {
 				got = append(got, revision.Author)
 			}
 		}

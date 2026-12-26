@@ -109,41 +109,50 @@ type Revision struct {
 	Content Content
 }
 
-// Revisions returns the history of a note, latest first.
-func (n *Notebook) Revisions(ctx context.Context, viewer Viewer, id string) (history []RevisionSummary, err error) {
-	err = n.read(ctx, viewer, func(s *session) error {
+// RevisionList is a page of the history of a note.
+type RevisionList struct {
+	Revisions []RevisionSummary
+	// Total counts every revision that the viewer may see, on all pages.
+	Total int
+}
+
+// Revisions returns the history of a note, latest first. It can return ErrTooSlow.
+func (n *Notebook) Revisions(ctx context.Context, viewer Viewer, id string, page Page) (list RevisionList, err error) {
+	limit, offset := page.limitAndOffset()
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		if _, err := s.locate(id); err != nil {
 			return err
 		}
-		history, err = s.history(id)
+		err := s.queryRow(`SELECT count(*) FROM revisions r WHERE note_id = ? AND `+viewer.sees("r"), id).Scan(&list.Total)
+		if err != nil {
+			return err
+		}
+		list.Revisions, err = queryAll(s, func(row scanner) (RevisionSummary, error) { return s.scanRevisionSummary(row) },
+			`SELECT `+s.revisionSummaryColumns()+` FROM revisions r
+			WHERE note_id = ? AND `+viewer.sees("r")+` ORDER BY sequence DESC LIMIT ? OFFSET ?`, id, limit, offset)
 		return err
 	})
-	return history, err
+	return list, err
 }
 
-// history returns the revisions of a note that the viewer may see, latest first.
-func (s *session) history(id string) ([]RevisionSummary, error) {
-	history, err := queryAll(s, func(row scanner) (RevisionSummary, error) {
-		found := RevisionSummary{NoteID: id}
-		var parentID sql.NullString
-		var created int64
-		err := row.Scan(&found.ID, &parentID, &created, &found.Author, &found.Title, &found.Hidden, &found.Deleted)
-		found.ParentID, found.Created = parentID.String, timeFrom(created)
-		return found, err
-	}, `SELECT id, parent_id, created_at, author, title, hidden, deleted FROM revisions r
-		WHERE note_id = ? AND `+s.viewer.sees("r")+` ORDER BY sequence DESC`, id)
-	if err != nil || s.viewer.isOwner() {
-		return history, err
+// revisionSummaryColumns are what scanRevisionSummary reads, from revisions under the alias r.
+func (s *session) revisionSummaryColumns() string {
+	author, parent := `r.author`, `r.parent_id`
+	if !s.viewer.isOwner() {
+		// The id of a parent that is not shown would reveal that something was left out, so it is the latest one that is shown.
+		author = `''`
+		parent = `(SELECT p.id FROM revisions p WHERE p.note_id = r.note_id AND p.sequence < r.sequence AND ` + s.viewer.sees("p") + `
+			ORDER BY p.sequence DESC LIMIT 1)`
 	}
-	// The id of a parent that is not shown would reveal that something was left out.
-	for position := range history {
-		history[position].Author = ""
-		history[position].ParentID = ""
-		if position+1 < len(history) {
-			history[position].ParentID = history[position+1].ID
-		}
-	}
-	return history, nil
+	return `r.id, r.note_id, ` + parent + `, r.created_at, ` + author + `, r.title, r.hidden, r.deleted`
+}
+
+func (s *session) scanRevisionSummary(row scanner) (found RevisionSummary, err error) {
+	var parentID sql.NullString
+	var created int64
+	err = row.Scan(&found.ID, &found.NoteID, &parentID, &created, &found.Author, &found.Title, &found.Hidden, &found.Deleted)
+	found.ParentID, found.Created = parentID.String, timeFrom(created)
+	return found, err
 }
 
 // Revision returns one revision in full.
@@ -153,16 +162,9 @@ func (n *Notebook) Revision(ctx context.Context, viewer Viewer, revisionID strin
 		if err != nil {
 			return err
 		}
-		history, err := s.history(stored.noteID)
-		if err != nil {
-			return err
-		}
-		for _, summary := range history {
-			if summary.ID == revisionID {
-				found = Revision{summary, stored.Content}
-			}
-		}
-		return nil
+		found.Content = stored.Content
+		found.RevisionSummary, err = s.scanRevisionSummary(s.queryRow(`SELECT `+s.revisionSummaryColumns()+` FROM revisions r WHERE r.id = ?`, revisionID))
+		return err
 	})
 	return found, err
 }

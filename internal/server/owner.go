@@ -21,7 +21,7 @@ func logInByPassword(q *request, body loginRequest) (any, error) {
 	if wait := s.passwords.use(sender); wait > 0 {
 		return nil, tooManyAttempts(wait)
 	}
-	done, err := s.checkingPassword.take(q.Context(), s.limits.turn)
+	done, err := s.checkingPassword.Take(q.Context(), s.limits.turn)
 	if err != nil {
 		return nil, err
 	}

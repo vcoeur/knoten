@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTitles(t *testing.T) {
@@ -176,10 +177,13 @@ func TestExcerpt(t *testing.T) {
 		{long + "Le CŒUR bat. " + long, "coeur", strings.Repeat("mot ", 14) + "Le CŒUR bat. " + strings.TrimSpace(strings.Repeat("mot ", 32))},
 		{strings.Repeat("é", 300) + "-zed", "zed", strings.Repeat("é", 59) + "-zed"},
 	} {
-		got := excerpt(example.body, parseQuery(example.query))
+		got := excerpt(example.body, parseQuery(example.query), time.Now().Add(time.Minute))
 		if got != example.want {
 			t.Errorf("%q in %.20q: got %q, want %q", example.query, example.body, got, example.want)
 		}
+	}
+	if got := excerpt("start "+long+"zed", parseQuery("zed"), time.Now()); !strings.HasPrefix(got, "start mot") {
+		t.Errorf("without time to look: got %q", got)
 	}
 }
 
@@ -219,9 +223,9 @@ func TestNameLimit(t *testing.T) {
 	if must(t, links, err); len(links) != 1 || links[0].Note == nil || links[0].Note.ID != target.ID {
 		t.Errorf("%d links are recorded, want 1", len(links))
 	}
-	tags, err := notebook.Tags(t.Context(), Owner())
-	if must(t, tags, err); len(tags) != 1 || tags[0].Tag != longest {
-		t.Errorf("%d tags are recorded, want 1", len(tags))
+	tags, err := notebook.Tags(t.Context(), Owner(), WholeList)
+	if must(t, tags, err); len(tags.Items) != 1 || tags.Items[0].Tag != longest {
+		t.Errorf("%d tags are recorded, want 1", tags.Total)
 	}
 	if note.Body != body {
 		t.Error("the text was changed")

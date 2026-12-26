@@ -17,7 +17,10 @@ Each call says what it needs: **nobody** (no login), **read**, **append**, **wri
 - A change answers with the note without its body, and `changed`. It is false if the note was already like that.
 - A list is `{"data": [...], "total": n}`, with `total` on all pages. Notes in lists have no body.
 - Dates are in UTC. An id stays for good. `revision` changes with each change of the note.
-- Notes over 1 MB are read and saved one at a time, so these requests can wait for each other.
+- **Requests of agents take turns**, so that they cannot keep the owner waiting. This is for every call that reads more than one note or revision, such as lists, the search, links and the graph. One of them runs at a time for all agents together, and up to four for the owner. Each token waits with one request at a time, so many requests of one agent do not keep another one waiting. After 30 seconds without a turn, a request gets `in_use`.
+- **The work of these calls is given up with `too_slow`**, after 5 seconds for an agent and a minute for the owner. There is never a part of the answer.
+- **Each token has at most four requests at work**, and four uploads or downloads apart from these. You can send more at once: the others wait, and get `in_use` after 30 seconds. An upload or a download waits longer, up to 5 minutes. A token that is revoked meanwhile gets `unauthorized`.
+- Notes over 1 MB are read and saved one at a time for all agents, and one at a time for the owner. Changes of agents wait for each other in the same way.
 
 An error has a status other than 2xx, and says more in `error`, `message` and sometimes other fields:
 
@@ -42,6 +45,7 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 | 500 | `damaged` | The database or an attachment is damaged. The owner can run `knoten check` |
 | 500 | `system` | Anything else |
 | 503 | `in_use` | Another program or request holds what this one needs. Try again in a moment |
+| 503 | `too_slow` | Finding the answer takes too long, for example because many notes share their aliases. Ask for less, such as a smaller `depth`. The same request will probably fail again |
 | 503 | `stopped` | The request took too long, or the server stops. A change may have been saved: look before you repeat it |
 | 503 | `newer_version` | A newer knoten has changed the database. Update the server |
 
@@ -503,6 +507,8 @@ Needs: **read**
 
 The notes around a note, and the links between them. `depth` is from 0 to 5, and 1 if left out. `direction` is `both`, `out` or `in`.
 
+An answer has at most 300 notes, the nearest ones, and at most 2,000 links. `more_nodes` and `more_edges` tell that notes, or links between these notes, are left out. Each note keeps the link by which it was found.
+
 ```http
 GET /api/v1/notes/$NOTE/graph?depth=1&direction=out
 ```
@@ -536,7 +542,9 @@ GET /api/v1/notes/$NOTE/graph?depth=1&direction=out
       "from": "01a2b0dd-86d7-7d59-a5da-4e4dcdcf01a0",
       "to": "01a2b0dd-86e1-7f91-9142-70edf5f069f4"
     }
-  ]
+  ],
+  "more_nodes": false,
+  "more_edges": false
 }
 ```
 
@@ -658,7 +666,7 @@ GET /api/v1/duplicates
 
 Needs: **read**
 
-The notes in the trash. `limit` (50, at most 200) and `offset` choose the page.
+The notes in the trash, each with its `revision`. Send that as `from` to restore or purge exactly what you saw: if the note has changed since, the error is `conflict`. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
 GET /api/v1/trash
@@ -674,7 +682,8 @@ GET /api/v1/trash
       "hidden": false,
       "created": "2026-12-26T05:40:39.474Z",
       "updated": "2026-12-26T05:40:39.479Z",
-      "deleted": "2026-12-26T05:40:39.479Z"
+      "deleted": "2026-12-26T05:40:39.479Z",
+      "revision": "Q3ZK7M2XWB5NHT6RDYPC4JAVEU"
     }
   ],
   "total": 1

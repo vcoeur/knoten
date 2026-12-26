@@ -648,7 +648,7 @@ func look(ctx context.Context, notebook *notes.Notebook, viewer notes.Viewer) (s
 		seen.latest = live.Notes[0]
 	}
 	if len(trash.Notes) > 0 {
-		seen.lastTrashed = trash.Notes[0]
+		seen.lastTrashed = trash.Notes[0].Summary
 	}
 	return seen, nil
 }

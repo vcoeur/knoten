@@ -125,7 +125,7 @@ func (s *Store) Write(ctx context.Context, change func(*sql.Tx) error) error {
 		defer func() { <-s.writing }()
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(busyTimeout):
+	case <-time.After(ownWritesTimeout):
 		return ErrLocked
 	}
 	return inTransaction(ctx, s.database, nil, func(transaction *sql.Tx) error {

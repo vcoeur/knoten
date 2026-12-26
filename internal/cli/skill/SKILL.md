@@ -32,7 +32,7 @@ Put `--` before a title that starts with a dash, and flags before that: `knoten 
 | `knoten read "Title" --json` | The note: `body`, `aliases`, `properties`, and its `revision` |
 | `knoten list --json` | Notes, last changed first. `--kind`, `--tag` |
 | `knoten links "Title" --json`, `backlinks` | Where its links lead (`note` is null if nowhere), and which notes link to it |
-| `knoten graph "Title" --depth 2 --json` | The notes around it |
+| `knoten graph "Title" --depth 2 --json` | The notes around it. `more_nodes` or `more_edges` is true if a limit left some out |
 | `knoten tags --json`, `kinds`, `unresolved` | What is in use, and links that lead nowhere |
 | `knoten history "Title" --json`, `history show REVISION` | Earlier revisions |
 
@@ -85,6 +85,7 @@ With `--json`, an error is `{"error": "<kind>", "message": "...", "code": n}` on
 | `conflict` | Read the note again, then redo the change |
 | `title_taken` | Choose another title, or change the note that has it: `taken_by` is its id |
 | `in_use` | Another program uses the database: wait a few seconds and try again. If it goes on, tell the user |
+| `too_slow` | Ask for less, for example with a smaller `--depth` |
 | `invalid`, `over_limit` | The message says which rule or limit |
 | `forbidden` | Stop, and tell the user |
 | `in_trash`, `not_in_trash` | `knoten trash --json` lists the trash |

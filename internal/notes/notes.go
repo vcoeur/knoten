@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/turns"
 )
 
 var (
@@ -30,6 +31,8 @@ var (
 	ErrInTrash = errors.New("the note is in the trash")
 	// ErrNotInTrash means that only a note in the trash can be restored or purged.
 	ErrNotInTrash = errors.New("the note is not in the trash")
+	// ErrTooSlow means that finding the answer was given up. It says nothing about why: that could tell an agent of hidden notes.
+	ErrTooSlow = errors.New("finding this takes too long, so it was given up")
 	// ErrBadImport means that the id or the dates of an imported note cannot be used.
 	ErrBadImport = errors.New("not a valid note to import")
 )
@@ -120,6 +123,9 @@ type Notebook struct {
 	now   func() time.Time
 	// derivedVersion is the version of the rules of this program for derived data.
 	derivedVersion string
+	// agentChanges keeps the changes of agents from filling the queue at the database, where the owner waits too. Then no more than
+	// one of them is ever before a change of the owner.
+	agentChanges *turns.Queue
 }
 
 // New returns the notes of an open database. The caller still closes the database.
@@ -131,7 +137,7 @@ func New(ctx context.Context, database *store.Store) (*Notebook, error) {
 }
 
 func openVersion(ctx context.Context, database *store.Store, version string) (*Notebook, error) {
-	notebook := &Notebook{store: database, now: time.Now, derivedVersion: version}
+	notebook := &Notebook{store: database, now: time.Now, derivedVersion: version, agentChanges: turns.NewQueue(1)}
 	if _, err := notebook.deriveOutdated(ctx); err != nil {
 		return nil, fmt.Errorf("update search, links and tags: %w", err)
 	}
@@ -157,6 +163,26 @@ func (n *Notebook) read(ctx context.Context, viewer Viewer, use func(*session) e
 	})
 }
 
+// longestSearch is how long readBriefly works. Only tests change it.
+var longestSearch = time.Minute
+
+// readBriefly is read for what follows links, or reads many notes. No count of notes, links or aliases tells how long that
+// takes, and anyone who can write notes can make it slow. It returns ErrTooSlow rather than a part of the answer.
+//
+// A caller that keeps others waiting can set an earlier end, with context.WithTimeoutCause and ErrTooSlow.
+func (n *Notebook) readBriefly(ctx context.Context, viewer Viewer, use func(*session) error) error {
+	limited, cancel := context.WithTimeoutCause(ctx, longestSearch, ErrTooSlow)
+	defer cancel()
+	err := n.read(limited, viewer, use)
+	if err != nil && context.Cause(limited) == ErrTooSlow {
+		return ErrTooSlow
+	}
+	return err
+}
+
+// agentPatience is how long a change of an agent waits for those of other agents. Only tests change it.
+var agentPatience = 30 * time.Second
+
 func (n *Notebook) write(ctx context.Context, viewer Viewer, needed role, change func(*session) error) error {
 	return n.writeReading(ctx, viewer, needed, nil, change)
 }
@@ -165,6 +191,13 @@ func (n *Notebook) write(ctx context.Context, viewer Viewer, needed role, change
 func (n *Notebook) writeReading(ctx context.Context, viewer Viewer, needed role, ready *reading, change func(*session) error) error {
 	if err := viewer.require(needed); err != nil {
 		return err
+	}
+	if !viewer.isOwner() {
+		done, err := n.agentChanges.Take(ctx, viewer.name, agentPatience)
+		if err != nil {
+			return err
+		}
+		defer done()
 	}
 	return n.store.Write(ctx, func(transaction *sql.Tx) error {
 		return change(n.session(ctx, transaction, viewer, ready))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -15,9 +16,17 @@ const (
 	agentSearchTable = "search_agents"
 )
 
+// excerptTime is how long one search looks for words in the bodies that it found. That takes seconds for a large one. Only tests
+// change it.
+var excerptTime = time.Second
+
 // searchDocument is a note as search sees it: folded, so that "Cœur" is found by "coeur".
 type searchDocument struct {
 	title, aliases, body string
+}
+
+func (d *searchDocument) equal(other *searchDocument) bool {
+	return d == other || d != nil && other != nil && *d == *other
 }
 
 // fold writes text in the form that search compares: lowercase, without accents, œ as oe, æ as ae, ß as ss.
@@ -119,7 +128,8 @@ func expression(terms []term) string {
 // SearchResult is a note that matches a search.
 type SearchResult struct {
 	Summary
-	// Excerpt is a part of the body as written, around the first word that matches, or its start.
+	// Excerpt is a part of the body as written, around the first word that matches. It is the start of the body if no word
+	// matches there, or if the search has already spent excerptTime on looking.
 	Excerpt string
 }
 
@@ -135,7 +145,7 @@ type SearchResults struct {
 // quotes must follow each other. A query without any word finds nothing.
 //
 // The note whose title is the query comes first, then the notes with every word in the title, then those with every word
-// in the title or the aliases, then the others. In each group, the last changed comes first.
+// in the title or the aliases, then the others. In each group, the last changed comes first. It can return ErrTooSlow.
 func (n *Notebook) Search(ctx context.Context, viewer Viewer, query string, filter Filter, page Page) (SearchResults, error) {
 	found := SearchResults{Results: []SearchResult{}}
 	query = query[:min(len(query), MaxNameSize)]
@@ -146,7 +156,7 @@ func (n *Notebook) Search(ctx context.Context, viewer Viewer, query string, filt
 	}
 	filterCondition, filterArguments := filter.condition()
 	limit, offset := page.limitAndOffset()
-	err := n.read(ctx, viewer, func(s *session) error {
+	err := n.readBriefly(ctx, viewer, func(s *session) error {
 		if len(terms) == 0 {
 			return nil
 		}
@@ -165,6 +175,7 @@ func (n *Notebook) Search(ctx context.Context, viewer Viewer, query string, filt
 			return err
 		}
 		found.Total = len(numbers)
+		until := time.Now().Add(excerptTime)
 		for _, number := range numbers[min(offset, len(numbers)):min(offset+limit, len(numbers))] {
 			var result SearchResult
 			var body string
@@ -172,7 +183,7 @@ func (n *Notebook) Search(ctx context.Context, viewer Viewer, query string, filt
 			if err != nil {
 				return err
 			}
-			result.Excerpt = excerpt(body, terms)
+			result.Excerpt = excerpt(body, terms, until)
 			found.Results = append(found.Results, result)
 		}
 		return nil
@@ -181,9 +192,9 @@ func (n *Notebook) Search(ctx context.Context, viewer Viewer, query string, filt
 }
 
 // excerpt cuts a readable part out of a body, unchanged.
-func excerpt(body string, terms []term) string {
+func excerpt(body string, terms []term, until time.Time) string {
 	const before, length = 60, 200 // In characters.
-	match := firstMatch(body, terms)
+	match := firstMatch(body, terms, until)
 	start := match
 	for range before {
 		_, size := utf8.DecodeLastRuneInString(body[:start])
@@ -205,8 +216,9 @@ func excerpt(body string, terms []term) string {
 	return strings.TrimSpace(body[start:end])
 }
 
-// firstMatch returns where the first word of the body that belongs to a term starts, or 0.
-func firstMatch(body string, terms []term) int {
+// firstMatch returns where the first word of the body that belongs to a term starts, or 0 if there is none, or none was found
+// until then.
+func firstMatch(body string, terms []term, until time.Time) int {
 	matches := func(word string) bool {
 		return slices.ContainsFunc(terms, func(wanted term) bool {
 			last := len(wanted.words) - 1
@@ -219,6 +231,9 @@ func firstMatch(body string, terms []term) int {
 		case isWordRune(r) && wordStart < 0:
 			wordStart = position
 		case !isWordRune(r) && wordStart >= 0:
+			if time.Now().After(until) {
+				return 0
+			}
 			if matches(fold(body[wordStart:position])) {
 				return wordStart
 			}
