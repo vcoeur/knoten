@@ -11,34 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
 )
-
-type attachmentDocument struct {
-	Hash      string `json:"hash"`
-	Name      string `json:"name"`
-	MediaType string `json:"media_type"`
-	Size      int64  `json:"size"`
-	Link      string `json:"link"` // What to write in a note.
-}
-
-func describeAttachment(file notes.Attachment) attachmentDocument {
-	return attachmentDocument{file.Hash, file.Name, file.MediaType, file.Size, attachmentLink(file)}
-}
-
-var escapeLinkText = strings.NewReplacer(`[`, `\[`, `]`, `\]`)
-
-func attachmentLink(file notes.Attachment) string {
-	link := fmt.Sprintf("[%s](attachment:%s)", escapeLinkText.Replace(file.Name), file.Hash)
-	if strings.HasPrefix(file.MediaType, "image/") {
-		return "!" + link
-	}
-	return link
-}
 
 func (p *program) uploadCommand() *cobra.Command {
 	var name string
@@ -48,8 +26,9 @@ func (p *program) uploadCommand() *cobra.Command {
 			if err != nil {
 				return result{}, err
 			}
-			return result{data: describeAttachment(file), text: fmt.Sprintf("Stored %q, %d bytes\n  hash  %s\n  link  %s\n",
-				file.Name, file.Size, file.Hash, attachmentLink(file))}, nil
+			document := exchange.NewAttachment(file)
+			return result{data: document, text: fmt.Sprintf("Stored %q, %d bytes\n  hash  %s\n  link  %s\n",
+				file.Name, file.Size, file.Hash, document.Link)}, nil
 		})
 	command.Flags().StringVar(&name, "name", "", "store it under this `NAME`")
 	return command
@@ -96,9 +75,9 @@ func (p *program) downloadCommand() *cobra.Command {
 			return result{}, err
 		}
 		document := struct {
-			attachmentDocument
+			exchange.Attachment
 			Path string `json:"path"`
-		}{describeAttachment(file), path}
+		}{exchange.NewAttachment(file), path}
 		return result{data: document, text: fmt.Sprintf("Saved %d bytes in %s\n", file.Size, path)}, nil
 	})
 	command.Flags().StringVarP(&destination, "output", "o", "", "save it at `PATH` instead of under its own name in this folder")
@@ -137,8 +116,7 @@ func writeWhole(path string, replaces bool, mode os.FileMode, write func(io.Writ
 	return os.Rename(draft.Name(), path)
 }
 
-// unusedAge spares the file of a note that is still being written.
-const unusedAge = 24 * time.Hour
+const unusedAge = notes.UsualUnusedAge
 
 func (p *program) attachmentsCommand() *cobra.Command {
 	var isConfirmed bool
@@ -151,7 +129,7 @@ func (p *program) attachmentsCommand() *cobra.Command {
 			if err != nil {
 				return result{}, err
 			}
-			return result{data: map[string]int{"removed": removed}, text: fmt.Sprintf("%d unused files removed\n", removed)}, nil
+			return result{data: exchange.Removed{Removed: removed}, text: fmt.Sprintf("%d unused files removed\n", removed)}, nil
 		}))
 	addConfirmation(&isConfirmed, clean)
 	return p.groupCommand("attachments", "Look after the stored files", clean)

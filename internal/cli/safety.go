@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/vcoeur/knoten/internal/notes"
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/store"
 )
 
@@ -91,7 +91,7 @@ func (p *program) backupRestoreCommand() *cobra.Command {
 				Replaced   *string `json:"replaced"` // Nil if there was no database.
 				Encrypted  bool    `json:"encrypted"`
 				KeyChanged *bool   `json:"key_changed"` // The replaced database had another key, or only one of them has one. Nil if unknown.
-			}{database, nilIfEmpty(replaced), !key.IsZero(), keyChanged}
+			}{database, exchange.NilIfEmpty(replaced), !key.IsZero(), keyChanged}
 			text := fmt.Sprintf("Restored %s\n", database)
 			if !document.Encrypted {
 				text += "It is not encrypted.\n"
@@ -119,12 +119,6 @@ func hasOtherKey(database string, key store.Key) (bool, error) {
 	return errors.Is(err, store.ErrNotEncrypted), nil // Any other problem says nothing about the key.
 }
 
-type problemDocument struct {
-	NoteID     *string `json:"note_id"` // Nil if it belongs to no note.
-	Detail     string  `json:"detail"`
-	Repairable bool    `json:"repairable"`
-}
-
 func (p *program) checkCommand() *cobra.Command {
 	return forOwner(p.notesCommand("check", "Read everything and report damage", func(ctx context.Context, v *vault, _ []string) (result, error) {
 		problems, err := v.notes.Check(ctx, v.viewer)
@@ -132,18 +126,14 @@ func (p *program) checkCommand() *cobra.Command {
 			return result{}, err
 		}
 		var text strings.Builder
-		found := listOf(problems, func(problem notes.Problem) problemDocument {
+		for _, problem := range problems {
 			remedy := "only a backup can bring it back"
 			if problem.Repairable {
 				remedy = "`knoten repair` corrects it"
 			}
 			fmt.Fprintf(&text, "%s  %s (%s)\n", problem.NoteID, problem.Detail, remedy)
-			return problemDocument{nilIfEmpty(problem.NoteID), problem.Detail, problem.Repairable}
-		})
-		document := struct {
-			OK bool `json:"ok"`
-			list[problemDocument]
-		}{len(problems) == 0, found}
+		}
+		document := exchange.NewHealth(problems)
 		if document.OK {
 			return result{data: document, text: "No problem was found\n"}, nil
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
 )
 
@@ -34,12 +35,6 @@ func (v *vault) findByID(ctx context.Context, id string) (notes.Note, error) {
 	return v.notes.Get(ctx, v.viewer, strings.ToLower(id))
 }
 
-// candidate is a note that the user may have meant.
-type candidate struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-}
-
 // addHints tells where a note could be that was not found: in the trash, or under a close title.
 func (v *vault) addHints(ctx context.Context, name string, err error) error {
 	if v.hintsLeft == 0 {
@@ -52,17 +47,17 @@ func (v *vault) addHints(ctx context.Context, name string, err error) error {
 		return err
 	}
 	if len(inTrash) > 0 {
-		candidates, ids := []candidate{}, []string{}
+		candidates, ids := []exchange.Candidate{}, []string{}
 		for _, note := range inTrash {
-			candidates = append(candidates, candidate{note.ID, note.Title})
+			candidates = append(candidates, exchange.NewCandidate(note))
 			ids = append(ids, note.ID)
 		}
 		err = extend(err, fmt.Sprintf("It is in the trash. `knoten read` shows it by its id, and `knoten restore` brings it back: %s", strings.Join(ids, ", ")),
 			map[string]any{"in_trash": candidates})
 	}
-	candidates, titles := []candidate{}, []string{}
+	candidates, titles := []exchange.Candidate{}, []string{}
 	for _, note := range similar {
-		candidates = append(candidates, candidate{note.ID, note.Title})
+		candidates = append(candidates, exchange.NewCandidate(note))
 		titles = append(titles, fmt.Sprintf("%q", note.Title))
 	}
 	sentence := ""
@@ -88,9 +83,9 @@ func (v *vault) findInTrash(ctx context.Context, name string) (notes.Note, error
 	case 1:
 		return v.notes.Get(ctx, v.viewer, found[0].ID)
 	}
-	candidates, ids := []candidate{}, []string{}
+	candidates, ids := []exchange.Candidate{}, []string{}
 	for _, note := range found {
-		candidates = append(candidates, candidate{note.ID, note.Title})
+		candidates = append(candidates, exchange.NewCandidate(note))
 		ids = append(ids, fmt.Sprintf("%s (deleted %s)", note.ID, localTime(note.Deleted)))
 	}
 	return notes.Note{}, &failure{kind: kindAmbiguous, details: map[string]any{"candidates": candidates},
@@ -104,7 +99,7 @@ func (p *program) readCommand() *cobra.Command {
 			if err != nil {
 				return result{}, err
 			}
-			return result{data: describeNote(note), text: noteText(note)}, nil
+			return result{data: exchange.NewNote(note), text: noteText(note)}, nil
 		})
 }
 
@@ -183,11 +178,6 @@ func (v *vault) listPage(pages pageFlags, read func(notes.Page) (notes.NoteList,
 	return summaries(found.Notes, found.Total, page), nil
 }
 
-type searchDocument struct {
-	summaryDocument
-	Excerpt string `json:"excerpt"`
-}
-
 func (p *program) searchCommand() *cobra.Command {
 	var filter notes.Filter
 	var pages pageFlags
@@ -201,10 +191,6 @@ func (p *program) searchCommand() *cobra.Command {
 			if err != nil {
 				return result{}, err
 			}
-			document := listOf(found.Results, func(match notes.SearchResult) searchDocument {
-				return searchDocument{describeSummary(match.Summary), match.Excerpt}
-			})
-			document.Total = found.Total
 			var text strings.Builder
 			for _, match := range found.Results {
 				text.WriteString(summaryLine(match.Summary))
@@ -212,18 +198,11 @@ func (p *program) searchCommand() *cobra.Command {
 					fmt.Fprintf(&text, "    %s\n", excerpt)
 				}
 			}
-			return result{data: document, text: text.String() + pageLine(len(found.Results), found.Total, page)}, nil
+			return result{data: exchange.NewSearchResults(found), text: text.String() + pageLine(len(found.Results), found.Total, page)}, nil
 		})
 	addFilter(&filter, command.Flags())
 	pages.addTo(command.Flags())
 	return command
-}
-
-type linkDocument struct {
-	Target  string           `json:"target"`
-	Heading string           `json:"heading"`
-	Text    string           `json:"text"`
-	Note    *summaryDocument `json:"note"` // Nil if it leads nowhere.
 }
 
 func (p *program) linksCommand() *cobra.Command {
@@ -238,18 +217,14 @@ func (p *program) linksCommand() *cobra.Command {
 				return result{}, err
 			}
 			var text strings.Builder
-			document := listOf(links, func(link notes.Link) linkDocument {
-				described := linkDocument{link.Target, link.Heading, link.Text, nil}
+			for _, link := range links {
 				where := "leads nowhere"
 				if link.Note != nil {
-					target := describeSummary(*link.Note)
-					described.Note = &target
-					where = fmt.Sprintf("%s  %s", target.ID, target.Title)
+					where = fmt.Sprintf("%s  %s", link.Note.ID, link.Note.Title)
 				}
 				fmt.Fprintf(&text, "[[%s]]  →  %s\n", link.Target, where)
-				return described
-			})
-			return result{data: document, text: orNothing(text.String())}, nil
+			}
+			return result{data: exchange.ListOf(links, exchange.NewLink), text: orNothing(text.String())}, nil
 		})
 }
 
@@ -275,11 +250,6 @@ func (p *program) backlinksCommand() *cobra.Command {
 		})
 }
 
-type unresolvedDocument struct {
-	Target string          `json:"target"`
-	From   summaryDocument `json:"from"`
-}
-
 func (p *program) unresolvedCommand() *cobra.Command {
 	return p.notesCommand("unresolved", "List the links that lead to no note", func(ctx context.Context, v *vault, _ []string) (result, error) {
 		links, err := v.notes.UnresolvedLinks(ctx, v.viewer)
@@ -287,17 +257,11 @@ func (p *program) unresolvedCommand() *cobra.Command {
 			return result{}, err
 		}
 		var text strings.Builder
-		document := listOf(links, func(link notes.UnresolvedLink) unresolvedDocument {
+		for _, link := range links {
 			fmt.Fprintf(&text, "[[%s]]  in  %s  %s\n", link.Target, link.From.ID, link.From.Title)
-			return unresolvedDocument{link.Target, describeSummary(link.From)}
-		})
-		return result{data: document, text: orNothing(text.String())}, nil
+		}
+		return result{data: exchange.ListOf(links, exchange.NewUnresolvedLink), text: orNothing(text.String())}, nil
 	})
-}
-
-type tagDocument struct {
-	Tag   string `json:"tag"`
-	Notes int    `json:"notes"`
 }
 
 func (p *program) tagsCommand() *cobra.Command {
@@ -307,17 +271,11 @@ func (p *program) tagsCommand() *cobra.Command {
 			return result{}, err
 		}
 		var text strings.Builder
-		document := listOf(tags, func(tag notes.TagCount) tagDocument {
+		for _, tag := range tags {
 			fmt.Fprintf(&text, "%6d  #%s\n", tag.Notes, tag.Tag)
-			return tagDocument(tag)
-		})
-		return result{data: document, text: orNothing(text.String())}, nil
+		}
+		return result{data: exchange.ListOf(tags, exchange.NewTagCount), text: orNothing(text.String())}, nil
 	})
-}
-
-type kindDocument struct {
-	Kind  string `json:"kind"`
-	Notes int    `json:"notes"`
 }
 
 func (p *program) kindsCommand() *cobra.Command {
@@ -327,16 +285,11 @@ func (p *program) kindsCommand() *cobra.Command {
 			return result{}, err
 		}
 		var text strings.Builder
-		document := listOf(kinds, func(kind notes.KindCount) kindDocument {
+		for _, kind := range kinds {
 			fmt.Fprintf(&text, "%6d  %s\n", kind.Notes, kind.Kind)
-			return kindDocument(kind)
-		})
-		return result{data: document, text: orNothing(text.String())}, nil
+		}
+		return result{data: exchange.ListOf(kinds, exchange.NewKindCount), text: orNothing(text.String())}, nil
 	})
-}
-
-type duplicateDocument struct {
-	Notes []summaryDocument `json:"notes"`
 }
 
 func (p *program) duplicatesCommand() *cobra.Command {
@@ -347,25 +300,24 @@ func (p *program) duplicatesCommand() *cobra.Command {
 				return result{}, err
 			}
 			var text strings.Builder
-			document := listOf(groups, func(group []notes.Summary) duplicateDocument {
+			for _, group := range groups {
 				if text.Len() > 0 {
 					text.WriteString("\n")
 				}
 				for _, note := range group {
 					text.WriteString(summaryLine(note))
 				}
-				return duplicateDocument{listOf(group, describeSummary).Data}
-			})
-			return result{data: document, text: orNothing(text.String())}, nil
+			}
+			return result{data: exchange.ListOf(groups, exchange.NewDuplicate), text: orNothing(text.String())}, nil
 		})
 }
 
-var directions = []string{"both", "out", "in"}
+var directions = []string{string(notes.BothDirections), string(notes.OutOfNotes), string(notes.IntoNotes)}
 
 func (p *program) graphCommand() *cobra.Command {
 	var depth int
 	var direction string
-	const deepest = 5
+	const deepest = notes.MaxGraphDepth
 	command := p.notesCommand("graph NOTE", "Show the notes around a note, and the links between them",
 		func(ctx context.Context, v *vault, arguments []string) (result, error) {
 			if depth < 0 || depth > deepest {
@@ -378,98 +330,15 @@ func (p *program) graphCommand() *cobra.Command {
 			if err != nil {
 				return result{}, err
 			}
-			found, err := v.explore(ctx, start.Summary, depth, direction)
-			return result{data: found, text: found.text()}, err
+			found, err := v.notes.Graph(ctx, v.viewer, start.ID, depth, notes.Direction(direction))
+			return result{data: exchange.NewGraph(found), text: graphText(found)}, err
 		})
 	command.Flags().IntVar(&depth, "depth", 1, fmt.Sprintf("follow at most `COUNT` links in a row, up to %d", deepest))
 	command.Flags().StringVar(&direction, "direction", directions[0], "follow links out of notes, into them, or both: `out, in or both`")
 	return command
 }
 
-type graphDocument struct {
-	Nodes []graphNode `json:"nodes"`
-	Edges []graphEdge `json:"edges"`
-}
-
-type graphNode struct {
-	summaryDocument
-	Distance int `json:"distance"`
-}
-
-type graphEdge struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
-// explore follows links step by step, then returns every link between the notes that it met. A note that another program
-// deletes meanwhile is treated as one without links.
-func (v *vault) explore(ctx context.Context, start notes.Summary, depth int, direction string) (graphDocument, error) {
-	graph := graphDocument{Edges: []graphEdge{}}
-	isKnown := map[string]bool{}
-	meet := func(note notes.Summary, distance int) {
-		if !isKnown[note.ID] {
-			isKnown[note.ID] = true
-			graph.Nodes = append(graph.Nodes, graphNode{describeSummary(note), distance})
-		}
-	}
-	targetsOf := func(id string) (targets []notes.Summary, err error) {
-		links, err := v.notes.Links(ctx, v.viewer, id)
-		isTarget := map[string]bool{}
-		for _, link := range links {
-			if link.Note != nil && !isTarget[link.Note.ID] {
-				isTarget[link.Note.ID] = true
-				targets = append(targets, *link.Note)
-			}
-		}
-		return targets, ignoreNotFound(err)
-	}
-	meet(start, 0)
-	for position := 0; position < len(graph.Nodes); position++ {
-		node := graph.Nodes[position]
-		if node.Distance == depth {
-			break // The nodes are in the order of their distance.
-		}
-		if direction != "in" {
-			targets, err := targetsOf(node.ID)
-			if err != nil {
-				return graphDocument{}, err
-			}
-			for _, target := range targets {
-				meet(target, node.Distance+1)
-			}
-		}
-		if direction != "out" {
-			sources, err := v.notes.Backlinks(ctx, v.viewer, node.ID)
-			if ignoreNotFound(err) != nil {
-				return graphDocument{}, err
-			}
-			for _, source := range sources {
-				meet(source, node.Distance+1)
-			}
-		}
-	}
-	for _, node := range graph.Nodes {
-		targets, err := targetsOf(node.ID)
-		if err != nil {
-			return graphDocument{}, err
-		}
-		for _, target := range targets {
-			if isKnown[target.ID] {
-				graph.Edges = append(graph.Edges, graphEdge{node.ID, target.ID})
-			}
-		}
-	}
-	return graph, nil
-}
-
-func ignoreNotFound(err error) error {
-	if errors.Is(err, notes.ErrNotFound) {
-		return nil
-	}
-	return err
-}
-
-func (g graphDocument) text() string {
+func graphText(g notes.Graph) string {
 	var text strings.Builder
 	titles := map[string]string{}
 	for _, node := range g.Nodes {

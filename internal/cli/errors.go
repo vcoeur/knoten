@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"regexp"
 	"strings"
 
-	"github.com/vcoeur/knoten/internal/notes"
-	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/exchange"
 )
 
 const (
@@ -20,54 +18,34 @@ const (
 )
 
 const (
-	kindUsage        = "usage"
-	kindAmbiguous    = "ambiguous"
-	kindConfirmation = "confirmation_needed"
-	kindUnavailable  = "unavailable"
-	kindKey          = "key"
-	kindFile         = "file"
-	kindExists       = "exists"
-	kindInUse        = "in_use"
-	kindStopped      = "stopped"
-	kindSystem       = "system"
+	kindUsage        = exchange.KindUsage
+	kindAmbiguous    = exchange.KindAmbiguous
+	kindConfirmation = exchange.KindConfirmation
+	kindUnavailable  = exchange.KindUnavailable
+	kindKey          = exchange.KindKey
+	kindFile         = exchange.KindFile
+	kindExists       = exchange.KindExists
+	kindInUse        = exchange.KindInUse
+	kindStopped      = exchange.KindStopped
+	kindSystem       = exchange.KindSystem
 )
 
-// errorKind is a sort of failure that a program can tell from the others.
+// errorKind is an exchange.ErrorKind that a command can end with.
 type errorKind struct {
 	name    string
 	code    int
 	meaning string
-	causes  []error
 }
 
-// errorKinds is in the order in which the causes are looked for.
-var errorKinds = []errorKind{
-	{kindUsage, exitUserError, "the command line or an environment variable is wrong", nil},
-	{"not_found", exitUserError, "there is no such note, revision or attachment", []error{notes.ErrNotFound}},
-	{kindAmbiguous, exitUserError, "several notes in the trash have this name: use an id", nil},
-	{"conflict", exitUserError, "the note has changed since the revision given with --from", []error{notes.ErrConflict}},
-	{"title_taken", exitUserError, "another note has this title", []error{notes.ErrTitleTaken}},
-	{"in_trash", exitUserError, "the note must be restored first", []error{notes.ErrInTrash}},
-	{"not_in_trash", exitUserError, "only a note in the trash can be restored or purged", []error{notes.ErrNotInTrash}},
-	{"over_limit", exitUserError, "a note or a name is larger than allowed", []error{notes.ErrTooLong}},
-	{"invalid", exitUserError, "a title, a kind, a text, properties or a file name cannot be used",
-		[]error{notes.ErrBadTitle, notes.ErrBadKind, notes.ErrBadText, notes.ErrBadProperties, notes.ErrBadAttachment}},
-	{"forbidden", exitUserError, "this agent may not do that", []error{notes.ErrForbidden, notes.ErrNoViewer}},
-	{kindConfirmation, exitUserError, "the command must be confirmed, for example with --yes", nil},
-	{kindUnavailable, exitUserError, "a command of the Python version that this one does not have", nil},
-	{"restore_interrupted", exitSystemError, "a restore was stopped halfway: the message says how to go on", []error{store.ErrRestoreInterrupted}},
-	{"no_database", exitUserError, "there is no database at this place: `knoten init` creates one", []error{store.ErrMissing}},
-	{kindKey, exitUserError, "the encryption key is missing, wrong or badly protected",
-		[]error{store.ErrKeyNeeded, store.ErrWrongKey, store.ErrMalformedKey, store.ErrKeyFileExposed, store.ErrKeyFileUnusable, store.ErrNotEncrypted}},
-	{"not_a_database", exitUserError, "the file is not a knoten database", []error{store.ErrNotKnoten}},
-	{kindExists, exitUserError, "the file already exists, and knoten does not replace it", []error{store.ErrDestinationExists, fs.ErrExist}},
-	{"newer_version", exitSystemError, "a newer version of knoten has changed the database", []error{store.ErrNewerVersion}},
-	{kindInUse, exitSystemError, "another program uses the database: try again in a moment", []error{store.ErrInUse, store.ErrLocked}},
-	{"damaged", exitSystemError, "the database or an attachment is damaged", []error{store.ErrDamaged}},
-	{kindStopped, exitSystemError, "the command was stopped before its end", []error{context.Canceled}},
-	{kindFile, exitUserError, "a file or a folder cannot be read or written", []error{fs.ErrNotExist, fs.ErrPermission, store.ErrNotPythonIndex, store.ErrPythonIndexVersion}},
-	{kindSystem, exitSystemError, "anything else", nil},
-}
+// errorKinds leaves out the errors that only the server makes.
+var errorKinds = func() (kinds []errorKind) {
+	for _, kind := range exchange.ErrorKinds {
+		if kind.Code != 0 {
+			kinds = append(kinds, errorKind{kind.Name, kind.Code, kind.Meaning})
+		}
+	}
+	return kinds
+}()
 
 // errorFields tells what the fields mean that only some errors have.
 var errorFields = map[string]string{
@@ -91,6 +69,9 @@ type failure struct {
 
 func (f *failure) Error() string { return f.cause.Error() }
 func (f *failure) Unwrap() error { return f.cause }
+
+func (f *failure) FailureKind() string            { return f.kind }
+func (f *failure) FailureDetails() map[string]any { return f.details }
 
 func failed(kind, format string, arguments ...any) *failure {
 	return &failure{kind: kind, cause: fmt.Errorf(format, arguments...)}
@@ -116,21 +97,8 @@ func extend(err error, sentence string, details map[string]any) *failure {
 }
 
 func kindOf(err error) errorKind {
-	var known *failure
-	errors.As(err, &known)
-	for _, kind := range errorKinds {
-		if known != nil && known.kind == kind.name {
-			return kind
-		}
-	}
-	for _, kind := range errorKinds {
-		for _, cause := range kind.causes {
-			if errors.Is(err, cause) {
-				return kind
-			}
-		}
-	}
-	return errorKinds[len(errorKinds)-1]
+	kind := exchange.KindOf(err)
+	return errorKind{kind.Name, kind.Code, kind.Meaning}
 }
 
 // orStopped replaces the error of SQLite when a stopped command was waiting for another program.
@@ -152,23 +120,12 @@ func kindWhen(ctx context.Context, err error) errorKind {
 
 // errorDocument is how an error looks in JSON, alone or in the report of a batch.
 func (p *program) errorDocument(ctx context.Context, err error) map[string]any {
-	document := map[string]any{}
-	var conflict *notes.ConflictError
-	if errors.As(err, &conflict) {
-		document["id"], document["current_revision"] = conflict.Current.ID, conflict.Current.RevisionID
+	kind := exchange.KindOf(err)
+	if stopped := kindWhen(ctx, err); stopped.name != kind.Name {
+		kind = exchange.KindOf(ctx.Err())
 	}
-	var taken *notes.TitleTakenError
-	if errors.As(err, &taken) {
-		document["taken_by"] = taken.HolderID
-	}
-	var known *failure
-	if errors.As(err, &known) {
-		for name, value := range known.details {
-			document[name] = value
-		}
-	}
-	kind := kindWhen(ctx, err)
-	document["error"], document["message"], document["code"] = kind.name, p.message(err), kind.code
+	document := exchange.ErrorDocument(err, kind, p.message(err))
+	document["code"] = kind.Code
 	return document
 }
 

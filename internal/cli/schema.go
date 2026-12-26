@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/vcoeur/knoten/internal/notes"
+	"github.com/vcoeur/knoten/internal/exchange"
 )
 
 type schemaDocument struct {
@@ -45,13 +45,11 @@ type kindOfError struct {
 
 func (p *program) schemaCommand(root *cobra.Command) *cobra.Command {
 	return p.command("schema", "Describe every command, flag, error and limit, for programs", func(context.Context, caller, []string) (result, error) {
+		limits := exchange.Limits()
+		limits["batch_bytes"] = maxBatchSize
 		document := schemaDocument{
 			Commands: []commandDocument{}, Flags: describeFlags(root.PersistentFlags()), Errors: []kindOfError{}, ErrorFields: errorFields,
-			Limits: map[string]int{
-				"body_bytes": notes.MaxBodySize, "body_lines": notes.MaxLines, "body_words": notes.MaxTotalWords, "body_different_words": notes.MaxWords,
-				"name_bytes": notes.MaxNameSize, "title_aliases_properties_bytes": notes.MaxDetailsSize,
-				"links_tags_aliases_attachments": notes.MaxEntries, "page_results": notes.MaxPageSize, "batch_bytes": maxBatchSize,
-			},
+			Limits:      limits,
 			Environment: map[string]string{}, Access: accessNames,
 		}
 		var text strings.Builder

@@ -21,6 +21,12 @@ import (
 // ErrBadAttachment means that the name or the type of an attachment cannot be used.
 var ErrBadAttachment = errors.New("not a valid attachment")
 
+// ErrIncomplete means that the content of an attachment stopped before its end, so nothing was stored.
+var ErrIncomplete = errors.New("the attachment is not complete")
+
+// UsualUnusedAge is a good age for RemoveUnusedAttachments: it spares the file of a note that is still being written.
+const UsualUnusedAge = 24 * time.Hour
+
 // pieceSize is how much of an attachment is in memory at a time.
 const pieceSize = 256 << 10
 
@@ -96,8 +102,9 @@ func checkFile(name, mediaType string) error {
 func (n *Notebook) savePieces(ctx context.Context, viewer Viewer, number int64, content io.Reader) (contentHash string, size int64, err error) {
 	hash := sha256.New()
 	piece := make([]byte, pieceSize)
+	whole := wholeReader{content}
 	for position := 0; ; position++ {
-		length, readErr := io.ReadFull(content, piece)
+		length, readErr := io.ReadFull(whole, piece)
 		isLast := readErr == io.EOF || readErr == io.ErrUnexpectedEOF
 		if readErr != nil && !isLast {
 			return "", 0, readErr
@@ -116,6 +123,18 @@ func (n *Notebook) savePieces(ctx context.Context, viewer Viewer, number int64, 
 			return hex.EncodeToString(hash.Sum(nil)), size, nil
 		}
 	}
+}
+
+// wholeReader keeps an upload that was cut from looking complete: a network connection reports that with the error that
+// io.ReadFull also uses for a last piece that is short.
+type wholeReader struct{ source io.Reader }
+
+func (r wholeReader) Read(buffer []byte) (int, error) {
+	length, err := r.source.Read(buffer)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		err = fmt.Errorf("%w: it ended too early", ErrIncomplete)
+	}
+	return length, err
 }
 
 // finishAttachment gives the uploaded row its hash. If the content is already stored, the new pieces replace the old ones,

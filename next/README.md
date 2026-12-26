@@ -1,8 +1,8 @@
 # knoten, Go version (in progress)
 
-This is the next version of knoten, written in Go. It can be used from the terminal, and by agents, with notes on one computer. Sync is missing, and nothing is released: you build it yourself with `make go-build`, which makes `bin/knoten`. The released version is the Python package described in the [main README](../README.md).
+This is the next version of knoten, written in Go. It can be used from the terminal, by agents, and over HTTP. Web pages and sync are missing, and nothing is released: you build it yourself with `make go-build`, which makes `bin/knoten`. The released version is the Python package described in the [main README](../README.md).
 
-**[Commands](commands.md)** describes how to use it, and **[Notes as Markdown files](markdown.md)** the export and the import. This page describes how it works.
+**[Commands](commands.md)** describes how to use it, **[Notes as Markdown files](markdown.md)** the export and the import, **[The server](server.md)** how to reach the notes over HTTP, and **[The HTTP API](api.md)** its calls. This page describes how it works.
 
 Both versions can be installed, because they use other files. The program has the same name, `knoten`, so call this one by its path.
 
@@ -56,7 +56,7 @@ A key is 32 random bytes, written as 64 hexadecimal digits. It comes from an ord
 
 ## Notes
 
-The code is in `internal/notes/`. It holds every rule about notes. The command line in `internal/cli/` calls it and adds no rules of its own. The API and sync will do the same.
+The code is in `internal/notes/`. It holds every rule about notes. The command line in `internal/cli/` and the server in `internal/server/` call it and add no rules of their own. Sync will do the same.
 
 ### What a note is
 
@@ -214,6 +214,16 @@ This is a rule that knoten applies, not encryption: a program that can open the 
 - If a program saves a note before its turn in a rebuild, the rebuild still does that note.
 - If the whole file is replaced by an older copy, `Check` finds nothing wrong.
 
+## Server
+
+`knoten serve` is in two packages. `internal/access/` keeps the password, the sessions, the login links and the tokens, in tables of their own. `internal/server/` finds out who is asking, calls `internal/notes/` and writes JSON.
+
+- **One table, `routes`, has every call and who may use it.** The server does not start if a call does not say it.
+- The JSON comes from `internal/exchange/`, which the command line uses too. The kinds of errors are in one table there, each with its exit code and its HTTP status.
+- Passwords are stored with Argon2id, and everything else that lets someone in as the SHA-256 of a random value of 260 bits.
+- Only one server at a time can use a database. It keeps a lock on `<name>.serving`, an empty file that stays there. Commands do not need this lock and go on working beside the server.
+- A database has at most 16 connections in one program, and its changes wait for each other before they take one.
+
 ## Development
 
 You need Go 1.26 or later, and no C compiler.
@@ -254,4 +264,6 @@ The second one makes older programs stop writing. Without it, an old and a new p
 | `github.com/spf13/cobra` | Reads commands and flags, and writes the help. Nested commands, flags anywhere and correct quoting are easy to get wrong. It is the usual library for this. `pflag`, which reads the flags for it, is also used directly to describe them. On Windows it adds `mousetrap`, which explains to someone who double-clicks the program that it needs a terminal |
 | `github.com/yuin/goldmark` | A complete CommonMark parser. Only a real one can tell which lines are code, lists or paragraphs. The text inside a paragraph is read by our own code, because the library takes far too long on some hostile texts. It has no dependencies of its own |
 | `go.yaml.in/yaml/v4` | Reads and writes the YAML properties at the start of Markdown files, for export and import |
+| `golang.org/x/crypto` | Argon2id for the password. The standard library has no slow hash that needs much memory |
+| `golang.org/x/term` | Reads a password from the terminal without showing it |
 | `golang.org/x/text` | Unicode composition and case, for titles and search. The standard library has neither |

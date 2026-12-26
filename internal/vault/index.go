@@ -89,24 +89,45 @@ func isRegularFile(name string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+// lineEnds gives every line of a text the end \n.
+var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 // textHashes returns the hashes that the Python version can have for the text of a file, or none if it has no text. That version
-// sometimes reads a file with other line ends than it has, and always writes one at the end, which an editor can remove.
+// sometimes reads a file with other line ends than it has. If a file starts with a byte order mark, it takes all of it for the text.
 func textHashes(content string) (hashes []string) {
-	content = strings.TrimPrefix(content, "\ufeff")
-	for _, content := range []string{content, strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(content)} {
-		text := pythonText(content)
-		if strings.TrimSpace(text) == "" {
-			continue
+	withoutMark := strings.TrimPrefix(content, "\ufeff")
+	texts := []string{}
+	for _, content := range []string{withoutMark, lineEnds.Replace(withoutMark), content, lineEnds.Replace(content)} {
+		if text := pythonText(content); !slices.Contains(texts, text) {
+			texts = append(texts, text)
+			hashes = append(hashes, hashesOfText(text)...)
 		}
-		withoutEnd := strings.TrimRight(text, "\r\n")
-		for _, variant := range []string{text, withoutEnd, withoutEnd + "\n"} {
-			if hash := hashOfText(variant); !slices.Contains(hashes, hash) {
+	}
+	return hashes
+}
+
+// hashesOfText returns the hashes of a text and of those that differ from it only in empty lines around it, or none if it is blank.
+// The Python version always writes a line end at the end, which an editor can remove, and takes one empty line at the start of a
+// text for the one after the properties.
+func hashesOfText(text string) (hashes []string) {
+	if isBlank(text) {
+		return nil
+	}
+	withoutStart := strings.TrimLeft(text, "\r\n")
+	start := text[:len(text)-len(withoutStart)]
+	middle := strings.TrimRight(withoutStart, "\r\n")
+	end := withoutStart[len(middle):]
+	for _, start := range []string{start, start + "\n", ""} {
+		for _, end := range []string{end, "", "\n"} {
+			if hash := hashOfText(start + middle + end); !slices.Contains(hashes, hash) {
 				hashes = append(hashes, hash)
 			}
 		}
 	}
 	return hashes
 }
+
+func isBlank(text string) bool { return strings.TrimSpace(strings.TrimPrefix(text, "\ufeff")) == "" }
 
 // pythonText is what the Python version takes for the text of a file.
 func pythonText(content string) string {
@@ -122,7 +143,7 @@ func pythonText(content string) string {
 
 // hasText tells whether the text of a note in the index is a sign by which its file can be known.
 func hasText(note store.PythonNote) bool {
-	return note.TextHash != "" && !slices.ContainsFunc([]string{"", "\n", "\n\n", " ", " \n"}, func(blank string) bool { return note.TextHash == hashOfText(blank) })
+	return note.TextHash != "" && !slices.ContainsFunc([]string{"", "\n", "\n\n", " ", " \n", "\ufeff"}, func(blank string) bool { return note.TextHash == hashOfText(blank) })
 }
 
 func (i *importer) readIndex() error {

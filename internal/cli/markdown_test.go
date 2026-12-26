@@ -119,6 +119,14 @@ func TestImportReport(t *testing.T) {
 	}
 }
 
+func TestImportNamesNotesThatSeemHidden(t *testing.T) {
+	h := newVault(t)
+	h.writeAll(map[string]string{"vault/Diary.md": "---\nhidden\u00a0: true\n---\nsecret"})
+	if got := h.succeed("import", h.path("vault")); !strings.Contains(got, "AGENTS CAN READ these notes") || !strings.Contains(got, "Diary.md: ") {
+		t.Error(got)
+	}
+}
+
 // writePythonVault writes the index that internal/store uses in its tests, and a file for everything in it that has one. It
 // returns the id of a note.
 func (h *home) writePythonVault(folder, index string) string {

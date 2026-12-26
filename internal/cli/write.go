@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
 )
 
@@ -63,7 +64,7 @@ func (f *propertyFlags) change(ctx context.Context, p *program, current notes.Pr
 		}
 		values[key] = json.RawMessage(text)
 	}
-	changed, err := mergeProperties(current, values, f.removed)
+	changed, err := current.With(values, f.removed)
 	return &changed, err
 }
 
@@ -76,28 +77,6 @@ func splitProperty(flag, given string) (key, value string, err error) {
 		return "", "", fmt.Errorf("%s %q: %w", flag, given, notes.ErrBadText)
 	}
 	return key, value, nil
-}
-
-// mergeProperties leaves the other properties as they are written.
-func mergeProperties(current notes.Properties, values map[string]json.RawMessage, removed []string) (notes.Properties, error) {
-	object := map[string]json.RawMessage{}
-	if err := json.Unmarshal([]byte(current.String()), &object); err != nil {
-		return notes.Properties{}, err
-	}
-	for _, key := range removed {
-		delete(object, key)
-	}
-	for key, value := range values {
-		if !json.Valid(value) {
-			return notes.Properties{}, fmt.Errorf("%w: the value of %q is not JSON", notes.ErrBadProperties, key)
-		}
-		object[key] = value
-	}
-	text, err := json.Marshal(object)
-	if err != nil {
-		return notes.Properties{}, err
-	}
-	return notes.ParseProperties(text)
 }
 
 func (p *program) createCommand() *cobra.Command {
@@ -364,7 +343,7 @@ func (p *program) purgeCommand() *cobra.Command {
 		if err := v.notes.Purge(ctx, v.viewer, note.ID, note.RevisionID); err != nil {
 			return result{}, err
 		}
-		return result{data: map[string]string{"purged_id": note.ID}, text: fmt.Sprintf("Removed %q for good\n", note.Title)}, nil
+		return result{data: exchange.Purged{ID: note.ID}, text: fmt.Sprintf("Removed %q for good\n", note.Title)}, nil
 	}))
 	addConfirmation(&isConfirmed, command)
 	return command

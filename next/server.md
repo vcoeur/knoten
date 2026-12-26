@@ -1,0 +1,149 @@
+# The server of knoten, Go version
+
+`knoten serve` offers your notes over HTTP: to you in a browser, and to agents with a token. The web pages are not there yet, so for now it is for programs. [The HTTP API](api.md) describes every call.
+
+It works on the same database as the commands, and you can use both at the same time. Only one server can use a database.
+
+## On your computer
+
+```bash
+knoten serve
+```
+
+It prints a link that logs you in. The link works once and for 10 minutes. The page that opens then says that there are no web pages yet: open `http://127.0.0.1:7979/api/v1/notes` in the same browser to see that you are logged in. Start the server again to get another link. Only programs on this computer can reach the server. Ctrl+C ends it: requests that run get up to 10 seconds to finish.
+
+A login lasts 7 days.
+
+## Agents
+
+```bash
+knoten token create helper --access read --expires 2027-01-31
+curl --header "Authorization: Bearer knoten_..." http://127.0.0.1:7979/api/v1/search?q=oak
+```
+
+- `read` allows reading, `append` also new notes, texts at the end of a note, and files, and `write` also changing and deleting. The history of a note names the agent.
+- A token is shown once. If it is lost, or if someone else may have seen it, use `knoten token revoke helper` and make another one with another name. A request that is already running with a revoked token still finishes, and an upload can take an hour. To end those too, stop the server.
+- An agent gets 404 for a file that only you uploaded, until a note that it can read has the link to it.
+- No token gives the rights of the owner: hidden notes, purging, tokens and sessions stay out of reach. Unlike with the command line, this is real protection, if the agent cannot read your files.
+- Do not put a token in an address. The server refuses that.
+
+## On the internet
+
+The server has no HTTPS of its own. Put a reverse proxy in front of it, on the same computer.
+
+1. Set a password: `knoten password set`. It needs at least 12 characters. Use a long one from a password manager.
+2. Start the server with the address that browsers use:
+
+   ```bash
+   knoten serve --public-url https://notes.example.org --trusted-proxy 127.0.0.1
+   ```
+
+3. Let the proxy pass requests on. For Caddy:
+
+   ```
+   {
+       log {
+           format filter {
+               wrap json
+               fields {
+                   request>uri delete
+               }
+           }
+       }
+   }
+
+   notes.example.org {
+       header Strict-Transport-Security "max-age=31536000"
+       reverse_proxy 127.0.0.1:7979
+   }
+   ```
+
+The proxy must keep the header `Host`, and add the address of the visitor to `X-Forwarded-For`. Caddy does both by itself. With nginx, put this in the `server` block with your certificate:
+
+```nginx
+# Both logs would have searches and titles. These two lines stay outside of `location`,
+# because nginx answers from another place if it has a page of its own for errors.
+access_log off;
+error_log /dev/null crit;
+
+location / {
+    proxy_pass http://127.0.0.1:7979;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    client_max_body_size 101m;
+
+    # Files pass through without a copy on the disk.
+    proxy_http_version 1.1;
+    proxy_request_buffering off;
+    proxy_buffering off;
+
+    # `GET /api/v1/check` can take minutes.
+    proxy_read_timeout 1h;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+}
+```
+
+- **`--public-url` is needed as soon as other computers can reach the server.** It must be `https://`. No login link is printed then, only the password works. Without it, a server that listens on more than this computer does not start. One that listens on `127.0.0.1` starts, because it does not know of the proxy. It then prints a login link, and answers each request from the proxy with "this server has another name". If the proxy does not keep `Host`, such as nginx without the line above, logins even work, but their cookies are not limited to HTTPS. The log warns about both.
+- **`--trusted-proxy` is the address from which the proxy connects**, or a range of addresses. If it is missing or wrong, the server sees all visitors as one, with one count of wrong passwords. **A stranger who keeps guessing can then keep you from logging in**, also with the right password. The log warns once if a request with `X-Forwarded-For` comes from an address that the option does not cover. Never name a range from which visitors come directly: they could invent their address. If another service stands in front of your proxy, such as a CDN, set the proxy up so that it passes on the address of the real visitor. Otherwise all visitors look like one here too, and no warning comes.
+- **A proxy in a container** does not connect from `127.0.0.1`. Run knoten in the same container network, with `--listen 0.0.0.0:7979`, and name that network: `docker network inspect NAME` shows it as `Subnet`, for example `--trusted-proxy 172.18.0.0/16`. Do not publish the port of knoten itself. Visitors could then go around the proxy, and Docker can make them look like a part of that network.
+- **The logs of the proxy can have the addresses of requests, and these hold searches and titles.** Turn the access log off for this site. Caddy writes none unless you ask for it. The error log has them too: while knoten is down, both proxies write the whole address of each request there. The examples above avoid that. The one for Caddy leaves the address out of its main log, also for other sites. A site with a `log` block of its own needs the same `format` there. The one for nginx writes no errors for this site at all, so take that line out while you look for a fault. If you keep such a log, keep it as safe as the notes.
+- **nginx usually writes large uploads and downloads to its disk for a while, without encryption.** With the lines above, it does not. Caddy does not write them to its disk.
+- Run the server as a user of its own, who alone can read the database and the key.
+
+## Password and logins
+
+There is no page for the password yet. Log in with a call, for example with `curl`:
+
+```bash
+umask 077
+curl --cookie-jar knoten-login --json @- https://notes.example.org/api/v1/login
+curl --cookie knoten-login https://notes.example.org/api/v1/notes
+curl --cookie knoten-login --header "Origin: https://notes.example.org" --json '{"title": "Oak"}' https://notes.example.org/api/v1/notes
+```
+
+`umask 077` keeps the file with the login private. The first call waits for `{"password": "..."}`, a new line and Ctrl+D, so that the password does not stay in the history of the shell. The terminal shows it while you type. A change also needs `Origin`, as in the last line. Whoever has the file `knoten-login` is logged in as you for 7 days: delete it, after `DELETE /api/v1/sessions` if someone may have seen it.
+
+| Command or call | What it does |
+|---|---|
+| `knoten password set` | Sets or changes the password, and ends every login. A login link that was not used yet stops working too |
+| `knoten password remove` | Removes it, and ends every login and login link. Tokens go on working |
+| `DELETE /api/v1/sessions` | Ends every login |
+
+If you forget the password, set another one on the computer of the server.
+
+**If someone else was logged in as you**, set another password, and also look at `knoten token list`. A login can make tokens, and these go on working. Revoke the ones that you do not know.
+
+After 10 wrong passwords from one address, that address can try once a minute. All addresses together can try 50 times, and then once in 10 seconds. An address from which you have logged in since the server started does not share the second limit. So others cannot keep you out there, unless they share that address with you, or `--trusted-proxy` is missing or wrong.
+
+During an attack from many addresses, a login from a new place can fail with `too_many_attempts`. One computer is enough for such an attack: with IPv6, a `/64` network counts as one address, and an ordinary connection often has many of them. If that happens, wait and try again, or stop the server and start it without `--public-url`: then its link logs you in on that computer, or through an SSH tunnel that uses the same port at both ends.
+
+## Backups
+
+`knoten backup PATH` also works while the server runs. A backup has the hash of the password and of the tokens, never the password or a token.
+
+**A restored backup brings back its old state of access**: the old password, logins that had not ended by then, and tokens that you have revoked since. After restoring one, use `knoten password set`, which also ends every login, and look at `knoten token list`. Stop the server before you restore.
+
+## What is logged
+
+One line for each request, on standard error: the time, the method, the pattern of the address such as `/api/v1/notes/{id}`, the status, how long it took and the kind of error. Never a title, a search, an id, a token, a cookie or the address of a visitor. If a request fails inside knoten, the log has the place in the program.
+
+The login link is on standard output. If a service manager keeps that, it keeps the link too, which is useless after 10 minutes.
+
+## Limits
+
+| What | Limit |
+|---|---|
+| A JSON request | 11 MB. A note of nearly 10 MB with many quotes or line breaks can be over it, because JSON writes those with two characters |
+| An uploaded file | 100 MB, or `--max-upload` |
+| Headers | about 32 KB, within 10 seconds |
+| A pause in an upload | 30 seconds, and one hour for all of it |
+| Notes over 1 MB | Read and saved one at a time |
+
+## What is not protected
+
+- **Someone who controls the computer of the server.** The running server has the key of the database, so encryption only protects a copy of the file.
+- **Your browser.** Someone who can use it while you are logged in is you.
+- **Floods of requests.** The server limits what one request can use, not how many come. That is for the proxy or the provider.
+- **Other servers on `127.0.0.1`.** Browsers send cookies to every port of a computer. Another program that listens there, and that you open in the browser, receives the cookie of a local knoten. Do not log in on a computer whose users you do not trust.
+- **What an agent does with what it reads.** Hide what it must not see, and give it an end date.
+- **Traces of hidden notes**, as [the README](README.md#what-agents-can-see) describes.

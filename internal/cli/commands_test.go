@@ -66,6 +66,10 @@ var commandCases = []commandCase{
 	{"compact", fixed(), "The database had", map[string]string{}},
 	{"skill install", fixed("--project"), "Installed", map[string]string{"replaced": "false"}},
 	{"skill status", fixed(), "current", map[string]string{"data.0.installed": "false", "data.1.current": "true", "total": "3"}},
+	{"token create", fixed("helper", "--access", "append", "--expires", "2099-01-31"), "It is not shown again", map[string]string{"name": "helper", "access": "append", "revoked": "<nil>", "last_used": "<nil>"}},
+	{"token list", fixed(), "helper", map[string]string{"data.0.name": "helper", "total": "1"}},
+	{"token revoke", fixed("helper"), "is revoked", map[string]string{"name": "helper"}},
+	{"password remove", fixed(), "There was no password", map[string]string{"removed": "false"}},
 	{"init", fixed("--database", "another.db"), "Keep a copy of the key", map[string]string{"encrypted": "true", "key_created": "false"}},
 }
 
@@ -108,7 +112,7 @@ func TestCommandsInJSON(t *testing.T) {
 }
 
 func TestEveryCommandHasAJSONTest(t *testing.T) {
-	var tested, existing []string
+	tested, existing := []string{"serve", "password set"}, []string{} // These have tests of their own.
 	for _, test := range commandCases {
 		tested = append(tested, test.command)
 	}

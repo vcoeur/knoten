@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/ncruces/go-sqlite3"
 )
@@ -42,6 +43,9 @@ type Store struct {
 	database *sql.DB
 	path     string
 	key      Key
+	// writing holds one value while this program writes. SQLite lets one connection write at a time, and the others would each
+	// keep a connection busy while they wait.
+	writing chan struct{}
 }
 
 // Create makes a new database and opens it. The zero Key creates it unencrypted.
@@ -99,7 +103,7 @@ func Open(ctx context.Context, path string, key Key) (*Store, error) {
 	if err := migrate(ctx, database, migrations); err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, errors.Join(err, database.Close()))
 	}
-	return &Store{database: database, path: path, key: key}, nil
+	return &Store{database, path, key, make(chan struct{}, 1)}, nil
 }
 
 // Close closes the database. Every Read and Write must have returned.
@@ -116,6 +120,14 @@ func (s *Store) Read(ctx context.Context, use func(*sql.Tx) error) error {
 // The write lock is taken before change runs, so what it reads cannot be outdated when it writes.
 // Write returns ErrNewerVersion if a newer program has changed the schema since this one opened the database.
 func (s *Store) Write(ctx context.Context, change func(*sql.Tx) error) error {
+	select {
+	case s.writing <- struct{}{}:
+		defer func() { <-s.writing }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(busyTimeout):
+		return ErrLocked
+	}
 	return inTransaction(ctx, s.database, nil, func(transaction *sql.Tx) error {
 		version, err := schemaVersion(ctx, transaction)
 		if err != nil {

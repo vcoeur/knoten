@@ -271,3 +271,12 @@ func (s *session) load(id string) (note Note, number int64, err error) {
 	}
 	return note, number, err
 }
+
+// locate returns the number of a note that the viewer may see, without reading its content.
+func (s *session) locate(id string) (number int64, err error) {
+	err = s.queryRow(`SELECT n.number FROM notes n WHERE n.id = ? AND `+s.viewer.sees("n"), id).Scan(&number)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("note %s: %w", id, ErrNotFound)
+	}
+	return number, err
+}

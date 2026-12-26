@@ -116,6 +116,7 @@ const (
 	groupSafety   = "safety"
 	groupMarkdown = "markdown"
 	groupAgents   = "agents"
+	groupServer   = "server"
 )
 
 func (p *program) commands() *cobra.Command {
@@ -167,6 +168,7 @@ func (p *program) commands() *cobra.Command {
 	add(groupSafety, "Safety", p.backupCommand(), p.checkCommand(), p.repairCommand(), p.compactCommand())
 	add(groupMarkdown, "Markdown", p.exportCommand(), p.importCommand())
 	add(groupAgents, "Agents", p.skillCommand())
+	add(groupServer, "Server", p.serveCommand(), p.passwordCommand(), p.tokenCommand())
 	root.AddCommand(leftOutCommands()...)
 	return root
 }

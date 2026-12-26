@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/vcoeur/knoten/internal/exchange"
 )
 
 //go:embed skill/SKILL.md
@@ -137,6 +139,6 @@ func (p *program) skillStatusCommand() *cobra.Command {
 				fmt.Fprintf(&text, "%-8s %-16s %s\n", place.name, state, path)
 				found = append(found, document)
 			}
-			return result{data: list[skillDocument]{found, len(found)}, text: text.String()}, nil
+			return result{data: exchange.List[skillDocument]{Data: found, Total: len(found)}, text: text.String()}, nil
 		})
 }

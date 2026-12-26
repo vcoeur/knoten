@@ -1,13 +1,13 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
 )
 
@@ -15,42 +15,26 @@ const maxBatchSize = 100 << 20
 
 // batchDocument reports every item, in order. The items that failed do not stop the others.
 type batchDocument struct {
-	list[map[string]any]
+	exchange.List[map[string]any]
 	Failed int `json:"failed"`
 }
 
 // newNote is an item of create --batch.
-type newNote struct {
-	Title      string           `json:"title"`
-	Kind       string           `json:"kind"`
-	Body       string           `json:"body"`
-	Aliases    []string         `json:"aliases"`
-	Properties notes.Properties `json:"properties"`
-	Hidden     bool             `json:"hidden"`
-}
+type newNote exchange.NewNoteRequest
 
 func (n newNote) text() string          { return n.Body }
 func (n newNote) startingPoint() string { return "" }
 
 func (p *program) createBatch(ctx context.Context, caller caller, path string) (result, error) {
 	return runBatch(ctx, p, caller, path, func(v *vault, item newNote) (notes.Note, error) {
-		return v.notes.Create(ctx, v.viewer, notes.Content{Title: item.Title, Kind: item.Kind, Body: item.Body,
-			Aliases: item.Aliases, Properties: item.Properties}, item.Hidden)
+		return v.notes.Create(ctx, v.viewer, exchange.NewNoteRequest(item).Content(), item.Hidden)
 	})
 }
 
 // noteChange is an item of edit --batch.
 type noteChange struct {
-	Note            string                     `json:"note"`
-	From            string                     `json:"from"`
-	Title           *string                    `json:"title"`
-	Kind            *string                    `json:"kind"`
-	Body            *string                    `json:"body"`
-	Aliases         *[]string                  `json:"aliases"`
-	Properties      *notes.Properties          `json:"properties"`
-	SetProperties   map[string]json.RawMessage `json:"set_properties"`
-	UnsetProperties []string                   `json:"unset_properties"`
-	Hidden          *bool                      `json:"hidden"`
+	Note string `json:"note"`
+	exchange.ChangeRequest
 }
 
 func (n noteChange) text() string {
@@ -71,16 +55,9 @@ func (p *program) editBatch(ctx context.Context, caller caller, path string) (re
 		if err != nil {
 			return notes.Note{}, err
 		}
-		change := notes.Change{Title: item.Title, Kind: item.Kind, Body: item.Body, Aliases: item.Aliases, Properties: item.Properties, Hidden: item.Hidden}
-		if len(item.SetProperties)+len(item.UnsetProperties) > 0 {
-			properties := note.Properties
-			if item.Properties != nil {
-				properties = *item.Properties
-			}
-			if properties, err = mergeProperties(properties, item.SetProperties, item.UnsetProperties); err != nil {
-				return notes.Note{}, err
-			}
-			change.Properties = &properties
+		change, err := item.Change(note.Properties)
+		if err != nil {
+			return notes.Note{}, err
 		}
 		return v.notes.Edit(ctx, v.viewer, note.ID, item.From, change)
 	})
@@ -115,7 +92,7 @@ func runBatch[Item batchItem](ctx context.Context, p *program, caller caller, pa
 
 func saveItems[Item batchItem](ctx context.Context, v *vault, items []json.RawMessage, save func(Item) (notes.Note, error)) result {
 	isInFile := v.program.given.isElsewhere
-	report := batchDocument{list: list[map[string]any]{Data: []map[string]any{}, Total: len(items)}}
+	report := batchDocument{List: exchange.List[map[string]any]{Data: []map[string]any{}, Total: len(items)}}
 	var text strings.Builder
 	code := 0
 	for index, encoded := range items {
@@ -161,30 +138,10 @@ func (p *program) keepItem(err error, item givenText) error {
 	return p.keepGivenText(err)
 }
 
-// parseItem reads an item with the strict rules for properties first: the standard decoder silently takes the last of two
-// equal keys, and replaces half of a character.
-func parseItem[Item any](encoded []byte) (item Item, err error) {
-	object, err := notes.ParseProperties(encoded)
+func parseItem[Item any](encoded []byte) (Item, error) {
+	item, err := exchange.Parse[Item](encoded)
 	if err != nil {
 		return item, failed("invalid", "the item cannot be read: %w", err)
-	}
-	decoder := json.NewDecoder(bytes.NewReader([]byte(object.String())))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&item); err != nil {
-		return item, failed("invalid", "the item cannot be read: %w", err)
-	}
-	// The decoder ignores case, and takes the last of "title" and "Title".
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(encoded, &fields); err != nil {
-		return item, failed("invalid", "the item cannot be read: %w", err)
-	}
-	isGiven := map[string]bool{}
-	for name := range fields {
-		plain := strings.ToLower(strings.ToUpper(name)) // Both, for letters such as U+017F, which the decoder reads as "s".
-		if isGiven[plain] {
-			return item, failed("invalid", "the item cannot be read: it gives %q twice, with other capital letters", plain)
-		}
-		isGiven[plain] = true
 	}
 	return item, nil
 }

@@ -45,6 +45,8 @@ type importer struct {
 	indexedAttachments map[string]store.PythonAttachment
 	isInFolder         map[string]bool // The paths in the index whose note has a file, there or elsewhere.
 	isLeftOut          map[string]bool // The paths of the files that SkipTrash leaves out.
+	// privateTexts has the hashes of the texts that agents must not read, and where each one is in the folder.
+	privateTexts map[string]string
 
 	isNote      map[string]bool       // The paths of all Markdown files.
 	byName      map[string][]noteName // The live notes, by the folded names that links in the folder use.
@@ -82,8 +84,12 @@ type sourceFile struct {
 	matter  frontMatter
 	// saysPlaceholder means that the text is that of a placeholder.
 	saysPlaceholder bool
-	// saysHidden means that hidden: true is among the properties, even if they cannot be read.
+	// saysHidden means that a line of the properties says that the note is hidden, or any line if the properties cannot be read.
 	saysHidden bool
+	// seemsHidden means that a line anywhere in the file looks as if it says so. That only gives a warning.
+	seemsHidden bool
+	// hidingKind and hidingReason are the finding that tells why the note is hidden, or empty.
+	hidingKind, hidingReason string
 	// givenID is the id in the file or in its name, which can be any text, and textHashes are those of textHashes.
 	givenID    string
 	textHashes []string
@@ -259,15 +265,21 @@ func (i *importer) readFile(file *sourceFile) error {
 	if i.report.PythonIndex {
 		file.textHashes = textHashes(content)
 	}
+	file.seemsHidden = looseHiddenLine.MatchString(content)
 	yamlText, body, hasMatter := splitFrontMatter(content)
-	if !hasMatter {
+	if hasMatter {
+		if file.origin, file.matter, err = readFrontMatter(yamlText); err != nil {
+			i.change(file, FindingProperties, "the properties at the start cannot be read, so they stay in the text: "+err.Error())
+		}
+	} else if damagedHeader.MatchString(content) {
+		i.change(file, FindingProperties, "the properties at the start were not read, because they are not between two lines that are exactly ---. "+
+			"They stay in the text, and the id, the title, the dates and all other properties in them are not used")
+	}
+	if !hasMatter || err != nil {
+		file.saysHidden = hiddenLine.MatchString(content)
 		return nil
 	}
-	file.saysHidden = hiddenLine.MatchString(yamlText)
-	if file.origin, file.matter, err = readFrontMatter(yamlText); err != nil {
-		i.change(file, FindingProperties, "the properties at the start cannot be read, so they stay in the text: "+err.Error())
-		return nil
-	}
+	file.saysHidden = hiddenLine.MatchString(yamlText) || saysHidden(file.matter)
 	file.saysPlaceholder = strings.HasPrefix(withoutBlankLine(body), placeholderText)
 	if file.origin != fromElsewhere {
 		body = withoutBlankLine(body)
@@ -560,8 +572,12 @@ func (i *importer) compare() error {
 		if err := i.compareNote(file, note); err != nil {
 			return fmt.Errorf("%s: %w", file.path, err)
 		}
+		i.rememberPrivateText(file, note.Content.Body)
 	}
 	i.options.Progress.tell(StageCompare, len(i.files), len(i.files))
+	if err := i.reportReadableCopies(); err != nil {
+		return err
+	}
 	return i.compareAttachments()
 }
 
@@ -633,6 +649,8 @@ func (i *importer) compareNote(file *sourceFile, wanted noteFile) error {
 	if err != nil {
 		return err
 	}
+	i.reportHiding(file, stored)
+	i.reportHiddenLine(file, stored)
 	if stored == nil {
 		i.report.Notes.Added++
 		return i.reportTakenLinks(file)
@@ -655,6 +673,9 @@ func (i *importer) compareNote(file *sourceFile, wanted noteFile) error {
 	}
 	if wanted.Hidden && !stored.Hidden {
 		message += ". AGENTS CAN READ IT here, although it is hidden or private in the folder: hide it if they must not"
+		if file.hidingReason != "" {
+			message += ". The reason: " + file.hidingReason
+		}
 	}
 	if hasOtherID {
 		message += ". An import does not change an id. To get the ids of the index, import the folder with it into a new, empty database"

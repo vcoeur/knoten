@@ -69,6 +69,28 @@ func (p *Properties) UnmarshalJSON(text []byte) (err error) {
 	return err
 }
 
+// With returns the object with some values set and some keys removed. The other values stay as they are written. A value is JSON.
+func (p Properties) With(values map[string]json.RawMessage, removed []string) (Properties, error) {
+	object := map[string]json.RawMessage{}
+	if err := json.Unmarshal([]byte(p.String()), &object); err != nil {
+		return Properties{}, err
+	}
+	for _, key := range removed {
+		delete(object, key)
+	}
+	for key, value := range values {
+		if !json.Valid(value) {
+			return Properties{}, fmt.Errorf("%w: the value of %q is not JSON", ErrBadProperties, key)
+		}
+		object[key] = value
+	}
+	text, err := json.Marshal(object)
+	if err != nil {
+		return Properties{}, err
+	}
+	return ParseProperties(text)
+}
+
 // storedProperties trusts a text that this package wrote.
 func storedProperties(text string) Properties {
 	if text == "{}" {
