@@ -16,7 +16,8 @@ import (
 // the database. So every call that database/sql makes to the library goes through this file, which turns a panic into an
 // error. After that, the connection is not used again: database/sql closes it, which undoes its transaction.
 
-// errLibraryFailed means that the library panicked. The transaction is not saved.
+// errLibraryFailed means that the library panicked. The transaction is usually not saved, but it can be: the library may
+// have failed after the commit, while SQLite tidied its log. So repeating a change can make it twice.
 var errLibraryFailed = errors.New("the SQLite library failed")
 
 // catch calls the library and turns a panic into errLibraryFailed.
@@ -75,6 +76,9 @@ func (c *guardedConn) guard(call func() error) error {
 	err := catch(call)
 	if errors.Is(err, errLibraryFailed) {
 		c.failure = err
+	}
+	if errors.Is(err, sqlite3.BUSY) {
+		return fmt.Errorf("%w (%w)", ErrLocked, err)
 	}
 	return err
 }

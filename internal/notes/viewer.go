@@ -102,6 +102,10 @@ func (v Viewer) require(needed role) error {
 	return nil
 }
 
+// RequireOwner returns ErrForbidden for an agent. It is for what concerns the whole database rather than notes, such as
+// copying or replacing it.
+func (v Viewer) RequireOwner() error { return v.require(owner) }
+
 func (v Viewer) isOwner() bool { return v.role == owner }
 
 // sees returns the SQL condition that a row of notes or revisions, under this alias, may be shown to the viewer.

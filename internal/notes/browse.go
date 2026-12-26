@@ -1,10 +1,12 @@
 package notes
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -24,12 +26,18 @@ type Page struct {
 	Limit int
 }
 
+const (
+	// UsualPageSize is how many results a Page without a limit has.
+	UsualPageSize = 50
+	// MaxPageSize is the most results that a page can have.
+	MaxPageSize = 500
+)
+
 func (p Page) limitAndOffset() (limit, offset int) {
-	const usual, most = 50, 500
 	if p.Limit <= 0 {
-		p.Limit = usual
+		p.Limit = UsualPageSize
 	}
-	return min(p.Limit, most), max(p.Offset, 0)
+	return min(p.Limit, MaxPageSize), max(p.Offset, 0)
 }
 
 // NoteList is a page of a list.
@@ -63,6 +71,81 @@ func (n *Notebook) Resolve(ctx context.Context, viewer Viewer, title string) (fo
 		return err
 	})
 	return found, err
+}
+
+// ResolveTrashed returns the notes in the trash with this title or, failing that, with this alias, last deleted first.
+// Several can have the same one, because deleting a note frees its title.
+func (n *Notebook) ResolveTrashed(ctx context.Context, viewer Viewer, title string) (found []Summary, err error) {
+	err = n.read(ctx, viewer, func(s *session) error {
+		title, err := cleanTitle(title)
+		if err != nil {
+			return err
+		}
+		for _, condition := range []string{`n.title_key = ?`, `n.number IN (SELECT note FROM note_aliases WHERE alias_key = ?)`} {
+			found, err = queryAll(s, readSummary, `SELECT `+summaryColumns+` FROM notes n
+				WHERE n.deleted_at IS NOT NULL AND `+viewer.sees("n")+` AND `+condition+` ORDER BY n.deleted_at DESC, n.id DESC`, titleKey(title))
+			if err != nil || len(found) > 0 {
+				return err
+			}
+		}
+		return nil
+	})
+	return found, err
+}
+
+// CloseTitles returns up to five live notes whose title looks like this one, the closest first. It helps to correct a
+// title that Resolve does not find.
+func (n *Notebook) CloseTitles(ctx context.Context, viewer Viewer, title string) (closest []Summary, err error) {
+	const most, least = 5, 0.4
+	type candidate struct {
+		note     Summary
+		likeness float64
+	}
+	wanted := fold(title[:min(len(title), MaxNameSize)])
+	err = n.read(ctx, viewer, func(s *session) error {
+		var candidates []candidate
+		_, err := queryAll(s, func(row scanner) (none struct{}, err error) {
+			note, err := scanSummary(row)
+			if likeness := likeness(wanted, fold(note.Title)); likeness >= least {
+				candidates = append(candidates, candidate{note, likeness})
+			}
+			return none, err
+		}, `SELECT `+summaryColumns+` FROM notes n WHERE n.deleted_at IS NULL AND `+viewer.sees("n")+` ORDER BY n.title_key, n.id`)
+		slices.SortStableFunc(candidates, func(a, b candidate) int { return cmp.Compare(b.likeness, a.likeness) })
+		closest = []Summary{}
+		for _, candidate := range candidates[:min(len(candidates), most)] {
+			closest = append(closest, candidate.note)
+		}
+		return err
+	})
+	return closest, err
+}
+
+// likeness is the share of pairs of neighbouring characters that two folded texts have in common, from 0 to 1. A text that
+// contains the other one counts as at least half like it.
+func likeness(a, b string) float64 {
+	pairs := func(text string) map[[2]rune]bool {
+		found := map[[2]rune]bool{}
+		previous := ' '
+		for _, r := range text + " " {
+			found[[2]rune{previous, r}] = true
+			previous = r
+		}
+		return found
+	}
+	ofA, ofB := pairs(a), pairs(b)
+	shared := 0
+	for pair := range ofA {
+		if ofB[pair] {
+			shared++
+		}
+	}
+	result := 2 * float64(shared) / float64(len(ofA)+len(ofB))
+	const shortest = 3 // In bytes. Anything shorter is part of too many titles.
+	if min(len(a), len(b)) >= shortest && (strings.Contains(a, b) || strings.Contains(b, a)) {
+		result = max(result, 0.5)
+	}
+	return result
 }
 
 // EqualTitles returns the live notes that share their title with another one, in groups. In each group, links with that
@@ -228,4 +311,22 @@ func (n *Notebook) Tags(ctx context.Context, viewer Viewer) (tags []TagCount, er
 		return err
 	})
 	return tags, err
+}
+
+// KindCount tells how many live notes have a kind.
+type KindCount struct {
+	Kind  string
+	Notes int
+}
+
+// Kinds returns every kind in use, in alphabetical order.
+func (n *Notebook) Kinds(ctx context.Context, viewer Viewer) (kinds []KindCount, err error) {
+	err = n.read(ctx, viewer, func(s *session) error {
+		kinds, err = queryAll(s, func(row scanner) (kind KindCount, err error) {
+			err = row.Scan(&kind.Kind, &kind.Notes)
+			return kind, err
+		}, `SELECT n.kind, count(*) FROM notes n WHERE n.deleted_at IS NULL AND `+viewer.sees("n")+` GROUP BY n.kind ORDER BY n.kind`)
+		return err
+	})
+	return kinds, err
 }

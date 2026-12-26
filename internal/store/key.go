@@ -22,6 +22,8 @@ var (
 	ErrMalformedKey = errors.New("malformed encryption key: expected 64 hexadecimal digits")
 	// ErrKeyFileExposed means that other users of the computer can read the key file.
 	ErrKeyFileExposed = errors.New("the key file must be readable by its owner only (chmod 600)")
+	// ErrKeyFileUnusable means that the key file is not an ordinary file. Opening a pipe could wait without end.
+	ErrKeyFileUnusable = errors.New("the key file must be an ordinary file. A program can give the key in " + KeyVariable)
 )
 
 // Key encrypts a database. The zero Key means that the database is not encrypted.
@@ -69,13 +71,19 @@ func KeyFromEnvironment() (Key, error) {
 
 // ReadKeyFile reads the key from a file. On Unix it refuses a file that other users can access.
 func ReadKeyFile(path string) (Key, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Key{}, fmt.Errorf("read the key file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return Key{}, fmt.Errorf("%s: %w", path, ErrKeyFileUnusable)
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return Key{}, fmt.Errorf("read the key file: %w", err)
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
+	if info, err = file.Stat(); err != nil {
 		return Key{}, fmt.Errorf("read the key file: %w", err)
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {

@@ -1,10 +1,14 @@
 # knoten, Go version (in progress)
 
-This is the next version of knoten, written in Go. It is not usable yet: the storage layer and the rules for notes exist, but there is no command to use them. The released version is the Python package described in the [main README](../README.md).
+This is the next version of knoten, written in Go. It can be used from the terminal, and by agents, with notes on one computer. Sync is missing, and nothing is released: you build it yourself with `make go-build`, which makes `bin/knoten`. The released version is the Python package described in the [main README](../README.md).
+
+**[Commands](commands.md)** describes how to use it, and **[Notes as Markdown files](markdown.md)** the export and the import. This page describes how it works.
+
+Both versions can be installed, because they use other files. The program has the same name, `knoten`, so call this one by its path.
 
 ## Storage
 
-All notes will live in one SQLite file, which can be encrypted. The code is in `internal/store/`, and no other package may create, open or copy that file.
+All notes are in one SQLite file, which can be encrypted. The code is in `internal/store/`, and no other package may create, open or copy that file.
 
 While the database is open, SQLite keeps two more files beside it. `<name>-wal` holds recent changes, and after a crash it can be the only copy of recent notes. `<name>-shm` is its index, which the running programs share. **Never delete or move either of them by itself.** Deleting the index while a program has the database open can lose confirmed changes. The next normal opening after a crash puts everything back into the database.
 
@@ -15,7 +19,7 @@ What the storage layer guarantees:
 - Every page of the main file has a checksum, so damage by the disk to that file is reported instead of returned as text. This does not cover `<name>-wal`: see below.
 - A backup can be made while other programs write. It is compared with its source and checked in full before it gets its name, and it never replaces a file.
 - A program that is older than the database's schema stops writing to it, even if it was already running when the schema changed.
-- If the SQLite library fails, for example because it needs more than the 256 MB that one connection can use, the call returns an error. Its change is not confirmed, its locks are released, and the program can go on with a new connection.
+- If the SQLite library fails, for example because it needs more than the 256 MB that one connection can use, the call returns an error. Its locks are released, and the program can go on with a new connection. The change is not confirmed, but it may have been saved, if the failure came after the commit. So look before you repeat it: adding the same text again would add it twice.
 
 What it does not protect against:
 
@@ -28,7 +32,7 @@ What it does not protect against:
 
 **Do not copy a backup over the database.** If an old `<name>-wal` is still there, as after a crash, SQLite applies it to the restored file and destroys it.
 
-`store.Restore` does it safely. There is no command for it yet.
+`knoten backup restore` does it safely.
 
 - It copies the backup, checks the copy in full with the backup's key, and only then touches the current database.
 - It keeps the replaced database, with its `-wal` file, as `<name>.replaced-<date>-<time>`. Restoring that one undoes the restore. Nothing deletes it for you.
@@ -40,15 +44,19 @@ Creating, backing up and restoring first build a hidden `.knoten-unfinished-*` f
 
 ### Free space
 
-Deleting content does not make the file smaller by itself: the space is kept for later content. `store.ReleaseFreeSpace` gives it back to the disk, while other programs keep working.
+Deleting content does not make the file smaller by itself: the space is kept for later content. `knoten compact` gives it back to the disk, while other programs keep working.
+
+### The index of the Python version
+
+`ReadPythonIndex` reads what only the index knows of the notes, such as ids, dates, exact titles and properties, from `index.sqlite`, the index that the Python version keeps of its Markdown files. It works on a private copy, so nothing changes or appears beside that file, even if the last changes are still in its write-ahead log. It knows versions 7 to 13 of the index, and refuses other files, and an index that changes while it is copied.
 
 ### Encryption key
 
-A key is 32 random bytes, written as 64 hexadecimal digits. It comes from a file that only its owner can read (`chmod 600`), or from the environment variable `KNOTEN_KEY`. A backup uses the key of its database.
+A key is 32 random bytes, written as 64 hexadecimal digits. It comes from an ordinary file that only its owner can read (`chmod 600`), or from the environment variable `KNOTEN_KEY`. A backup uses the key of its database.
 
 ## Notes
 
-The code is in `internal/notes/`. It holds every rule about notes. The command line, the API and sync will call it and add no rules of their own.
+The code is in `internal/notes/`. It holds every rule about notes. The command line in `internal/cli/` calls it and adds no rules of its own. The API and sync will do the same.
 
 ### What a note is
 
@@ -92,6 +100,7 @@ Every change adds a revision that holds the note in full: title, body, kind, pro
 - Deleting moves a note to the trash and frees its title. Restoring is refused if another note has taken the title, unless a new title is given.
 - Purging removes a note from the trash with its whole history. The bytes can stay in unused parts of the file until something else is written there.
 - An imported note keeps its id, its creation date and the date of its last change. Dates before year 1, after year 9999, or more than 5 minutes in the future are refused.
+- A note that was already deleted is imported into the trash directly, with its deletion date. It needs no free title. As for every note in the trash, the date of its last change is then that of the deletion.
 
 ### The hash of a revision
 
@@ -211,6 +220,7 @@ You need Go 1.26 or later, and no C compiler.
 
 | Command | What it does |
 |---|---|
+| `make go-build` | Builds `bin/knoten` |
 | `make go-test` | All tests, with a short version of the data-safety gate |
 | `make go-gate` | The full data-safety gate, and longer random tests of the notes |
 | `make go-lint` | Format check and `go vet` |
@@ -241,5 +251,7 @@ The second one makes older programs stop writing. Without it, an old and a new p
 | Library | Why |
 |---|---|
 | `github.com/ncruces/go-sqlite3` | SQLite with full-text search and encryption, without a C compiler |
+| `github.com/spf13/cobra` | Reads commands and flags, and writes the help. Nested commands, flags anywhere and correct quoting are easy to get wrong. It is the usual library for this. `pflag`, which reads the flags for it, is also used directly to describe them. On Windows it adds `mousetrap`, which explains to someone who double-clicks the program that it needs a terminal |
 | `github.com/yuin/goldmark` | A complete CommonMark parser. Only a real one can tell which lines are code, lists or paragraphs. The text inside a paragraph is read by our own code, because the library takes far too long on some hostile texts. It has no dependencies of its own |
+| `go.yaml.in/yaml/v4` | Reads and writes the YAML properties at the start of Markdown files, for export and import |
 | `golang.org/x/text` | Unicode composition and case, for titles and search. The standard library has neither |

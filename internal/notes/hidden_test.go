@@ -179,6 +179,7 @@ func compareEverything(t *testing.T, agent Viewer, number int, compare func(stri
 	compare("list", func(w *twin) (any, error) { return w.List(ctx, agent, Filter{}, Page{Offset: 1}) })
 	compare("trash", func(w *twin) (any, error) { return w.Trash(ctx, agent, Page{}) })
 	compare("equal titles", func(w *twin) (any, error) { return w.EqualTitles(ctx, agent) })
+	compare("kinds", func(w *twin) (any, error) { return w.Kinds(ctx, agent) })
 	compare("tags", func(w *twin) (any, error) { return w.Tags(ctx, agent) })
 	compare("unresolved links", func(w *twin) (any, error) { return w.UnresolvedLinks(ctx, agent) })
 	compare("links", func(w *twin) (any, error) { return w.Links(ctx, agent, w.note(number)) })
@@ -193,5 +194,7 @@ func compareEverything(t *testing.T, agent Viewer, number int, compare func(stri
 	}
 	for _, title := range twinTitles {
 		compare("resolve", func(w *twin) (any, error) { return w.Resolve(ctx, agent, title) })
+		compare("resolve in the trash", func(w *twin) (any, error) { return w.ResolveTrashed(ctx, agent, title) })
+		compare("close titles", func(w *twin) (any, error) { return w.CloseTitles(ctx, agent, title+"s") })
 	}
 }

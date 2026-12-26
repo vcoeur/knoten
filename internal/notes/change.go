@@ -60,8 +60,10 @@ func (n *Notebook) create(ctx context.Context, viewer Viewer, needed role, conte
 }
 
 func (s *session) create(first revision) (Note, error) {
-	if err := s.checkTitleFree(first.Title, first.noteID); err != nil {
-		return Note{}, err
+	if !first.deleted {
+		if err := s.checkTitleFree(first.Title, first.noteID); err != nil {
+			return Note{}, err
+		}
 	}
 	if err := s.checkNewAttachments(first.Content, first.noteID); err != nil {
 		return Note{}, err
@@ -77,6 +79,9 @@ type Imported struct {
 	// would get the same date.
 	Created time.Time
 	Updated time.Time
+	// Deleted is the zero time for a live note. Otherwise the note goes straight to the trash. It cannot be earlier than Updated,
+	// nor in the future.
+	Deleted time.Time
 	Content Content
 	Hidden  bool
 }
@@ -89,19 +94,14 @@ const clockDifference = 5 * time.Minute
 // Import adds a note that already has an id and dates. Its first revision has the date of the last change, and its author
 // is "import". It returns ErrBadImport if the id or the dates cannot be used, and ErrTitleTaken like Create. Only
 // the owner may do it.
+//
+// A deleted note is never live, so it neither needs nor takes a free title. Like every note in the trash, it has the date of its
+// deletion as that of its last change, so Updated is checked but not kept.
 func (n *Notebook) Import(ctx context.Context, viewer Viewer, imported Imported) (Note, error) {
 	return n.create(ctx, viewer, owner, imported.Content, func(s *session, content Content) (Note, error) {
-		if !idPattern.MatchString(imported.ID) {
-			return Note{}, fmt.Errorf("%w: %q is not a UUID in lowercase", ErrBadImport, imported.ID)
-		}
-		if imported.Created.IsZero() || imported.Updated.Before(imported.Created) {
-			return Note{}, fmt.Errorf("%w: it was created on %v and changed on %v", ErrBadImport, imported.Created, imported.Updated)
-		}
-		if imported.Created.UTC().Year() < 1 || imported.Updated.UTC().Year() > 9999 {
-			return Note{}, fmt.Errorf("%w: its dates must be in the years 1 to 9999", ErrBadImport)
-		}
-		if imported.Updated.After(timeFrom(s.now).Add(clockDifference)) {
-			return Note{}, fmt.Errorf("%w: it was changed on %v, which is in the future", ErrBadImport, imported.Updated)
+		last, err := imported.lastDate(timeFrom(s.now))
+		if err != nil {
+			return Note{}, err
 		}
 		var isTaken bool
 		if err := s.queryRow(`SELECT EXISTS (SELECT 1 FROM notes WHERE id = ?)`, imported.ID).Scan(&isTaken); err != nil {
@@ -110,9 +110,50 @@ func (n *Notebook) Import(ctx context.Context, viewer Viewer, imported Imported)
 		if isTaken {
 			return Note{}, fmt.Errorf("%w: there is already a note with the id %s", ErrBadImport, imported.ID)
 		}
-		return s.create(revision{noteID: imported.ID, created: imported.Updated.UnixMilli(), noteCreated: imported.Created.UnixMilli(),
-			author: authorImport, state: state{Content: content, hidden: imported.Hidden}})
+		return s.create(revision{noteID: imported.ID, created: last.UnixMilli(), noteCreated: imported.Created.UnixMilli(),
+			author: authorImport, state: state{Content: content, hidden: imported.Hidden, deleted: !imported.Deleted.IsZero()}})
 	})
+}
+
+// CheckImport returns the error that Import would return because of the note itself, and saves nothing. It does not look at the
+// other notes, so the title or the id can still be taken. Only the owner may use it.
+func (n *Notebook) CheckImport(_ context.Context, viewer Viewer, imported Imported) error {
+	if err := viewer.require(owner); err != nil {
+		return err
+	}
+	content, err := imported.Content.clean()
+	if err != nil {
+		return err
+	}
+	if err := readContent(content).checkCounts(len(content.Aliases)); err != nil {
+		return err
+	}
+	_, err = imported.lastDate(n.now())
+	return err
+}
+
+// lastDate checks the id and the dates, and returns the date of the first revision.
+func (i Imported) lastDate(now time.Time) (time.Time, error) {
+	if !idPattern.MatchString(i.ID) {
+		return time.Time{}, fmt.Errorf("%w: %q is not a UUID in lowercase", ErrBadImport, i.ID)
+	}
+	last := i.Updated
+	if i.Created.IsZero() || last.Before(i.Created) {
+		return time.Time{}, fmt.Errorf("%w: it was created on %v and changed on %v", ErrBadImport, i.Created, last)
+	}
+	if !i.Deleted.IsZero() {
+		if i.Deleted.Before(last) {
+			return time.Time{}, fmt.Errorf("%w: it was changed on %v and deleted on %v", ErrBadImport, last, i.Deleted)
+		}
+		last = i.Deleted
+	}
+	if i.Created.UTC().Year() < 1 || last.UTC().Year() > 9999 {
+		return time.Time{}, fmt.Errorf("%w: its dates must be in the years 1 to 9999", ErrBadImport)
+	}
+	if last.After(now.Add(clockDifference)) {
+		return time.Time{}, fmt.Errorf("%w: its last date is %v, which is in the future", ErrBadImport, last)
+	}
+	return last, nil
 }
 
 // Edit changes a note. startedFrom is the revision that the editor was shown. If the note has another one by now,
@@ -338,7 +379,7 @@ func (s *session) checkTitleFree(title, id string) error {
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%w: %q is the title of note %s", ErrTitleTaken, title, holder)
+	return &TitleTakenError{title, holder}
 }
 
 // save writes the next revision of a note, makes the note match it, and updates what is derived from the note. It gives the

@@ -103,8 +103,8 @@ var migrations = []string{
 	) STRICT, WITHOUT ROWID;
 	CREATE INDEX revision_attachments_hash ON revision_attachments(hash);
 
-	-- Agents have their own search table without the hidden notes. In a shared one, the words of hidden notes would
-	-- change the order of an agent's results.
+	-- Agents have their own search table without the hidden notes. In a shared one, hidden notes would take time and
+	-- memory in the searches of an agent.
 	CREATE VIRTUAL TABLE search_owner USING fts5(
 		title, aliases, body, prefix='2 3', tokenize='unicode61 remove_diacritics 0');
 	CREATE VIRTUAL TABLE search_agents USING fts5(

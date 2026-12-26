@@ -50,7 +50,8 @@ func (n *Notebook) Check(ctx context.Context, viewer Viewer) ([]Problem, error) 
 		}
 		return ctx.Err()
 	})
-	if err != nil {
+	// After an error of the disk, SQLite ends the transaction by itself, so ending it fails too. The problems say why.
+	if err != nil && (ctx.Err() != nil || len(problems) == 0) {
 		return nil, err
 	}
 	slices.SortStableFunc(problems, func(a, b Problem) int { return strings.Compare(a.NoteID, b.NoteID) })
