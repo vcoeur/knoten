@@ -1,0 +1,401 @@
+package notes
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Change says what an edit changes. A nil field stays as it is.
+type Change struct {
+	Title *string
+	Kind  *string
+	Body  *string
+	// Aliases replaces the whole list. If the title changes too, the old title is still added.
+	Aliases    *[]string
+	Properties *Properties
+	// Hidden may only be changed by the owner.
+	Hidden *bool
+}
+
+// Create adds a note. Only the owner may create a hidden one.
+//
+// An agent is not told that a hidden note already has the title: its note is created. The owner then sees two notes
+// with one title, which EqualTitles lists, and for the owner links lead to the hidden one.
+func (n *Notebook) Create(ctx context.Context, viewer Viewer, content Content, hidden bool) (Note, error) {
+	needed := agentAppending
+	if hidden {
+		needed = owner
+	}
+	return n.create(ctx, viewer, needed, content, func(s *session, content Content) (Note, error) {
+		return s.create(revision{noteID: newNoteID(s.now), created: s.now, noteCreated: s.now, author: viewer.author(),
+			state: state{Content: content, hidden: hidden}})
+	})
+}
+
+func (n *Notebook) create(ctx context.Context, viewer Viewer, needed role, content Content,
+	save func(*session, Content) (Note, error)) (created Note, err error) {
+	if err := viewer.require(needed); err != nil {
+		return Note{}, err
+	}
+	if content, err = content.clean(); err != nil {
+		return Note{}, err
+	}
+	ready := readContent(content)
+	if err := ready.checkCounts(len(content.Aliases)); err != nil {
+		return Note{}, err
+	}
+	err = n.writeReading(ctx, viewer, needed, ready, func(s *session) error {
+		created, err = save(s, content)
+		return err
+	})
+	return created, err
+}
+
+func (s *session) create(first revision) (Note, error) {
+	if err := s.checkTitleFree(first.Title, first.noteID); err != nil {
+		return Note{}, err
+	}
+	if err := s.checkNewAttachments(first.Content, first.noteID); err != nil {
+		return Note{}, err
+	}
+	return s.save(first)
+}
+
+// Imported is a note that comes from somewhere else.
+type Imported struct {
+	// ID is a UUID in lowercase, which no other note may have, not even one in the trash.
+	ID string
+	// Created and Updated are kept to the millisecond. Updated cannot be the earlier one, nor in the future: later edits
+	// would get the same date.
+	Created time.Time
+	Updated time.Time
+	Content Content
+	Hidden  bool
+}
+
+var idPattern = regexp.MustCompile(`^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$`)
+
+// clockDifference is how far the clock of the computer that a note comes from can be ahead.
+const clockDifference = 5 * time.Minute
+
+// Import adds a note that already has an id and dates. Its first revision has the date of the last change, and its author
+// is "import". It returns ErrBadImport if the id or the dates cannot be used, and ErrTitleTaken like Create. Only
+// the owner may do it.
+func (n *Notebook) Import(ctx context.Context, viewer Viewer, imported Imported) (Note, error) {
+	return n.create(ctx, viewer, owner, imported.Content, func(s *session, content Content) (Note, error) {
+		if !idPattern.MatchString(imported.ID) {
+			return Note{}, fmt.Errorf("%w: %q is not a UUID in lowercase", ErrBadImport, imported.ID)
+		}
+		if imported.Created.IsZero() || imported.Updated.Before(imported.Created) {
+			return Note{}, fmt.Errorf("%w: it was created on %v and changed on %v", ErrBadImport, imported.Created, imported.Updated)
+		}
+		if imported.Created.UTC().Year() < 1 || imported.Updated.UTC().Year() > 9999 {
+			return Note{}, fmt.Errorf("%w: its dates must be in the years 1 to 9999", ErrBadImport)
+		}
+		if imported.Updated.After(timeFrom(s.now).Add(clockDifference)) {
+			return Note{}, fmt.Errorf("%w: it was changed on %v, which is in the future", ErrBadImport, imported.Updated)
+		}
+		var isTaken bool
+		if err := s.queryRow(`SELECT EXISTS (SELECT 1 FROM notes WHERE id = ?)`, imported.ID).Scan(&isTaken); err != nil {
+			return Note{}, err
+		}
+		if isTaken {
+			return Note{}, fmt.Errorf("%w: there is already a note with the id %s", ErrBadImport, imported.ID)
+		}
+		return s.create(revision{noteID: imported.ID, created: imported.Updated.UnixMilli(), noteCreated: imported.Created.UnixMilli(),
+			author: authorImport, state: state{Content: content, hidden: imported.Hidden}})
+	})
+}
+
+// Edit changes a note. startedFrom is the revision that the editor was shown. If the note has another one by now,
+// nothing is changed and the error is a *ConflictError. An edit that changes nothing adds no revision.
+func (n *Notebook) Edit(ctx context.Context, viewer Viewer, id, startedFrom string, change Change) (Note, error) {
+	needed := agentWriting
+	if change.Hidden != nil {
+		needed = owner
+	}
+	return n.update(ctx, viewer, needed, id, func(s *session, current Note) (state, error) {
+		if err := requireLive(current, startedFrom); err != nil {
+			return state{}, err
+		}
+		next := current.state()
+		replaceIfGiven(&next.Title, change.Title)
+		replaceIfGiven(&next.Kind, change.Kind)
+		replaceIfGiven(&next.Body, change.Body)
+		replaceIfGiven(&next.Aliases, change.Aliases)
+		replaceIfGiven(&next.Properties, change.Properties)
+		replaceIfGiven(&next.hidden, change.Hidden)
+		return next, nil
+	})
+}
+
+func replaceIfGiven[T any](field *T, value *T) {
+	if value != nil {
+		*field = *value
+	}
+}
+
+// Append adds text at the end of a note, on a new line. It replaces nothing, so it needs no revision to start from.
+func (n *Notebook) Append(ctx context.Context, viewer Viewer, id, text string) (Note, error) {
+	return n.update(ctx, viewer, agentAppending, id, func(s *session, current Note) (state, error) {
+		if err := requireLive(current, current.RevisionID); err != nil {
+			return state{}, err
+		}
+		next := current.state()
+		if text != "" && next.Body != "" && !strings.HasSuffix(next.Body, "\n") {
+			next.Body += "\n"
+		}
+		next.Body += text
+		return next, nil
+	})
+}
+
+// Delete moves a note to the trash. Its title is then free for another note.
+func (n *Notebook) Delete(ctx context.Context, viewer Viewer, id, startedFrom string) (Note, error) {
+	return n.update(ctx, viewer, agentWriting, id, func(s *session, current Note) (state, error) {
+		if err := requireLive(current, startedFrom); err != nil {
+			return state{}, err
+		}
+		next := current.state()
+		next.deleted = true
+		return next, nil
+	})
+}
+
+// Restore takes a note out of the trash. It returns ErrTitleTaken if another note has the title by now. Then a new title
+// can be given, and the old one becomes an alias. An empty one keeps the title as it is.
+func (n *Notebook) Restore(ctx context.Context, viewer Viewer, id, startedFrom, newTitle string) (Note, error) {
+	return n.update(ctx, viewer, agentWriting, id, func(s *session, current Note) (state, error) {
+		if err := requireInTrash(current, startedFrom); err != nil {
+			return state{}, err
+		}
+		next := current.state()
+		next.deleted = false
+		if newTitle != "" {
+			next.Title = newTitle
+		}
+		return next, nil
+	})
+}
+
+// Revert brings back the content of an earlier revision of the note, as a new revision. It keeps the hidden switch
+// as it is now, and every title that the note has had since stays an alias, so that no link breaks.
+func (n *Notebook) Revert(ctx context.Context, viewer Viewer, id, startedFrom, revisionID string) (Note, error) {
+	return n.update(ctx, viewer, agentWriting, id, func(s *session, current Note) (state, error) {
+		if err := requireLive(current, startedFrom); err != nil {
+			return state{}, err
+		}
+		earlier, err := s.loadRevision(revisionID)
+		if err != nil {
+			return state{}, err
+		}
+		if earlier.noteID != id {
+			return state{}, fmt.Errorf("revision %s of note %s: %w", revisionID, id, ErrNotFound)
+		}
+		next := current.state()
+		next.Content = earlier.Content
+		next.Aliases = slices.Concat(earlier.Aliases, current.Aliases)
+		return next, nil
+	})
+}
+
+// Purge removes a note that is in the trash, and its whole history, for good. Only the owner may do it.
+// Its attachments stay until RemoveUnusedAttachments.
+func (n *Notebook) Purge(ctx context.Context, viewer Viewer, id, startedFrom string) error {
+	return n.write(ctx, viewer, owner, func(s *session) error {
+		current, number, err := s.load(id)
+		if err != nil {
+			return err
+		}
+		if err := requireInTrash(current, startedFrom); err != nil {
+			return err
+		}
+		return s.execute(`DELETE FROM notes WHERE number = ?`, number) // The other tables follow. Search has no trash.
+	})
+}
+
+func requireLive(current Note, startedFrom string) error {
+	if startedFrom != current.RevisionID {
+		return &ConflictError{current}
+	}
+	if current.InTrash() {
+		return fmt.Errorf("note %s: %w", current.ID, ErrInTrash)
+	}
+	return nil
+}
+
+func requireInTrash(current Note, startedFrom string) error {
+	if startedFrom != current.RevisionID {
+		return &ConflictError{current}
+	}
+	if !current.InTrash() {
+		return fmt.Errorf("note %s: %w", current.ID, ErrNotInTrash)
+	}
+	return nil
+}
+
+// update replaces the state of a note by what decide returns, unless that is the same.
+//
+// It decides twice. The first time is only to know the new text and read it, which can take long, while other programs can
+// still write. If the note has changed when the lock is taken, the second decision is about the changed note.
+func (n *Notebook) update(ctx context.Context, viewer Viewer, needed role, id string,
+	decide func(*session, Note) (state, error)) (updated Note, err error) {
+	if err := viewer.require(needed); err != nil {
+		return Note{}, err
+	}
+	var current Note
+	var next state
+	decideNow := func(s *session) (err error) {
+		if current, _, err = s.load(id); err != nil {
+			return err
+		}
+		if next, err = decide(s, current); err != nil {
+			return err
+		}
+		next, err = next.after(current)
+		return err
+	}
+	checkCounts := func(found *reading) error {
+		if next.Content.equal(current.content()) {
+			return nil
+		}
+		return found.checkCounts(len(next.Aliases))
+	}
+	if err := n.read(ctx, viewer, decideNow); err != nil {
+		return Note{}, err
+	}
+	ready := readContent(next.Content)
+	if err := checkCounts(ready); err != nil {
+		return Note{}, err
+	}
+	err = n.writeReading(ctx, viewer, needed, ready, func(s *session) error {
+		if err := decideNow(s); err != nil {
+			return err
+		}
+		if err := checkCounts(s.readingOf(next.Content)); err != nil {
+			return err
+		}
+		updated, err = s.replace(current, next)
+		return err
+	})
+	return updated, err
+}
+
+// after applies the rules to a state that will replace the current one of a note. If the content stays the same, no rule
+// or limit can refuse it: moving a note to the trash must always work.
+func (s state) after(current Note) (state, error) {
+	if s.Content.equal(current.content()) {
+		return s, nil
+	}
+	if titleKey(strings.TrimSpace(s.Title)) != titleKey(current.Title) {
+		s.Aliases = append(slices.Clone(s.Aliases), current.Title)
+	}
+	var err error
+	s.Content, err = s.Content.clean()
+	return s, err
+}
+
+func (s *session) replace(current Note, next state) (Note, error) {
+	previous := current.state()
+	if next.equal(previous) {
+		return current, nil
+	}
+	becomesLive := previous.deleted && !next.deleted
+	if titleKey(next.Title) != titleKey(previous.Title) || becomesLive {
+		if err := s.checkTitleFree(next.Title, current.ID); err != nil {
+			return Note{}, err
+		}
+	}
+	if err := s.checkNewAttachments(next.Content, current.ID); err != nil {
+		return Note{}, err
+	}
+	if next.hidden && !previous.hidden {
+		if err := s.forgetAgentUploads(current.ID); err != nil {
+			return Note{}, err
+		}
+	}
+	return s.save(revision{noteID: current.ID, parentID: current.RevisionID, noteCreated: current.Created.UnixMilli(),
+		created: max(s.now, current.Updated.UnixMilli()), // The clock may have been set back.
+		author:  s.viewer.author(), state: next})
+}
+
+// checkTitleFree looks only at the notes that the viewer may see. The database itself allows equal titles.
+func (s *session) checkTitleFree(title, id string) error {
+	var holder string
+	err := s.queryRow(`SELECT id FROM notes n WHERE title_key = ? AND deleted_at IS NULL AND id <> ? AND `+s.viewer.sees("n")+`
+		ORDER BY `+firstByTitle("n")+` LIMIT 1`, titleKey(title), id).Scan(&holder)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %q is the title of note %s", ErrTitleTaken, title, holder)
+}
+
+// save writes the next revision of a note, makes the note match it, and updates what is derived from the note. It gives the
+// revision its id.
+func (s *session) save(added revision) (Note, error) {
+	added.id = rand.Text()
+	aliases, err := json.Marshal(added.Aliases)
+	if err != nil {
+		return Note{}, err
+	}
+	var deletedAt sql.NullInt64
+	if added.deleted {
+		deletedAt = sql.NullInt64{Int64: added.created, Valid: true}
+	}
+	err = s.execute(`INSERT INTO notes (id, revision_id, hidden, created_at, updated_at, deleted_at,
+			title, title_key, kind, aliases, properties, body)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+		ON CONFLICT (id) DO UPDATE SET revision_id = ?2, hidden = ?3, updated_at = ?5, deleted_at = ?6,
+			title = ?7, title_key = ?8, kind = ?9, aliases = ?10, properties = ?11, body = ?12`,
+		added.noteID, added.id, added.hidden, added.noteCreated, added.created, deletedAt,
+		added.Title, titleKey(added.Title), added.Kind, string(aliases), added.Properties.String(), added.Body)
+	if err != nil {
+		return Note{}, fmt.Errorf("save the note: %w", err)
+	}
+	err = s.queryRow(`INSERT INTO revisions (id, note_id, parent_id, parent_withheld, created_at, note_created_at, author, unsent, hash,
+			hidden, deleted, title, kind, aliases, properties, body)
+		VALUES (?, ?, nullif(?, ''), 0, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING sequence`,
+		added.id, added.noteID, added.parentID, added.created, added.noteCreated, added.author, added.hash(),
+		added.hidden, added.deleted, added.Title, added.Kind, string(aliases), added.Properties.String(), added.Body).Scan(&added.sequence)
+	if err != nil {
+		return Note{}, fmt.Errorf("save the revision: %w", err)
+	}
+	saved, number, err := s.load(added.noteID)
+	if err != nil {
+		return Note{}, err
+	}
+	if err := s.indexRevision(added.sequence, s.readingOf(added.Content).attachments); err != nil {
+		return Note{}, fmt.Errorf("index the revision: %w", err)
+	}
+	if err := s.indexNote(number, saved); err != nil {
+		return Note{}, fmt.Errorf("index the note: %w", err)
+	}
+	if added.parentID == "" {
+		return saved, s.markDerived(number)
+	}
+	// A save does not compute what belongs to older revisions. If that is outdated, the whole note is left to a rebuild.
+	return saved, s.execute(`DELETE FROM derived_versions WHERE note = ? AND version <> ?`, number, s.version)
+}
+
+// newNoteID returns a UUID of version 7: the time in milliseconds, then random bits. Ids sort by creation.
+func newNoteID(now int64) string {
+	var id [16]byte
+	rand.Read(id[:])
+	for position := range 6 {
+		id[position] = byte(now >> (40 - 8*position))
+	}
+	id[6] = 0x70 | id[6]&0x0f // Version 7.
+	id[8] = 0x80 | id[8]&0x3f // The variant of RFC 9562.
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+}

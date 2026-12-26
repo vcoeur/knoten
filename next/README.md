@@ -1,0 +1,245 @@
+# knoten, Go version (in progress)
+
+This is the next version of knoten, written in Go. It is not usable yet: the storage layer and the rules for notes exist, but there is no command to use them. The released version is the Python package described in the [main README](../README.md).
+
+## Storage
+
+All notes will live in one SQLite file, which can be encrypted. The code is in `internal/store/`, and no other package may create, open or copy that file.
+
+While the database is open, SQLite keeps two more files beside it. `<name>-wal` holds recent changes, and after a crash it can be the only copy of recent notes. `<name>-shm` is its index, which the running programs share. **Never delete or move either of them by itself.** Deleting the index while a program has the database open can lose confirmed changes. The next normal opening after a crash puts everything back into the database.
+
+What the storage layer guarantees:
+
+- A change is confirmed only after it is written to the disk, and it is saved completely or not at all.
+- A missing, wrong or malformed key is refused without changing any file.
+- Every page of the main file has a checksum, so damage by the disk to that file is reported instead of returned as text. This does not cover `<name>-wal`: see below.
+- A backup can be made while other programs write. It is compared with its source and checked in full before it gets its name, and it never replaces a file.
+- A program that is older than the database's schema stops writing to it, even if it was already running when the schema changed.
+- If the SQLite library fails, for example because it needs more than the 256 MB that one connection can use, the call returns an error. Its change is not confirmed, its locks are released, and the program can go on with a new connection.
+
+What it does not protect against:
+
+- Damage to `<name>-wal`. If the disk changes that file while the database is open, wrong text can be returned and then stored as if it were right. If it happens after a crash, SQLite drops the damaged change and every later one, without an error. Changes leave this file regularly, so it holds only recent ones.
+- Deliberate changes. Someone who can write to the file can put back an older copy of it, or of a part of it.
+- A lost key. Without the key, an encrypted database and its backups cannot be read.
+- Reading the key from the memory of a running program.
+
+### Restoring a backup
+
+**Do not copy a backup over the database.** If an old `<name>-wal` is still there, as after a crash, SQLite applies it to the restored file and destroys it.
+
+`store.Restore` does it safely. There is no command for it yet.
+
+- It copies the backup, checks the copy in full with the backup's key, and only then touches the current database.
+- It keeps the replaced database, with its `-wal` file, as `<name>.replaced-<date>-<time>`. Restoring that one undoes the restore. Nothing deletes it for you.
+- It refuses while a program has the database open. This relies on file locks, which some network drives do not support.
+- If it is killed during the swap, there may be no database at the usual place. Nothing is lost: run it again, or restore the `.replaced-` file. Until then, opening or creating a database there fails with an error that names that file.
+- If it is killed just before the swap, a `<name>.replaced-…-wal` file can stay without its database. It is a copy, and you can delete it if `<name>` is there.
+
+Creating, backing up and restoring first build a hidden `.knoten-unfinished-*` folder. If the program is killed, that folder stays, and the next of these operations in the same place removes it.
+
+### Free space
+
+Deleting content does not make the file smaller by itself: the space is kept for later content. `store.ReleaseFreeSpace` gives it back to the disk, while other programs keep working.
+
+### Encryption key
+
+A key is 32 random bytes, written as 64 hexadecimal digits. It comes from a file that only its owner can read (`chmod 600`), or from the environment variable `KNOTEN_KEY`. A backup uses the key of its database.
+
+## Notes
+
+The code is in `internal/notes/`. It holds every rule about notes. The command line, the API and sync will call it and add no rules of their own.
+
+### What a note is
+
+- A **title**. Creating or renaming a note is refused if another note that is not in the trash has the title. Case does not count, accents do. A title cannot contain a line break, `[[`, `]]`, `|` or `#`, or end with `\` or with a `]` that nothing opens, because a link could not name it.
+- A **body** in Markdown, kept byte for byte. It must be valid UTF-8, and it can have up to 10 MB (10,485,760 bytes).
+- A **kind**: `note`, `source`, `person`, `topic`, `journal`, or any word of lowercase letters, digits and hyphens.
+- **Properties**, a JSON object. Keys are sorted, and numbers keep the digits they were written with. A key given twice is refused. [The JSON text of properties](#the-json-text-of-properties) describes how it is stored.
+- **Aliases**, other titles that links can use.
+- A **hidden** switch: agents never see a hidden note.
+
+These limits keep one note from making later saves slow, or from needing too much memory:
+
+| What | Limit |
+|---|---|
+| Body | 10 MB, 500,000 lines, 1,000,000 words in total and 100,000 different words |
+| Title, each alias, the kind, and the name and media type of an attachment | 1,000 bytes each. For a title or an alias, this also counts for the form used to compare it, without its case, which can be a little longer |
+| Title, aliases and properties together | 1 MB |
+| Links, tags, aliases and attachments together | 20,000 |
+
+A note or an attachment over a limit is refused with an error that names the limit. What leaves the content as it is, is never refused for this reason: moving a note to the trash, restoring it under its own title, purging it, and hiding or showing it.
+
+A link target or a tag of more than 1,000 bytes stays in the text, but it is not recorded as a link or a tag. No note can have such a title.
+
+### Links and tags
+
+- `[[Title]]`, `[[Title#heading]]`, `[[Title|text]]` and `[[Title#heading|text]]` lead to the note with that title, or else with that alias. If several notes have the alias, the last one to get it wins.
+- A link by title wins over one by alias. So a new note takes over the links that led to another one by an alias, whoever makes it.
+- Links are looked up when they are read. A link to a note that does not exist yet works as soon as it does.
+- Renaming a note keeps its old title as an alias and changes no other note.
+- `#tag` starts with a letter and can contain letters of any alphabet, digits, `-`, `_` and `/`. Tags are stored in lowercase. A `-`, `_` or `/` at the end is not part of the tag.
+- Links and tags inside code or HTML do not count. Neither do tags in headings, in links and in web addresses.
+- Lists more than 20 levels deep, and quotes more than 40 levels deep, are read as plain text. In a mix, a list counts as two quotes. This keeps the time to read a note in step with its length.
+
+Two notes can still share a title: an agent is not told about a hidden note with the title it chooses, and sync will bring together notes made on two devices. `EqualTitles` lists them. Links with such a title lead to a hidden note first, which only the owner can see, then to the oldest note, then to the one with the lowest id.
+
+### Changes and history
+
+Every change adds a revision that holds the note in full: title, body, kind, properties, aliases, hidden switch, and whether it is deleted. It also records its own date, the date when the note was created, and who made it: the owner, an agent by its name, or an import. Saving without a change adds none.
+
+- An edit names the revision it started from. If the note has another one by now, the edit is refused and the current note is returned with the error. Adding text at the end of a note is the exception, because it replaces nothing. The text starts on a new line, and that line end is always a plain LF.
+- Deleting moves a note to the trash and frees its title. Restoring is refused if another note has taken the title, unless a new title is given.
+- Purging removes a note from the trash with its whole history. The bytes can stay in unused parts of the file until something else is written there.
+- An imported note keeps its id, its creation date and the date of its last change. Dates before year 1, after year 9999, or more than 5 minutes in the future are refused.
+
+### The hash of a revision
+
+Each revision has a SHA-256 of these fields, in this order. Each field is written as its length in bytes, as an 8-byte number with the highest byte first, and then the bytes themselves, in UTF-8.
+
+1. `knoten revision 1`. The number is that of this format.
+2. The id of the revision.
+3. The id of the note.
+4. The id of the parent, the revision that this one replaced. Empty if there is none.
+5. The id of the second parent. Empty except for a merge.
+6. `true` if a parent was withheld, otherwise `false`. See below.
+7. The date of the revision, in milliseconds since 1970 UTC, as a decimal number.
+8. The date when the note was created, in the same form.
+9. The author: `owner`, `agent:` followed by the name of the agent, `import`, or `withheld`.
+10. The title.
+11. The kind.
+12. The body.
+13. The properties, as the JSON text described below. `{}` if there are none.
+14. `true` if the note is hidden, otherwise `false`.
+15. `true` if the note is in the trash, otherwise `false`.
+16. The number of aliases, as a decimal number, and then each alias as a field.
+
+An example, with the length and the text of each field, and the result:
+
+<!-- hash example -->
+```
+17 "knoten revision 1"
+26 "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+36 "01a2af23-c32c-7cf9-ba30-a47149ff8998"
+26 "ZYXWVUTSRQPONMLKJIHGFEDCBA"
+0 ""
+5 "false"
+13 "1800000000000"
+13 "1700000000000"
+12 "agent:scribe"
+5 "Été"
+4 "note"
+6 "Hello\n"
+13 "{\"year\":2026}"
+4 "true"
+5 "false"
+1 "2"
+6 "Summer"
+8 "Holidays"
+SHA-256 ed3b2084956ec98c9fd3cf2c8609924882f9c03367c3225f79cebc752ef379f6
+```
+
+A device that uses an agent's token must not learn of the revisions made while a note was hidden, nor who made a revision. So it will receive some revisions in another form: the id of a parent that it cannot have is left out, field 6 is `true`, the author is `withheld`, and the hash is computed again for this form. `Check` accepts such gaps in a history. The id of the revision stays the same, so its hash can differ between two devices, and only the id tells which revision it is.
+
+### The JSON text of properties
+
+The hash covers this text, so every program must write the same one:
+
+- There are no spaces or line breaks between the parts.
+- The keys of every object are sorted by their bytes in UTF-8. JavaScript sorts in another order: it puts U+1F600 before U+FFFF, and UTF-8 puts it after.
+- Lists keep their order, and numbers are written exactly as they were given: `1.50` stays `1.50`.
+- In keys and texts, only these characters are escaped:
+  - `"` as `\"` and `\` as `\\`
+  - U+0008, U+0009, U+000A, U+000C and U+000D as `\b`, `\t`, `\n`, `\f` and `\r`
+  - the other characters below U+0020 as `\u` and four lowercase hexadecimal digits, such as `\u001f`
+  - U+2028 and U+2029 as `\u2028` and `\u2029`
+- Every other character is written as itself in UTF-8. That includes `/`, `<`, `>`, `&`, `é` and U+007F.
+
+A device that receives a revision must keep this text as it is. Reading it and writing it again with another library can change it, and then the hash is wrong.
+
+### Search
+
+Search ignores case and accents, and finds `œ` as `oe`, `æ` as `ae` and `ß` as `ss`. Every word must be present, the last one may be incomplete, and `"double quotes"` keep words together. A query of one letter only finds that letter as a whole word. A query uses its first 1,000 bytes, and in them its first 16 words, those between quotes included. Repeated words count once.
+
+Results come in this order:
+
+1. The note whose title is the query. Case does not count here, accents do.
+2. Notes with all the words in their title.
+3. Notes with all the words in their title and aliases together.
+4. The other notes.
+
+In each group, the note that was changed last comes first. How often a word occurs does not count: to rank by that, SQLite needs memory for every place of every word, so one note with a repeated word could make searches fail.
+
+One need for memory has no limit yet. If the last word of a query has one letter, or four and more, SQLite holds every place of the words that start with it, in all notes together, at up to 4 bytes for each. A search that would need more than 256 MB fails with an error. The complete word between quotes is still found.
+
+Words are separated by spaces and punctuation, so in Chinese, Japanese or Thai only the start of a run of characters is found.
+
+### Attachments
+
+A note refers to an attachment by writing `attachment:<hash>` anywhere in its body or properties, usually as `![A map](attachment:<hash>)`. The hash is the SHA-256 of the content. This was preferred to `![[file name]]` because it is standard Markdown, two files can have the same name, and a hash still means the same file on another device.
+
+The same content is stored once, under the name of its first upload. Uploading it again repairs it if it was damaged. `RemoveUnusedAttachments` removes what no note and no revision mentions, even in code or HTML.
+
+### What agents can see
+
+An agent has a name, and read, append or write access. Append access allows new notes, new attachments and text added at the end of a note. Only the owner can hide or show a note, purge, remove attachments, check and repair.
+
+An agent is never told that a hidden note exists. This has these effects:
+
+- **An agent can create a note with the title of a hidden note.** A refusal would reveal the hidden one. The owner then has two notes with that title, and the owner's links lead to the hidden one.
+- An agent cannot refer to an attachment that it cannot see. The error is the same as for one that does not exist.
+- What happened to a note while it was hidden stays out of the history that an agent sees, even after the note is shown again.
+- An agent is never told who made a revision, not even for its own. Otherwise it could learn the names of other agents.
+- An agent that uploaded a file loses sight of it when unused attachments are removed, if only hidden notes have it. It also gets back the name that it gave, not the owner's.
+
+Some traces remain. If you create a note hidden and show it later, its creation date and its id tell when it was made. If you put a file of a hidden note in a visible one too, agents can see the name of its first upload. Uploading a file that is already stored takes a few milliseconds longer.
+
+This is a rule that knoten applies, not encryption: a program that can open the database file with its key can read everything.
+
+### Checking and repairing
+
+`Check` tests the database file, then compares every note with its latest revision, every revision and attachment with its hash, and search, links and tags with the notes. It names the note that each problem belongs to. `Repair` rebuilds search, links and tags in short steps, so other programs can work, but a search can miss notes until it is done. It never changes a note, a revision or an attachment, so it cannot bring back damaged content: that needs a backup.
+
+- If `Check` reports damage in `search_owner` or `search_agents`, run `Repair` and then `Check` again.
+- Search, links and tags are marked with the version of the rules that made them. When a new version of knoten has other rules, it rebuilds them as it opens the database.
+- If a program saves a note before its turn in a rebuild, the rebuild still does that note.
+- If the whole file is replaced by an older copy, `Check` finds nothing wrong.
+
+## Development
+
+You need Go 1.26 or later, and no C compiler.
+
+| Command | What it does |
+|---|---|
+| `make go-test` | All tests, with a short version of the data-safety gate |
+| `make go-gate` | The full data-safety gate, and longer random tests of the notes |
+| `make go-lint` | Format check and `go vet` |
+| `make go-cross` | Compiles for Windows and macOS |
+
+The data-safety gate stops and overlaps real processes that work on one database:
+
+1. After a crash that leaves notes only in the WAL, bad keys are refused and no byte of any file changes. The right key then finds every confirmed change.
+2. Backups made during constant writes are complete and undamaged, 20 times out of 20.
+3. A process is killed at random moments while another reads and writes. Nothing confirmed is lost, no change is half applied, and no reader receives a wrong value.
+4. A process is killed during a create, a backup or a migration. Every finished file is good, no migration is half applied, and the unfinished files are removed later.
+5. A process is killed during a restore. The previous database is always complete, and the restore can be repeated.
+6. A process is killed while it releases free space, encrypted and not, beside one that reads and writes. Nothing is lost or damaged.
+
+Run the full gate after any change to `internal/store/`, to how `internal/notes/` saves, or to the version of the SQLite library. It covers killed programs, not power cuts, and it has only been run on Linux.
+
+### Changing the rules for search, links and tags
+
+When a change makes knoten find other links, tags or words in the same text, or compare titles differently, two versions must be raised together:
+
+1. `derivedRules` in `internal/notes/index.go`, so that existing databases are updated when they are opened.
+2. The schema version, by adding a migration in `internal/store/migrate.go`. If the tables do not change, the migration can be `SELECT 1`.
+
+The second one makes older programs stop writing. Without it, an old and a new program that use the same database would each undo the other's work, and rebuild everything each time they open it.
+
+### Libraries
+
+| Library | Why |
+|---|---|
+| `github.com/ncruces/go-sqlite3` | SQLite with full-text search and encryption, without a C compiler |
+| `github.com/yuin/goldmark` | A complete CommonMark parser. Only a real one can tell which lines are code, lists or paragraphs. The text inside a paragraph is read by our own code, because the library takes far too long on some hostile texts. It has no dependencies of its own |
+| `golang.org/x/text` | Unicode composition and case, for titles and search. The standard library has neither |
