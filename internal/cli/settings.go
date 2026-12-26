@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 
 	"github.com/vcoeur/knoten/internal/notes"
@@ -47,15 +46,14 @@ type caller struct {
 	access string
 }
 
-// accessNames are in the order of notes.Access, which starts at 1.
-var accessNames = []string{"read", "append", "write"}
+var accessNames = []string{notes.ReadAccess.String(), notes.AppendAccess.String(), notes.WriteAccess.String()}
 
 func parseAccess(source, name string) (notes.Access, error) {
-	position := slices.Index(accessNames, name)
-	if position < 0 {
+	access, isKnown := notes.AccessNamed(name)
+	if !isKnown {
 		return 0, usageError("%s must be read, append or write, not %q", source, name)
 	}
-	return notes.ReadAccess + notes.Access(position), nil
+	return access, nil
 }
 
 // identifyCaller never lets a flag give more than the environment does. A variable that is set to nothing is an error:
@@ -98,7 +96,7 @@ func (p *program) identifyCaller() (caller, error) {
 	if !notes.IsAgentName(agent) {
 		return caller{}, usageError("%q cannot be the name of an agent", agent)
 	}
-	return caller{notes.Agent(agent, access), agent, accessNames[access-notes.ReadAccess]}, nil
+	return caller{notes.Agent(agent, access), agent, access.String()}, nil
 }
 
 // vault is an open database, used by one caller.

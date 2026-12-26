@@ -129,6 +129,38 @@ var migrations = []string{
 		bytes      BLOB    NOT NULL,
 		PRIMARY KEY (attachment, position)
 	) STRICT`,
+
+	// Who may use the server. The rules are in the access package. Secrets are only stored as hashes. Times are as above.
+	`CREATE TABLE access_password (
+		only_row INTEGER PRIMARY KEY CHECK (only_row = 1),
+		hash     TEXT    NOT NULL, -- Argon2id, with its salt and its cost.
+		set_at   INTEGER NOT NULL
+	) STRICT;
+
+	CREATE TABLE access_sessions (
+		id          TEXT    PRIMARY KEY, -- A name for lists. It opens nothing.
+		secret_hash BLOB    NOT NULL UNIQUE,
+		login       TEXT    NOT NULL, -- How it started: "password" or "link".
+		created_at  INTEGER NOT NULL,
+		expires_at  INTEGER NOT NULL
+	) STRICT;
+
+	CREATE TABLE access_login_links (
+		secret_hash BLOB    PRIMARY KEY,
+		expires_at  INTEGER NOT NULL
+	) STRICT;
+
+	-- Revoked tokens stay, because the history of the notes names them: another agent must not get the same name.
+	CREATE TABLE access_tokens (
+		name         TEXT    PRIMARY KEY,
+		secret_hash  BLOB    NOT NULL UNIQUE,
+		kind         TEXT    NOT NULL, -- "agent". Sync will add one for the devices of the owner. An unknown kind opens nothing.
+		access       TEXT    NOT NULL, -- For an agent: "read", "append" or "write".
+		created_at   INTEGER NOT NULL,
+		expires_at   INTEGER, -- NULL if it has no end.
+		revoked_at   INTEGER,
+		last_used_at INTEGER  -- Only to the hour.
+	) STRICT`,
 }
 
 // migrate applies the missing changes in one transaction: the database gets all of them or none.

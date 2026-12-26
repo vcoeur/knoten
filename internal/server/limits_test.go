@@ -1,0 +1,514 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/textproto"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/vcoeur/knoten/internal/notes"
+	"github.com/vcoeur/knoten/internal/store"
+)
+
+// form returns the body of an upload, and its media type.
+func form(name, fileName, mediaType, content string) (body string, header_ header) {
+	var target bytes.Buffer
+	writer := multipart.NewWriter(&target)
+	head := textproto.MIMEHeader{"Content-Disposition": {mime.FormatMediaType("form-data", map[string]string{"name": name, "filename": fileName})}}
+	if mediaType != "" {
+		head.Set("Content-Type", mediaType)
+	}
+	part, _ := writer.CreatePart(head)
+	io.WriteString(part, content)
+	writer.Close()
+	return target.String(), header("Content-Type: " + writer.FormDataContentType())
+}
+
+func (r *running) requireNoAttachments() {
+	r.Helper()
+	var count int
+	err := r.Store.Read(r.Context(), func(transaction *sql.Tx) error {
+		return transaction.QueryRowContext(r.Context(), `SELECT count(*) FROM attachments`).Scan(&count)
+	})
+	if err != nil || count != 0 {
+		r.Errorf("%d attachments are stored, %v", count, err)
+	}
+}
+
+func TestAttachments(t *testing.T) {
+	r := newServer(t)
+	helper := r.token("helper", notes.AppendAccess)
+	for _, test := range []struct{ name, mediaType, wantType, wantDisposition string }{
+		{"a.png", "image/png", "image/png", "inline"},
+		{"a.pdf", "application/pdf", "application/pdf", "inline"},
+		{"photo.jpg", "", "image/jpeg", "inline"}, // The type is found by the name.
+		{"page.html", "text/html", unknownMediaType, "attachment"},
+		{"drawing.svg", "image/svg+xml", unknownMediaType, "attachment"},
+		{"page.png", "text/html; charset=utf-8", unknownMediaType, "attachment"},
+		{"notes.xml", "application/xhtml+xml", unknownMediaType, "attachment"},
+		{"what", "", unknownMediaType, "attachment"},
+		{`a "quoted"; name.txt`, "text/plain", unknownMediaType, "attachment"},
+		{"été \u202e.txt", "text/plain", unknownMediaType, "attachment"},
+	} {
+		content := "<script>alert(1)</script>" + test.name + test.mediaType
+		body, mediaType := form("file", test.name, test.mediaType, content)
+		hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK, `"link":`).text("hash")
+		got := r.ask("GET", "/api/v1/attachments/"+hash+"/content", "", helper).require(http.StatusOK)
+		disposition, parameters, err := mime.ParseMediaType(got.header.Get("Content-Disposition"))
+		if err != nil || disposition != test.wantDisposition || parameters["filename"] != test.name || got.header.Get("Content-Type") != test.wantType {
+			t.Errorf("%s: type %q, disposition %q", test.name, got.header.Get("Content-Type"), got.header.Get("Content-Disposition"))
+		}
+		if got.body != content || got.header.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(got.header.Get("Content-Security-Policy"), "sandbox; default-src 'none'") {
+			t.Errorf("%s: %q with %v", test.name, got.body, got.header)
+		}
+		head := r.ask("HEAD", "/api/v1/attachments/"+hash+"/content", "", helper).require(http.StatusOK)
+		if head.body != "" || head.header.Get("Content-Length") != fmt.Sprint(len(content)) {
+			t.Errorf("%s: HEAD gives %v", test.name, head.header)
+		}
+		r.ask("GET", "/api/v1/attachments/"+strings.ToUpper(hash), "", helper).require(http.StatusOK, fmt.Sprintf(`"size":%d`, len(content)))
+	}
+	empty := r.attach("empty.txt", "text/plain", "")
+	r.asOwner("GET", "/api/v1/attachments/"+empty.Hash+"/content", "").require(http.StatusOK)
+}
+
+func TestBadUploads(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.options.MaxUpload = 1 << 20 })
+	helper := r.token("helper", notes.AppendAccess)
+	try := func(status int, body string, mediaType header) response {
+		t.Helper()
+		return r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(status)
+	}
+	for _, name := range []string{"../secret", `..\secret`, "/etc/passwd", "a\nb", ""} {
+		body, mediaType := form("file", name, "text/plain", "x")
+		got := r.ask("POST", "/api/v1/attachments", body, helper, mediaType)
+		if got.status == http.StatusOK { // The library keeps the last part of a path.
+			if stored := got.text("name"); strings.ContainsAny(stored, "/\\\n") {
+				t.Errorf("%q is stored as %q", name, stored)
+			}
+			if _, err := r.Notes.RemoveUnusedAttachments(t.Context(), notes.Owner(), time.Now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		} else if got.status != http.StatusBadRequest {
+			t.Errorf("%q: status %d", name, got.status)
+		}
+	}
+	body, mediaType := form("other", "a.txt", "", "x")
+	try(http.StatusBadRequest, body, mediaType)
+	body, mediaType = form("file", "a.txt", "", strings.Repeat("x", 1<<20+1))
+	try(http.StatusRequestEntityTooLarge, body, mediaType)
+	body, mediaType = form("file", "a.txt", "", strings.Repeat("x", 2<<20))
+	try(http.StatusRequestEntityTooLarge, body, mediaType)
+	body, mediaType = form("file", "a.txt", "", strings.Repeat("x", 1000))
+	try(http.StatusBadRequest, body[:500], mediaType)
+	try(http.StatusBadRequest, "x", mediaType)
+	try(http.StatusBadRequest, "x", "Content-Type: application/json")
+	r.requireNoAttachments()
+	body, mediaType = form("file", "a.txt", "", strings.Repeat("x", 1<<20))
+	try(http.StatusOK, body, mediaType)
+}
+
+// connect opens a connection of its own, for requests that no library would send.
+func (r *running) connect(text string) net.Conn {
+	r.Helper()
+	connection, err := net.Dial("tcp", r.Address())
+	if err != nil {
+		r.Fatal(err)
+	}
+	r.Cleanup(func() { connection.Close() })
+	connection.SetDeadline(time.Now().Add(30 * time.Second))
+	if _, err := io.WriteString(connection, text); err != nil {
+		r.Fatal(err)
+	}
+	return connection
+}
+
+// head is the start of a request, without the empty line.
+func (r *running) head(line string, headers ...header) string {
+	text := line + " HTTP/1.1\r\n" + string(r.host()) + "\r\n"
+	for _, header := range headers {
+		text += string(header) + "\r\n"
+	}
+	return text
+}
+
+func (r *running) eventually(what string, isTrue func() bool) {
+	r.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !isTrue(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			r.Fatalf("this never happened: %s", what)
+		}
+	}
+}
+
+func TestUploadsThatStop(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.uploadPause = 300 * time.Millisecond })
+	helper := r.token("helper", notes.AppendAccess)
+	body, mediaType := form("file", "a.txt", "", strings.Repeat("x", 600<<10))
+	start := r.head("POST /api/v1/attachments", helper, mediaType, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:400<<10]
+
+	r.connect(start).Close()
+	r.eventually("the cut upload is in the log", func() bool { return strings.Contains(r.log.String(), "route=/api/v1/attachments") })
+	r.requireNoAttachments()
+
+	answer, err := http.ReadResponse(bufio.NewReader(r.connect(start)), nil)
+	if err != nil || answer.StatusCode != http.StatusBadRequest {
+		t.Errorf("an upload that pauses: got %+v, %v", answer, err)
+	}
+	r.requireNoAttachments()
+
+	// A slow one that goes on is fine, even if it takes longer than the longest pause.
+	connection := r.connect(start)
+	rest := body[400<<10:]
+	for range 6 {
+		time.Sleep(100 * time.Millisecond)
+		piece := rest[:len(rest)/2]
+		rest = rest[len(piece):]
+		io.WriteString(connection, piece)
+	}
+	io.WriteString(connection, rest)
+	if answer, err = http.ReadResponse(bufio.NewReader(connection), nil); err != nil || answer.StatusCode != http.StatusOK {
+		t.Errorf("a slow upload: got %+v, %v", answer, err)
+	}
+}
+
+func TestSlowAndLargeRequests(t *testing.T) {
+	r := newServer(t, func(s *settings) {
+		s.limits.header, s.limits.json, s.limits.jsonSize = 300*time.Millisecond, 300*time.Millisecond, 5000
+	})
+	helper := r.token("helper", notes.AppendAccess)
+	slow := r.connect(r.head("GET /healthz"))
+	if content, err := io.ReadAll(slow); err != nil || strings.Contains(string(content), " 200 ") {
+		t.Errorf("a header that never ends: got %q, %v", content, err)
+	}
+	paused := r.connect(r.head("POST /api/v1/notes", helper, "Content-Type: application/json", "Content-Length: 100") + "\r\n{")
+	if answer, err := http.ReadResponse(bufio.NewReader(paused), nil); err != nil || answer.StatusCode != http.StatusBadRequest {
+		t.Errorf("a body that never ends: got %+v, %v", answer, err)
+	}
+	large := inJSON(map[string]string{"title": "Large", "body": strings.Repeat("x", 5000)})
+	r.ask("POST", "/api/v1/notes", large, helper).require(http.StatusRequestEntityTooLarge, `"error":"over_limit"`)
+	chunked := r.request("POST", "/api/v1/notes", large, helper)
+	chunked.ContentLength, chunked.Body = -1, io.NopCloser(strings.NewReader(large))
+	r.send(chunked).require(http.StatusRequestEntityTooLarge, `"error":"over_limit"`)
+	r.ask("POST", "/api/v1/login", inJSON(map[string]string{"password": strings.Repeat("x", 20000)})).require(http.StatusRequestEntityTooLarge)
+	r.ask("GET", "/healthz", "", header("X-Large: "+strings.Repeat("x", 50<<10))).require(http.StatusRequestHeaderFieldsTooLarge)
+	r.ask("GET", "/api/v1/notes", "{}", helper).require(http.StatusBadRequest, "takes no body")
+	r.ask("GET", "/healthz", "").require(http.StatusOK)
+}
+
+// A visitor that does not read what it asked for must not keep a connection for ever.
+func TestSlowReader(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.send = 300 * time.Millisecond })
+	helper := r.token("helper", notes.WriteAccess)
+	file := r.attach("large.bin", "", strings.Repeat("0123456789abcdef", 2<<20/2))
+	r.create("Uses it", "attachment:"+file.Hash, false)
+	connection := r.connect(r.head("GET /api/v1/attachments/"+file.Hash+"/content", helper) + "\r\n")
+	r.eventually("the request ends", func() bool { return strings.Contains(r.log.String(), "/content") })
+	if content, _ := io.ReadAll(connection); int64(len(content)) >= file.Size {
+		t.Error("the whole file was sent")
+	}
+}
+
+func TestADamagedAttachmentIsNeverSentWhole(t *testing.T) {
+	r := newServer(t)
+	for name, size := range map[string]int{"small": 1000, "large": 600 << 10} {
+		file := r.attach(name, "", strings.Repeat(name[:1], size))
+		err := r.Store.Write(t.Context(), func(transaction *sql.Tx) error {
+			_, err := transaction.ExecContext(t.Context(), `UPDATE attachment_pieces SET bytes = CAST(replace(bytes, ?, 'X') AS BLOB) WHERE position = 0`, name[:1])
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := r.request("GET", "/api/v1/attachments/"+file.Hash+"/content", "", r.logIn())
+		received, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, readErr := io.ReadAll(received.Body)
+		received.Body.Close()
+		switch {
+		case name == "small" && (received.StatusCode != http.StatusInternalServerError || !strings.Contains(string(content), `"error":"damaged"`) || received.Header.Get("Content-Disposition") != ""):
+			t.Errorf("small: got %d, %s", received.StatusCode, content)
+		case name == "large" && readErr == nil:
+			t.Errorf("large: %d bytes arrived without an error", len(content))
+		}
+	}
+}
+
+func TestLargeNotesTakeTurns(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.turn = 200 * time.Millisecond })
+	helper := r.token("helper", notes.WriteAccess)
+	large := r.create("Large", strings.Repeat("wood ", 300_000), false)
+	small := r.create("Small", "x", false)
+	at := "/api/v1/notes/" + large.ID
+	r.ask("GET", at, "", helper).require(http.StatusOK)
+	r.ask("POST", at+"/append", `{"body":"end"}`, helper).require(http.StatusOK)
+	done, err := r.largeNotes.take(t.Context(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ask("GET", at, "", helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
+	r.ask("GET", "/api/v1/revisions/"+large.RevisionID, "", helper).require(http.StatusServiceUnavailable)
+	r.ask("DELETE", at, "", helper).require(http.StatusServiceUnavailable)
+	r.ask("GET", "/api/v1/notes/"+small.ID, "", helper).require(http.StatusOK)
+	done()
+	r.ask("DELETE", at, "", helper).require(http.StatusOK)
+}
+
+func TestTurns(t *testing.T) {
+	turns := newTurns()
+	for range 100 {
+		done, err := turns.take(t.Context(), 0)
+		if err != nil {
+			t.Fatalf("nobody else has a turn: %v", err)
+		}
+		if _, err := turns.take(t.Context(), time.Millisecond); err != errBusy {
+			t.Fatalf("someone else has a turn: %v", err)
+		}
+		done()
+	}
+}
+
+func TestPages(t *testing.T) {
+	r := newServer(t)
+	helper := r.token("helper", notes.ReadAccess)
+	links := ""
+	for position := range 5 {
+		links += fmt.Sprintf("[[Missing %d]] #tag%d ", position, position)
+	}
+	note := r.create("Tree", links, false)
+	for _, path := range []string{"/api/v1/unresolved", "/api/v1/tags", "/api/v1/notes/" + note.ID + "/links"} {
+		r.ask("GET", path+"?limit=2&offset=4", "", helper).require(http.StatusOK, `"total":5`)
+		if got := r.ask("GET", path+"?offset=9", "", helper); got.body != `{"data":[],"total":5}`+"\n" {
+			t.Errorf("%s after the end: got %s", path, got.body)
+		}
+	}
+	for _, query := range []string{"limit=0", "limit=201", "limit=x", "limit=", "offset=-1", "offset=99999999999999999999", "limit=1&limit=2", "unknown=1", "limit=%zz"} {
+		if query == "limit=" { // As if it were not there.
+			continue
+		}
+		r.ask("GET", "/api/v1/notes?"+query, "", helper).require(http.StatusBadRequest, `"error":"usage"`)
+	}
+	r.ask("GET", "/api/v1/notes/"+note.ID+"/graph?depth=6", "", helper).require(http.StatusBadRequest)
+	r.ask("GET", "/api/v1/notes/"+note.ID+"/graph?direction=up", "", helper).require(http.StatusBadRequest)
+}
+
+func TestPathTricks(t *testing.T) {
+	r := newServer(t)
+	helper := r.token("helper", notes.ReadAccess)
+	for _, path := range []string{"//api/v1/notes", "/api//v1/notes", "/api/v1/../v1/notes", "/api/v1/notes/", "/api/v1/./notes", "/api/v1/notes/%2e%2e/notes", "/api/v1/notes/..%2f..%2fnotes",
+		"/api/v1/attachments/..%2F..%2Fetc%2Fpasswd/content", "/api/v1/attachments/%00/content", "/%2e%2e/%2e%2e/etc/passwd", "/API/V1/notes", "/healthz/"} {
+		got := r.ask("GET", path, "", helper).require(http.StatusNotFound, `"error":"not_found"`)
+		if got.header.Get("Location") != "" {
+			t.Errorf("%s sends to %q", path, got.header.Get("Location"))
+		}
+	}
+	for _, line := range []string{"GET http://evil.example/healthz", "OPTIONS *", "CONNECT evil.example:443", "GET /healthz\x00"} {
+		connection := r.connect(r.head(line) + "\r\n")
+		answer, err := http.ReadResponse(bufio.NewReader(connection), nil)
+		if err == nil && answer.StatusCode < 400 {
+			t.Errorf("%q: status %d", line, answer.StatusCode)
+		}
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	r := newServer(t)
+	for _, path := range []string{"/", "/healthz", "/login", "/login?code=x", "/nothing", "/api/v1/notes", "/api/v1/notes?token=x"} {
+		got := r.ask("GET", path, "")
+		for name, want := range map[string]string{"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+			"Content-Security-Policy": contentPolicy} {
+			if got.header.Get(name) != want {
+				t.Errorf("%s: %s is %q", path, name, got.header.Get(name))
+			}
+		}
+	}
+	if strings.Contains(contentPolicy, "unsafe") {
+		t.Error("the policy allows what is written inside a page")
+	}
+}
+
+func TestTwoEditorsLoseNothing(t *testing.T) {
+	r := newServer(t)
+	helper := r.token("helper", notes.WriteAccess)
+	note := r.create("Tree", "start", false)
+	at := "/api/v1/notes/" + note.ID
+	r.ask("PATCH", at, `{"body":"x"}`, helper).require(http.StatusBadRequest, "from")
+	for round := range 10 {
+		from := r.ask("GET", at, "", helper).text("revision")
+		answers := make([]response, 4)
+		var group sync.WaitGroup
+		for position := range answers {
+			group.Go(func() {
+				answers[position] = r.ask("PATCH", at, inJSON(map[string]string{"from": from, "body": fmt.Sprintf("round %d by %d", round, position)}), helper)
+			})
+		}
+		group.Wait()
+		saved := ""
+		for position, answer := range answers {
+			switch answer.status {
+			case http.StatusOK:
+				if saved != "" {
+					t.Error("two edits from one revision were saved")
+				}
+				saved = fmt.Sprintf("round %d by %d", round, position)
+			default:
+				answer.require(http.StatusConflict, `"error":"conflict"`, `"current_revision":`)
+			}
+		}
+		r.ask("GET", at, "", helper).require(http.StatusOK, inJSON(saved))
+	}
+}
+
+func TestLockedDatabase(t *testing.T) {
+	r := newServer(t)
+	helper := r.token("helper", notes.WriteAccess)
+	r.ask("GET", "/api/v1/me", "", helper).require(http.StatusOK)
+	note := r.create("Tree", "x", false)
+	other := openStore(t, storePath(t, r), r.key, store.Open)
+	isHeld, release := make(chan struct{}), make(chan struct{})
+	ended := make(chan error, 1)
+	go func() {
+		ended <- other.Write(t.Context(), func(*sql.Tx) error {
+			close(isHeld)
+			<-release
+			return nil
+		})
+	}()
+	<-isHeld
+	r.ask("POST", "/api/v1/notes/"+note.ID+"/append", `{"body":"y"}`, helper).require(http.StatusServiceUnavailable, `"error":"in_use"`, "another program")
+	r.ask("GET", "/api/v1/notes/"+note.ID, "", helper).require(http.StatusOK) // Reading goes on.
+	close(release)
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	r.ask("POST", "/api/v1/notes/"+note.ID+"/append", `{"body":"y"}`, helper).require(http.StatusOK)
+}
+
+func storePath(t *testing.T, r *running) (path string) {
+	t.Helper()
+	err := r.Store.Read(t.Context(), func(transaction *sql.Tx) error {
+		return transaction.QueryRowContext(t.Context(), `SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&path)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestAPanicEndsOnlyItsRequest(t *testing.T) {
+	r := newServer(t, func(s *settings) {
+		s.routes = []route{
+			{method: get, path: "/early", who: anyone, run: func(*request) error { panic("a secret text") }},
+			{method: get, path: "/late", who: anyone, run: func(q *request) error {
+				q.answer.Write(bytes.Repeat([]byte("x"), 10_000))
+				panic(errors.New("a secret text"))
+			}},
+			{method: get, path: "/index", who: anyone, run: func(*request) error {
+				empty := []int{}
+				return fmt.Errorf("%d", empty[len(empty)])
+			}},
+			{method: get, path: "/fine", who: anyone, run: reply(func(*request) (any, error) { return 1, nil })},
+		}
+	})
+	r.ask("GET", "/early", "").require(http.StatusInternalServerError, `"error":"system"`)
+	r.ask("GET", "/index", "").require(http.StatusInternalServerError)
+	if received, err := client.Get("http://" + r.Address() + "/late"); err == nil {
+		if _, err = io.ReadAll(received.Body); err == nil {
+			t.Error("half an answer looks complete")
+		}
+		received.Body.Close()
+	}
+	r.ask("GET", "/fine", "").require(http.StatusOK)
+	r.stop()
+	log := r.log.String()
+	if strings.Contains(log, "secret") || !strings.Contains(log, "index out of range") || strings.Count(log, "please report this") != 3 {
+		t.Errorf("the log is\n%s", log)
+	}
+}
+
+// Stopping waits for running requests, but not for ever, and never closes the database under one.
+func TestStopping(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var working atomic.Int32
+	change := func(s *settings) {
+		s.limits.stop = 300 * time.Millisecond
+		wait := func(q *request, until <-chan struct{}) error {
+			working.Add(1)
+			defer working.Add(-1)
+			started <- struct{}{}
+			<-until
+			_, err := q.notes().List(context.WithoutCancel(q.Context()), notes.Owner(), notes.Filter{}, notes.Page{Limit: 1})
+			q.server.send(q.answer, http.StatusOK, err == nil)
+			return nil
+		}
+		s.routes = []route{
+			{method: get, path: "/short", who: anyone, run: func(q *request) error { return wait(q, release) }},
+			{method: get, path: "/endless", who: anyone, run: func(q *request) error { return wait(q, q.Context().Done()) }},
+		}
+	}
+	r := newServer(t, change)
+	answered := make(chan response, 1)
+	go func() { answered <- r.ask("GET", "/short", "") }()
+	<-started
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		close(release)
+	}()
+	r.stop()
+	(<-answered).require(http.StatusOK, "true")
+
+	r = newServer(t, change)
+	go client.Get("http://" + r.Address() + "/endless")
+	<-started
+	begun := time.Now()
+	r.stop()
+	if working.Load() != 0 || time.Since(begun) > 10*time.Second {
+		t.Errorf("%d requests still run after %v", working.Load(), time.Since(begun))
+	}
+	if _, err := net.DialTimeout("tcp", r.Address(), time.Second); err == nil {
+		t.Error("the server still listens")
+	}
+}
+
+func TestTheLogTellsNothingPrivate(t *testing.T) {
+	r := newServer(t)
+	helper := r.token("private-agent", notes.WriteAccess)
+	body, mediaType := form("file", "private-file.txt", "", "private-content")
+	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).text("hash")
+	id := r.ask("POST", "/api/v1/notes", `{"title":"private-title","body":"private-body #private-tag"}`, helper).text("id")
+	for _, path := range []string{"/api/v1/notes/" + id, "/api/v1/search?q=private-search", "/api/v1/notes?title=private-missing", "/api/v1/notes?tag=private-tag", "/private-path", "/api/v1/notes?private-parameter=1",
+		"/api/v1/attachments/" + hash + "/content"} {
+		r.ask("GET", path, "", helper, "User-Agent: private-browser", "Referer: https://private.example", "X-Forwarded-For: 203.0.113.7")
+	}
+	r.ask("POST", "/api/v1/notes", `{"title":"private-title"}`, helper).require(http.StatusConflict)
+	r.ask("POST", "/api/v1/notes", `{"private-field":1}`, helper).require(http.StatusBadRequest)
+	r.ask("PRIVATE-METHOD", "/healthz", "")
+	r.asOwner("GET", "/api/v1/status", "")
+	r.connect("private-garbage\r\n\r\n").Close()
+	r.stop()
+	log := r.log.String()
+	for _, secret := range []string{"private", id, hash, "203.0.113.7", strings.TrimPrefix(string(helper), "Authorization: Bearer ")} {
+		if strings.Contains(strings.ToLower(log), strings.ToLower(secret)) {
+			t.Errorf("the log holds %q", secret)
+		}
+	}
+	for _, wanted := range []string{"route=/api/v1/notes/{id}", "route=none", "method=other", "status=409", "error=title_taken", "milliseconds="} {
+		if !strings.Contains(log, wanted) {
+			t.Errorf("%q is not in the log:\n%s", wanted, log)
+		}
+	}
+}

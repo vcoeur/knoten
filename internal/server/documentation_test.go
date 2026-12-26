@@ -1,0 +1,194 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/vcoeur/knoten/internal/exchange"
+	"github.com/vcoeur/knoten/internal/notes"
+	"github.com/vcoeur/knoten/internal/store"
+)
+
+const documentationPath = "../../next/api.md"
+
+var (
+	callHeading  = regexp.MustCompile("(?m)^### `([A-Z]+) (\\S+)`$")
+	neededAccess = regexp.MustCompile(`(?m)^Needs: \*\*(\w+)\*\*`)
+	otherStatus  = regexp.MustCompile("Answers `(\\d+)`")
+	exampleBlock = regexp.MustCompile("(?s)```http\n(.*?)\n```(?:\n+```(json|html)\n(.*?)\n```)?")
+	// What differs each time: ids, revisions, dates and tokens.
+	randomParts = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|knoten_[A-Z2-7]{52}|\b[A-Z2-7]{26}\b|\b[0-9A-Z]{26}\b|\d{4}-\d\d-\d\d(T[\d:.]+Z| \d{4})?`)
+)
+
+var levelNames = map[level]string{anyone: "nobody", reader: "read", appender: "append", writer: "write", owner: "owner"}
+
+// callSections returns what api.md says about each call, by method and path.
+func callSections(t *testing.T) (sections map[string]string, all string) {
+	t.Helper()
+	content, err := os.ReadFile(documentationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all = strings.ReplaceAll(string(content), "\r\n", "\n")
+	sections = map[string]string{}
+	found := callHeading.FindAllStringSubmatchIndex(all, -1)
+	for position, place := range found {
+		end := len(all)
+		if position+1 < len(found) {
+			end = found[position+1][0]
+		}
+		sections[all[place[2]:place[3]]+" "+all[place[4]:place[5]]] = all[place[1]:end]
+	}
+	return sections, all
+}
+
+func TestEveryCallIsDocumented(t *testing.T) {
+	sections, _ := callSections(t)
+	for _, route := range routes {
+		name := strings.TrimSuffix(route.pattern(), "{$}")
+		section, isDocumented := sections[name]
+		delete(sections, name)
+		if !isDocumented {
+			t.Errorf("api.md does not describe %s", name)
+			continue
+		}
+		if needed := neededAccess.FindStringSubmatch(section); needed == nil || needed[1] != levelNames[route.who] {
+			t.Errorf("%s: api.md says that it needs %q, but it needs %s", name, needed, levelNames[route.who])
+		}
+		for _, parameter := range route.query {
+			if !strings.Contains(section, "`"+parameter+"`") {
+				t.Errorf("%s: api.md does not describe the parameter %s", name, parameter)
+			}
+		}
+	}
+	for name := range sections {
+		t.Errorf("api.md describes %s, which does not exist", name)
+	}
+}
+
+// Each example is sent to a server with the same few notes, and its answer is compared with the one in api.md.
+func TestExamplesInTheDocumentation(t *testing.T) {
+	sections, _ := callSections(t)
+	for name, section := range sections {
+		for kind, key := range map[string]store.Key{"encrypted": store.GenerateKey(), "plain": {}} {
+			t.Run(name+" "+kind, func(t *testing.T) { requireExample(t, name, section, key) })
+		}
+	}
+}
+
+func requireExample(t *testing.T, name, section string, key store.Key) {
+	t.Helper()
+	example := exampleBlock.FindStringSubmatch(section)
+	if example == nil {
+		t.Fatal("there is no example")
+	}
+	r, variables := newExampleServer(t, key)
+	lines, body, _ := strings.Cut(variables.Replace(example[1]), "\n\n")
+	head := strings.Split(lines, "\n")
+	method, path, _ := strings.Cut(head[0], " ")
+	if !matchesRoute(name, method, path) {
+		t.Errorf("the example asks for %s %s", method, path)
+	}
+	headers := []header{r.logIn(), r.origin()}
+	for _, line := range head[1:] {
+		headers = append(headers, header(line))
+	}
+	wanted := http.StatusOK
+	if other := otherStatus.FindStringSubmatch(section); other != nil {
+		wanted, _ = strconv.Atoi(other[1])
+	}
+	if strings.HasPrefix(path, "/login?") { // Logging in for the example has replaced the link.
+		code, _, err := r.Access.ReplaceLink(t.Context(), notes.Owner())
+		if err != nil {
+			t.Fatal(err)
+		}
+		path = "/login?code=" + code
+	}
+	got := r.ask(method, path, body, headers...).require(wanted)
+	if documented := example[3]; !isSameAnswer(example[2], got.body, documented) {
+		t.Errorf("the answer is\nACTUAL %s\nand api.md says\n%s", inJSON(got.body), documented)
+	}
+}
+
+func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer) {
+	t.Helper()
+	r := newServerWith(t, key, func(s *settings) { s.options.Database = "/srv/knoten/knoten.db" })
+	create := func(viewer notes.Viewer, content notes.Content, isHidden bool) notes.Note {
+		t.Helper()
+		note, err := r.Notes.Create(t.Context(), viewer, content, isHidden)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return note
+	}
+	file := r.attach("leaf.txt", "text/plain", "Green\n")
+	first := create(notes.Owner(), notes.Content{Title: "Tree", Kind: "topic", Body: "See [[Leaf]].", Aliases: []string{"Trees"}}, false)
+	body := "See [[Leaf|leaves]] and [[Root]]. #wood"
+	tree, err := r.Notes.Edit(t.Context(), notes.Owner(), first.ID, first.RevisionID, notes.Change{Body: &body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	create(notes.Owner(), notes.Content{Title: "Leaf", Kind: "part", Body: "[leaf.txt](attachment:" + file.Hash + ")"}, false)
+	create(notes.Owner(), notes.Content{Title: "Twin", Kind: "part"}, true)
+	create(notes.Agent("helper", notes.WriteAccess), notes.Content{Title: "Twin", Kind: "part"}, false)
+	old := create(notes.Owner(), notes.Content{Title: "Old", Kind: "part"}, false)
+	if _, err := r.Notes.Delete(t.Context(), notes.Owner(), old.ID, old.RevisionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Notes.Capture(t.Context(), notes.Owner(), "Look at the oak", "Look at the oak"); err != nil {
+		t.Fatal(err)
+	}
+	r.token("helper", notes.WriteAccess)
+	if err := r.Access.SetPassword(t.Context(), notes.Owner(), ownerPassword); err != nil {
+		t.Fatal(err)
+	}
+	r.logIn()
+	sessions, err := r.Access.Sessions(t.Context(), notes.Owner())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, strings.NewReplacer("$NOTE", tree.ID, "$REVISION", tree.RevisionID, "$EARLIER", first.RevisionID, "$TRASHED", old.ID, "$HASH", file.Hash,
+		"$SESSION", sessions[0].ID, "$CODE", "code", "$PASSWORD", ownerPassword)
+}
+
+func matchesRoute(name, method, path string) bool {
+	path, _, _ = strings.Cut(path, "?")
+	parts := strings.Split(method+" "+path, "/")
+	wanted := strings.Split(name, "/")
+	return slices.EqualFunc(parts, wanted, func(part, want string) bool { return part == want || strings.HasPrefix(want, "{") })
+}
+
+func isSameAnswer(kind, got, documented string) bool {
+	if kind != "json" {
+		return strings.TrimSpace(got) == strings.TrimSpace(documented)
+	}
+	var values [2]any
+	for position, text := range []string{got, documented} {
+		if json.Unmarshal([]byte(randomParts.ReplaceAllString(text, "?")), &values[position]) != nil {
+			return false
+		}
+	}
+	return reflect.DeepEqual(values[0], values[1])
+}
+
+// onlyCommandLine are errors that cannot happen in a call, or only before the server listens.
+var onlyCommandLine = []string{exchange.KindAmbiguous, exchange.KindConfirmation, exchange.KindUnavailable, exchange.KindKey, exchange.KindFile,
+	"no_database", "not_a_database", "restore_interrupted"}
+
+func TestErrorsAreDocumented(t *testing.T) {
+	_, all := callSections(t)
+	for _, kind := range exchange.ErrorKinds {
+		row := fmt.Sprintf("| %d | `%s` |", kind.Status, kind.Name)
+		if isDocumented := strings.Contains(all, row); isDocumented == slices.Contains(onlyCommandLine, kind.Name) {
+			t.Errorf("the row %q in api.md: %v", row, isDocumented)
+		}
+	}
+}

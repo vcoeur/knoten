@@ -98,6 +98,24 @@ var steps = []step{
 	{"UnresolvedLinks", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.UnresolvedLinks(ctx, v)
 	}},
+	{"Size", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Size(ctx, v, e.visible.ID)
+	}},
+	{"Size", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Size(ctx, v, e.hidden.ID)
+	}},
+	{"RevisionSize", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.RevisionSize(ctx, v, e.visible.RevisionID)
+	}},
+	{"RevisionSize", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.RevisionSize(ctx, v, e.hidden.RevisionID)
+	}},
+	{"Graph", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Graph(ctx, v, e.linking.ID, 3, BothDirections)
+	}},
+	{"Graph", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Graph(ctx, v, e.hidden.ID, 1, OutOfNotes)
+	}},
 	{"Kinds", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.Kinds(ctx, v) }},
 	{"Tags", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.Tags(ctx, v) }},
 	{"Revisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
@@ -188,6 +206,9 @@ var steps = []step{
 	{"Create", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Create(ctx, v, Content{Title: "Secret plan", Body: "alpha attachment:" + e.hiddenFile}, false)
 	}},
+	{"Capture", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Capture(ctx, v, "Secret plan", "alpha")
+	}},
 	{"AddAttachment", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.AddAttachment(ctx, v, "mine.txt", "text/plain", strings.NewReader(hiddenContent))
 	}},
@@ -217,7 +238,7 @@ var steps = []step{
 
 // Functions and methods that need no viewer, because they give access to no notes by themselves.
 var withoutNotes = map[string]bool{
-	"New": true, "Owner": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "ParseProperties": true, "Properties.String": true, "Properties.MarshalJSON": true,
+	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "ParseProperties": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.String": true, "Properties.MarshalJSON": true,
 	"Properties.UnmarshalJSON": true, "Note.InTrash": true, "ConflictError.Error": true, "ConflictError.Unwrap": true,
 	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true,
 }
@@ -358,7 +379,7 @@ func TestOwnersSeeHiddenNotes(t *testing.T) {
 		}
 	}
 	// TestAgentTakesTheTitleOfAHiddenNote covers EqualTitles: the owner cannot make two notes with one title here.
-	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport"}
+	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture"}
 	for _, asked := range steps {
 		if !differs[asked.method] && !slices.Contains(same, asked.method) {
 			t.Errorf("%s: the owner's answers do not depend on the hidden notes, so the test for agents proves nothing", asked.method)
@@ -384,7 +405,7 @@ func TestNothingWorksWithoutAViewer(t *testing.T) {
 
 func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
-	needs := map[string]role{"Append": agentAppending, "Create": agentAppending, "AddAttachment": agentAppending,
+	needs := map[string]role{"Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
 		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {

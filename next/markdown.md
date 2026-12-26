@@ -92,23 +92,23 @@ The Python version keeps a file `index.sqlite` beside its vault. **Import with i
 
 A note is private in the Python version if its permission is `NONE` or `LIST`. The import looks at every note in the same way, wherever its file is, and hides it from agents if one of these is true:
 
-- Its file has the property `hidden: true`.
+- Its file has the property `hidden: true`. `Hidden`, `yes`, `on` and `1` count too. If the properties cannot be read, such as because a line `---` is damaged, any line `hidden: true` in the file counts.
 - The index has it as a private note.
-- It has the text of any private note in the index, or its file gives the id of one. This covers copies, exchanged names and files that you moved. An empty text does not count, and neither do line ends or a missing last line end.
+- It has the text of any private note in the index, or its file gives the id of one. This covers copies, exchanged names and files that you moved. An empty text does not count. Line ends make no difference, nor does a missing line end at the end. A copy can also have more empty lines around the text than the private note, if that one has none there. If the private text itself starts with empty lines, a copy is found with the same number or one less, but not with one more.
 
-**A public note with the text of a private one is hidden too.** The report has each note that is hidden for the third reason, or because of a property in a file that `knoten export` did not write. Use `knoten unhide` if agents may read it.
+**A public note with the text of a private one is hidden too.** The report has each note that is hidden for the third reason, or because of a line in its file that `knoten export` did not write like that. Use `knoten unhide` if agents may read it.
+
+**A line `hidden: true` in the text of a note does not hide it, but gives a warning**, also with quotes, a `>` or spaces around its parts. In properties that can be read, a line that only looks like it gives the same warning: with a non-breaking space or curly quotes, or indented under another property. The header of such a note may be damaged, for example by a line `---` in the wrong place, or the note may only explain such headers. Agents can read it: use `knoten hide` if it was meant to be hidden. The import can still be complete. Once the note is hidden, the warning is gone.
 
 **If no note has the id or the text of a private note, the report names it, and the import is not complete.** Its file is missing, or it was moved and its text changed. Then agents can read that text in its new place: look for it, and hide that note. If only the text is not found, because you changed the note in its place, the report says that too.
 
 What an import cannot find:
 
-- a changed copy of a private note, while the note itself is still there
+- a changed copy of a private note, while the note itself is still there. Every change counts, also a space at the end of a line, except those in line ends and empty lines that are described above. If the file of the note begins with a byte order mark, its properties are a part of its text for the Python version, so a copy with other properties is a changed one
 - private notes without an index: nothing in a file of the Python version tells that it is private, and the report starts with a warning
 - a private text in a file that is not a note, such as a `.txt` file that a public note links to
-- **a note of an export whose lines `---` were damaged by hand**, such as by a space after them: its `hidden: true` is not read then, and the report does not say so
-- a copy of a private note that began with a byte order mark, or of one whose text begins with an empty line
 
-An import never hides a note that is there already. If agents can read such a note and it is hidden or private in the folder, the report says so.
+An import never hides a note that is there already. If agents can read such a note and it is hidden or private in the folder, the report says so, and the import is not complete. This includes a note that only has the text of a private one, such as an old copy whose file was renamed since, also in the trash. Here too, line ends and a missing line end at the end make no difference. If you changed anything else in the text of the old copy or of the file since then, it is not found.
 
 An attachment follows the usual rule: agents can read it if a note that they can read has it. `![[file note]]` in such a note does not show the file of a hidden note. The link stays as it is, and is reported.
 
@@ -133,7 +133,7 @@ The families of the Python version become these kinds: person, organization, ent
 - **Links between notes** stay as they are written. A link means the note with exactly this title, then one that differs in case, then the one in the same folder. If several are left, or if the link leads to another note after the import, it is reported. A link with a path or with `.md` at its end leads nowhere afterwards, and is reported too, also `[[../Note]]`. `[text](Note.md)` to a file that is not there is not reported.
 - **Links of the notes that you had.** If one led to a note by its alias, and an imported note has this name as its title, the link leads to the imported note now. This is reported.
 - **Names of attachments** with a slash or a control character get a `-`. The same content is stored once, under its first name. Both are reported.
-- **Properties.** A value counts as a number, `true`, `false` or `null` only if it is written as in JSON. Everything else, such as `007`, `yes` or a date, stays the text that it is. Comments in YAML are lost and reported. If the YAML cannot be read, all of it stays at the start of the text.
+- **Properties.** A value counts as a number, `true`, `false` or `null` only if it is written as in JSON. Everything else, such as `007`, `yes` or a date, stays the text that it is. Comments in YAML are lost and reported. If the YAML cannot be read, or is not between two lines that are exactly `---`, all of it stays at the start of the text. The id, the title and the dates in it are not used then, and the report says so.
 - **Properties of the Python version.** `family`, `title`, `created` and `updated` go into the note itself. The others stay, among them `source`, a `title` that is not in the file name, and a `kind` such as `book`.
 - **Dates** in the future become now. A deleted note has one date in knoten, that of its deletion, which replaces the one of its last change.
 

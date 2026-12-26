@@ -125,7 +125,10 @@ const (
 	// What to look at.
 	FindingLinkTaken  = "link_taken_over"
 	FindingPermission = "permission_lost"
-	// FindingHiddenToBeSafe is a note that may be private, and FindingPrivateNote a private one that may be readable now.
+	// FindingSeemsHidden is a note that agents can read although a line in its file says that it is hidden.
+	FindingSeemsHidden = "seems_hidden"
+	// FindingHiddenToBeSafe is a note that may be private, and FindingPrivateNote a private one whose text may be readable. Among the
+	// changes, it is a note that is hidden and whose known text was not found. That alone does not make an import incomplete.
 	FindingHiddenToBeSafe = "hidden_to_be_safe"
 	FindingPrivateNote    = "private_note_not_found"
 	FindingUnsent         = "unsent"
@@ -195,7 +198,7 @@ func Import(ctx context.Context, notebook *notes.Notebook, viewer notes.Viewer, 
 func newImporter(ctx context.Context, notebook *notes.Notebook, root *os.Root, place string, options ImportOptions) *importer {
 	return &importer{ctx: ctx, notebook: notebook, root: root, place: place, options: options,
 		others: map[string]bool{}, othersComposed: map[string][]string{}, othersByName: map[string][]string{}, exported: map[string]listedFile{}, exportedByHash: map[string]string{},
-		index: map[string]store.PythonNote{}, isInFolder: map[string]bool{}, isLeftOut: map[string]bool{}, indexedAttachments: map[string]store.PythonAttachment{},
+		index: map[string]store.PythonNote{}, isInFolder: map[string]bool{}, isLeftOut: map[string]bool{}, privateTexts: map[string]string{}, indexedAttachments: map[string]store.PythonAttachment{},
 		isNote: map[string]bool{}, byName: map[string][]noteName{}, attachments: map[string]*sourceAttachment{}, attached: map[string]bool{},
 		unreadable: map[string]bool{}, ids: map[string]bool{}, titles: map[string]*sourceFile{}, aliases: map[string]*sourceFile{},
 		report: ImportReport{DryRun: options.DryRun, Kinds: map[string]int{},

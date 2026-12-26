@@ -483,7 +483,7 @@ func TestFollowGoesOnAfterAnErrorThatMayPass(t *testing.T) {
 	if err := os.Chmod(own, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "the change is there", func() bool { return strings.HasSuffix(contents(t, folder)["One.md"], "2") })
+	waitUntil(t, "the change is there", func() bool { return strings.HasSuffix(changingContents(t, folder)["One.md"], "2") })
 	stop()
 	if err := <-done; err != nil || len(problems) > 5 {
 		t.Errorf("%v, %d more problems", err, len(problems))

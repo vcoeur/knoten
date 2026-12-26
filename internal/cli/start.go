@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/vcoeur/knoten/internal/notes"
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/store"
 )
 
@@ -100,39 +100,19 @@ func describeNewDatabase(document initDocument) string {
 	return text + "Keep a copy of the key file on another device. Without it, the notes and their backups are lost.\n"
 }
 
-type statusDocument struct {
-	Database  string  `json:"database"`
-	Encrypted bool    `json:"encrypted"`
-	Notes     int     `json:"notes"`
-	Trash     int     `json:"trash"`
-	Inbox     int     `json:"inbox"`
-	Agent     *string `json:"agent"` // Nil for the owner.
-	Access    string  `json:"access"`
-}
-
 func (p *program) statusCommand() *cobra.Command {
 	return p.notesCommand("status", "Show which database is used, by whom, and how much is in it",
 		func(ctx context.Context, v *vault, _ []string) (result, error) {
-			live, err := v.notes.List(ctx, v.viewer, notes.Filter{}, notes.Page{Limit: 1})
-			if err != nil {
-				return result{}, err
-			}
-			trash, err := v.notes.Trash(ctx, v.viewer, notes.Page{Limit: 1})
-			if err != nil {
-				return result{}, err
-			}
-			inbox, err := v.notes.List(ctx, v.viewer, inboxFilter, notes.Page{Limit: 1})
-			if err != nil {
-				return result{}, err
-			}
 			isEncrypted, err := store.IsEncrypted(v.path)
 			if err != nil {
 				return result{}, err
 			}
-			document := statusDocument{v.path, isEncrypted, live.Total, trash.Total, inbox.Total, nil, v.access}
+			document := exchange.Status{Database: v.path, Encrypted: isEncrypted, Access: v.access, Agent: exchange.NilIfEmpty(v.agent)}
+			if err := document.Count(ctx, v.notes, v.viewer); err != nil {
+				return result{}, err
+			}
 			who := "the owner"
 			if v.agent != "" {
-				document.Agent = &v.agent
 				who = fmt.Sprintf("the agent %q, with %s access", v.agent, v.access)
 			}
 			encryption := "not encrypted"
@@ -140,7 +120,7 @@ func (p *program) statusCommand() *cobra.Command {
 				encryption = "encrypted"
 			}
 			return result{data: document, text: fmt.Sprintf("Database  %s (%s)\nNotes     %d\nInbox     %d\nTrash     %d\nYou are   %s\n",
-				v.path, encryption, live.Total, inbox.Total, trash.Total, who)}, nil
+				v.path, encryption, document.Notes, document.Inbox, document.Trash, who)}, nil
 		})
 }
 

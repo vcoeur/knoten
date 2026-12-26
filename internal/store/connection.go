@@ -20,6 +20,10 @@ const (
 	applicationID = 0x6b6e6f74
 
 	busyTimeout = 10 * time.Second
+
+	// mostConnections limits the memory of a server with many visitors: one connection can use up to 256 MB. Others wait for
+	// their turn, so nothing may ask for a second connection while it holds one.
+	mostConnections = 16
 )
 
 // openDatabase returns a pool whose connections all have the settings that knoten relies on.
@@ -36,9 +40,12 @@ func openDatabase(path string, key Key) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(guardedConnector{connector, func(connection *sqlite3.Conn) error {
+	database := sql.OpenDB(guardedConnector{connector, func(connection *sqlite3.Conn) error {
 		return configure(connection, key)
-	}}), nil
+	}})
+	database.SetMaxOpenConns(mostConnections)
+	database.SetMaxIdleConns(mostConnections / 4)
+	return database, nil
 }
 
 func configure(connection *sqlite3.Conn, key Key) error {

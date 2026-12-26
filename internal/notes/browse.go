@@ -56,6 +56,19 @@ func (n *Notebook) Get(ctx context.Context, viewer Viewer, id string) (note Note
 	return note, err
 }
 
+// Size returns how many bytes the content of a note has, without reading it. It tells a caller whether to expect a large one.
+func (n *Notebook) Size(ctx context.Context, viewer Viewer, id string) (size int64, err error) {
+	err = n.read(ctx, viewer, func(s *session) error {
+		number, err := s.locate(id)
+		if err != nil {
+			return err
+		}
+		return s.queryRow(`SELECT octet_length(body) + octet_length(properties) + octet_length(aliases) FROM notes WHERE number = ?`,
+			number).Scan(&size)
+	})
+	return size, err
+}
+
 // Resolve returns the note that [[title]] leads to: the one with that title or, failing that, with that alias.
 func (n *Notebook) Resolve(ctx context.Context, viewer Viewer, title string) (found Summary, err error) {
 	err = n.read(ctx, viewer, func(s *session) error {
@@ -227,7 +240,7 @@ type Link struct {
 // Links returns the links in a note, in the order of its text.
 func (n *Notebook) Links(ctx context.Context, viewer Viewer, id string) (links []Link, err error) {
 	err = n.read(ctx, viewer, func(s *session) error {
-		_, number, err := s.load(id)
+		number, err := s.locate(id)
 		if err != nil {
 			return err
 		}
@@ -256,7 +269,7 @@ func (n *Notebook) Links(ctx context.Context, viewer Viewer, id string) (links [
 // Backlinks returns the live notes with a link that leads to this note, by title.
 func (n *Notebook) Backlinks(ctx context.Context, viewer Viewer, id string) (sources []Summary, err error) {
 	err = n.read(ctx, viewer, func(s *session) error {
-		_, number, err := s.load(id)
+		number, err := s.locate(id)
 		if err != nil {
 			return err
 		}

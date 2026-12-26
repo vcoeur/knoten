@@ -156,13 +156,30 @@ With `--json`, `knoten export --watch` prints **one document on each line**: the
 | `KNOTEN_AGENT` or `--agent NAME` | Every command runs as this agent: it does not see hidden notes, and the history tells the owner what it changed |
 | `KNOTEN_AGENT_ACCESS` or `--access` | `read`, `append` or `write`, which is the usual one |
 
-A flag can lower what the environment gives, never raise it, and nothing turns an agent back into the owner. Only the owner can use `init`, `hide`, `unhide`, `purge`, `attachments clean`, `backup`, `backup restore`, `check`, `repair`, `compact` and `import`, and `--include-hidden` of `export`. An `export` of an agent has only the notes that this agent can see.
+A flag can lower what the environment gives, never raise it, and nothing turns an agent back into the owner. Only the owner can use `init`, `hide`, `unhide`, `purge`, `attachments clean`, `backup`, `backup restore`, `check`, `repair`, `compact`, `import` and the commands of the [server](#server), and `--include-hidden` of `export`. An `export` of an agent has only the notes that this agent can see.
 
 **This is a rule of good conduct, not protection.** A program that runs as you can read the key, and then every note.
 
+## Server
+
+[The server](server.md) describes how to use it on one computer and on the internet, and [the HTTP API](api.md) every call.
+
+| Command | What it does |
+|---|---|
+| `knoten serve` | Offers the notes to a browser and to agents, until Ctrl+C. It listens on `127.0.0.1:7979`, or at `--listen ADDRESS`. `--public-url URL` is needed if other computers can reach it. `--trusted-proxy ADDRESS` is the address from which the reverse proxy connects, and `--max-upload MEGABYTES` is 100 |
+| `knoten password set` | Sets or changes the password for the server, and ends every session and login link. It asks for it, or reads one line from standard input. It is never an argument |
+| `knoten password remove` | Removes the password, and ends every session and login link |
+| `knoten token create NAME` | Makes a token for an agent, with `--access read`, `append` or `write`, and shows it once. `--expires DATE` is its last day |
+| `knoten token list` | Lists the tokens, with their end and the hour of their last use |
+| `knoten token revoke NAME` | Makes a token useless for good. Its name cannot be used again |
+
+Only the owner can use them.
+
+With `--json`, `knoten serve` prints one document as soon as it listens, with `url`, `login_link` and `password_is_set`. After Ctrl+C it prints `{"stopped":true}`, and the exit code is 0. Its log goes to standard error.
+
 ## Output for programs
 
-Every command takes `--json`, and then prints one JSON document on standard output. Only `export --watch` prints several.
+Every command takes `--json`, and then prints one JSON document on standard output. Only `export --watch` and `serve` print several.
 
 - Names are in `snake_case`. Dates are in RFC 3339, in UTC, with milliseconds.
 - A list is `{"data": [...], "total": n}`. `total` counts all pages.
@@ -186,24 +203,24 @@ A shell shows another code if the program is killed by a signal, for example 141
 | Error | Code | Meaning |
 |---|---|---|
 | `usage` | 1 | The command line or an environment variable is wrong |
-| `not_found` | 1 | There is no such note, revision or attachment. `close_titles` can help, and `in_trash` lists notes with this name in the trash |
+| `not_found` | 1 | There is no such note, revision, attachment or token. `close_titles` can help, and `in_trash` lists notes with this name in the trash |
 | `ambiguous` | 1 | Several notes in the trash have this name: see `candidates` |
 | `conflict` | 1 | The note has changed since `--from`: see `current_revision` and `text_file` |
 | `title_taken` | 1 | Another note has this title: see `taken_by`, its id |
 | `in_trash`, `not_in_trash` | 1 | The note must be restored first, or is not in the trash |
 | `over_limit` | 1 | A note or a name is larger than allowed |
-| `invalid` | 1 | A title, a kind, a text, properties or a file name cannot be used |
+| `invalid` | 1 | A title, a kind, a text, properties, a file name, a password or a token cannot be used |
 | `forbidden` | 1 | This agent may not do that |
 | `confirmation_needed` | 1 | The command needs `--yes` |
 | `unavailable` | 1 | A command of the Python version that this one does not have |
 | `no_database` | 1 | There is no database at this place |
 | `not_a_database` | 1 | The file is not a knoten database |
 | `key` | 1 | The key is missing, wrong or badly protected |
-| `exists` | 1 | The file is already there, and knoten does not replace it |
+| `exists` | 1 | The file is already there, and knoten does not replace it. For a token: its name is or was in use |
 | `file` | 1 | A file or a folder cannot be read or written |
 | `newer_version` | 2 | A newer version of knoten has changed the database |
 | `restore_interrupted` | 2 | A restore was stopped halfway. The message says how to go on |
-| `in_use` | 2 | Another program uses the database, the folder of an export or the Python index. Try again in a moment |
+| `in_use` | 2 | Another program uses the database, another server serves it, or another program uses the folder of an export or the Python index. Try again in a moment |
 | `damaged` | 2 | The database or an attachment is damaged |
 | `stopped` | 2 | The command was stopped, for example with Ctrl+C |
 | `system` | 2 | Anything else |

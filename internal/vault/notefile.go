@@ -213,7 +213,9 @@ func knotenNote(matter frontMatter, body string) (note noteFile, err error) {
 		case updatedKey:
 			note.Updated, err = time.Parse(time.RFC3339, found.text)
 		case hiddenKey:
-			err = json.Unmarshal([]byte(found.json), &note.Hidden)
+			if err = json.Unmarshal([]byte(found.json), &note.Hidden); saysHidden(frontMatter{fields: []field{found}}) {
+				err = nil // In another spelling, such as on. The import reports it and hides the note.
+			}
 		case propertiesKey:
 			var nested map[string]json.RawMessage
 			err = json.Unmarshal([]byte(found.json), &nested)

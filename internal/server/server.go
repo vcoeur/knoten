@@ -1,0 +1,277 @@
+// Package server offers the notes of one database over HTTP: to the owner in a browser, by a session, and to agents, by a
+// token. It finds out who is asking, calls internal/notes and writes JSON. It adds no rule about notes.
+//
+// Every route is in the table in routes.go, with who may use it.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"sync"
+	"time"
+
+	"github.com/vcoeur/knoten/internal/access"
+	"github.com/vcoeur/knoten/internal/notes"
+	"github.com/vcoeur/knoten/internal/store"
+)
+
+// UsualAddress is where the server listens unless something else is said.
+const UsualAddress = "127.0.0.1:7979"
+
+// UsualMaxUpload is the most bytes of one uploaded file, unless something else is said.
+const UsualMaxUpload = 100 << 20
+
+// Options say what to serve, and where. The caller opens and closes the database.
+type Options struct {
+	Store     *store.Store
+	Notes     *notes.Notebook
+	Access    *access.Access
+	Database  string // Its path, for the owner.
+	Encrypted bool
+
+	// Listen is an address with a port. Port 0 lets the system choose one.
+	Listen string
+	// PublicURL is how browsers reach the server, such as https://notes.example.org. It is needed if other computers can reach
+	// the address, and can be empty otherwise.
+	PublicURL string
+	// TrustedProxy is the address or the range of addresses whose X-Forwarded-For counts, or empty.
+	TrustedProxy string
+	// MaxUpload is in bytes.
+	MaxUpload int64
+	// Log receives a line for each request, without anything about its content or its sender.
+	Log io.Writer
+}
+
+// Server is a server that already listens. Run makes it answer.
+type Server struct {
+	Options
+	// LoginLink lets the owner log in once until LoginLinkExpires. It is empty if the server is not only for this computer.
+	LoginLink        string
+	LoginLinkExpires time.Time
+
+	site         site
+	trustedProxy netip.Prefix // The zero value trusts nobody.
+	crossOrigin  *http.CrossOriginProtection
+	mux          *http.ServeMux
+	log          *slog.Logger
+	limits       limits
+	listener     net.Listener
+	reservation  io.Closer
+
+	passwords, secrets *attempts
+	checkingPassword   turns // Each check needs much memory.
+	largeNotes         turns
+	checkingNotes      turns
+	recordedUses       recordedUses
+
+	untrustedProxy, missingPublicURL sync.Once // Warnings.
+
+	entrance  sync.Mutex
+	isClosed  bool
+	running   sync.WaitGroup // Requests.
+	recording sync.WaitGroup // Uses of tokens.
+}
+
+// limits keep one visitor from using up the server. Tests make them smaller.
+type limits struct {
+	header, body, idle      time.Duration // For the header of a request, the start of its body, and between requests.
+	json                    time.Duration // For a JSON body.
+	uploadPause, upload     time.Duration // Between two parts of an upload, and for all of it.
+	send                    time.Duration // For an answer, or for each piece of an attachment.
+	work, longWork, turn    time.Duration // For the work of a request, and for waiting until another one has ended.
+	stop                    time.Duration // For running requests when the server stops.
+	jsonSize, smallJSONSize int64
+	headerSize              int
+	largeNote               int64
+	multipartSize           int64 // For what is around the file in an upload.
+}
+
+var usualLimits = limits{
+	header: 10 * time.Second, body: 30 * time.Second, idle: 2 * time.Minute,
+	json: 2 * time.Minute, uploadPause: 30 * time.Second, upload: time.Hour,
+	send: time.Minute, work: 2 * time.Minute, longWork: time.Hour, turn: 30 * time.Second,
+	stop: 10 * time.Second, jsonSize: 11 << 20, smallJSONSize: 16 << 10, headerSize: 32 << 10,
+	largeNote: 1 << 20, multipartSize: 64 << 10,
+}
+
+// Start checks the options, becomes the only server of the database and starts to listen.
+func Start(ctx context.Context, options Options) (*Server, error) {
+	return start(ctx, options, usualLimits)
+}
+
+func start(ctx context.Context, options Options, limits limits) (started *Server, err error) {
+	place, err := readSite(options.Listen, options.PublicURL)
+	if err != nil {
+		return nil, err
+	}
+	trustedProxy, err := readProxy(options.TrustedProxy)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{Options: options, trustedProxy: trustedProxy, limits: limits,
+		log:              slog.New(slog.NewTextHandler(options.Log, nil)),
+		passwords:        newAttempts(allowance{10, time.Minute}, allowance{50, 10 * time.Second}),
+		secrets:          newAttempts(allowance{20, 10 * time.Second}, allowance{200, time.Second}),
+		checkingPassword: newTurns(), largeNotes: newTurns(), checkingNotes: newTurns(),
+	}
+	if s.mux, err = s.newMux(routes); err != nil {
+		return nil, err
+	}
+	if s.reservation, err = options.Store.ReserveServing(); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			s.reservation.Close()
+		}
+	}()
+	if s.listener, err = net.ListenTCP("tcp", place.listen); err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", options.Listen, err)
+	}
+	defer func() {
+		if err != nil {
+			s.listener.Close()
+		}
+	}()
+	s.site = place.at(s.listener.Addr().(*net.TCPAddr).Port)
+	s.crossOrigin = http.NewCrossOriginProtection()
+	if err := s.crossOrigin.AddTrustedOrigin(s.site.origin); err != nil {
+		return nil, err
+	}
+	return s, s.offerLoginLink(ctx)
+}
+
+// offerLoginLink makes the link only for a server that nobody else can reach. An earlier one never stays valid.
+func (s *Server) offerLoginLink(ctx context.Context) error {
+	if !s.site.isLocal {
+		return s.Access.RemoveLinks(ctx, notes.Owner())
+	}
+	code, expires, err := s.Access.ReplaceLink(ctx, notes.Owner())
+	s.LoginLink, s.LoginLinkExpires = s.site.origin+"/login?code="+code, expires
+	return err
+}
+
+// URL is the address for browsers.
+func (s *Server) URL() string { return s.site.origin }
+
+// Address is where the server listens.
+func (s *Server) Address() string { return s.listener.Addr().String() }
+
+// Run answers requests until ctx is cancelled. It returns once no request runs any more, so the database can then be closed.
+func (s *Server) Run(ctx context.Context) error {
+	defer s.reservation.Close()
+	requests, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelRequests()
+	server := &http.Server{
+		Handler:                      s,
+		BaseContext:                  func(net.Listener) context.Context { return requests },
+		ReadHeaderTimeout:            s.limits.header,
+		ReadTimeout:                  s.limits.body,
+		WriteTimeout:                 s.limits.send, // Each answer starts it again. This one ends what the request before left.
+		IdleTimeout:                  s.limits.idle,
+		MaxHeaderBytes:               s.limits.headerSize,
+		DisableGeneralOptionsHandler: true,
+		ErrorLog:                     slog.NewLogLogger(slog.DiscardHandler, slog.LevelError), // Its lines have the addresses of visitors.
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- server.Serve(s.listener) }()
+	var err error
+	select {
+	case err = <-failed:
+	case <-ctx.Done():
+	}
+	patience, stopWaiting := context.WithTimeout(requests, s.limits.stop)
+	defer stopWaiting()
+	if server.Shutdown(patience) != nil {
+		cancelRequests()
+		server.Close()
+	}
+	s.close()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("the server failed: %w", err)
+	}
+	return nil
+}
+
+// enter tells whether a request may start. After close, none does.
+func (s *Server) enter() bool {
+	s.entrance.Lock()
+	defer s.entrance.Unlock()
+	if s.isClosed {
+		return false
+	}
+	s.running.Add(1)
+	return true
+}
+
+func (s *Server) close() {
+	s.entrance.Lock()
+	s.isClosed = true
+	s.entrance.Unlock()
+	s.running.Wait()
+	s.recording.Wait()
+}
+
+// turns lets one at a time do something that needs much memory or time.
+type turns chan struct{}
+
+func newTurns() turns { return make(turns, 1) }
+
+var errBusy = errors.New("the server is busy with other requests of this kind: try again in a moment")
+
+// take waits for a turn. The caller must call done afterwards.
+func (t turns) take(ctx context.Context, patience time.Duration) (done func(), err error) {
+	done = func() { <-t }
+	select { // First alone: with several choices, Go takes any of those that are ready.
+	case t <- struct{}{}:
+		return done, nil
+	default:
+	}
+	select {
+	case t <- struct{}{}:
+		return done, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(patience):
+		return nil, errBusy
+	}
+}
+
+// recordedUses remembers for which tokens this hour is already recorded, or is being recorded.
+type recordedUses struct {
+	mutex sync.Mutex
+	hours map[string]time.Time
+}
+
+func (r *recordedUses) isNew(name string, hour time.Time) bool {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	if r.hours[name].Equal(hour) {
+		return false
+	}
+	if r.hours == nil {
+		r.hours = map[string]time.Time{}
+	}
+	r.hours[name] = hour
+	return true
+}
+
+// recordUse does not keep the request waiting: another program may be changing the database.
+func (s *Server) recordUse(ctx context.Context, token access.Token) {
+	if !s.Access.NeedsUseRecorded(token) || !s.recordedUses.isNew(token.Name, time.Now().UTC().Truncate(time.Hour)) {
+		return
+	}
+	s.recording.Go(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.limits.turn)
+		defer cancel()
+		if err := s.Access.RecordUse(ctx, token); err != nil {
+			s.log.Warn("the last use of a token could not be recorded")
+		}
+	})
+}

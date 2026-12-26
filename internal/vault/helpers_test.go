@@ -2,6 +2,7 @@ package vault
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io/fs"
 	mathrand "math/rand/v2"
@@ -84,8 +85,23 @@ func importFolder(t testing.TB, notebook *notes.Notebook, folder string, options
 // contents returns every file of a folder except what knoten keeps for itself.
 func contents(t testing.TB, folder string) map[string]string {
 	t.Helper()
+	return readFolder(t, folder, false)
+}
+
+// changingContents is for a folder that an export is changing: a file can be gone between listing the folder and reading the file.
+func changingContents(t testing.TB, folder string) map[string]string {
+	t.Helper()
+	return readFolder(t, folder, true)
+}
+
+func readFolder(t testing.TB, folder string, isChanging bool) map[string]string {
+	t.Helper()
 	found := map[string]string{}
+	isGone := func(err error) bool { return isChanging && errors.Is(err, fs.ErrNotExist) }
 	err := filepath.WalkDir(folder, func(name string, entry fs.DirEntry, err error) error {
+		if isGone(err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -103,6 +119,9 @@ func contents(t testing.TB, folder string) map[string]string {
 			return err
 		}
 		content, err := os.ReadFile(name)
+		if isGone(err) {
+			return nil
+		}
 		found[filepath.ToSlash(relative)] = string(content)
 		return err
 	})

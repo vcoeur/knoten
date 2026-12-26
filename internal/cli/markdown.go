@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/store"
 	markdown "github.com/vcoeur/knoten/internal/vault"
 )
@@ -180,7 +181,7 @@ func (p *program) importCommand() *cobra.Command {
 			if report.PythonVault && !report.PythonIndex {
 				notice = index.explainMissing()
 			}
-			document := importDocument{report.IsComplete(), nilIfEmpty(notice), nilIfEmpty(index.path), report}
+			document := importDocument{report.IsComplete(), exchange.NilIfEmpty(notice), exchange.NilIfEmpty(index.path), report}
 			outcome := result{data: document, text: describeImport(document, shownPerKind)}
 			if !report.IsComplete() {
 				outcome.code = exitUserError
@@ -327,6 +328,7 @@ const (
 var findingTitles = []struct{ kind, title string }{
 	{markdown.FindingNotIdentical, "NOT THE SAME after the import"},
 	{markdown.FindingPrivateNote, "PRIVATE notes that were not found. Agents may be able to read their texts elsewhere"},
+	{markdown.FindingSeemsHidden, "AGENTS CAN READ these notes, although a line in their files says that they are hidden"},
 	{markdown.FindingHiddenToBeSafe, "Hidden from agents to be safe. Use `knoten unhide` if they may read them"},
 	{markdown.FindingUnreadable, "Could not be read, so not imported"},
 	{markdown.FindingRefused, "Cannot be stored, so not imported"},

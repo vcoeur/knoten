@@ -1,27 +1,15 @@
 package cli
 
 import (
-	"cmp"
 	"context"
-	"errors"
-	"fmt"
-	"net/url"
 	"path/filepath"
-	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/spf13/cobra"
 
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
 )
-
-const (
-	inboxKind = "fleeting"
-	inboxTag  = "inbox"
-)
-
-var inboxFilter = notes.Filter{Kind: inboxKind, Tag: inboxTag}
 
 func (p *program) inboxCommand() *cobra.Command {
 	return p.groupCommand("inbox", "Capture something now and sort it later", p.inboxAddCommand(), p.inboxListCommand())
@@ -55,14 +43,14 @@ func (p *program) inboxAddCommand() *cobra.Command {
 					if err != nil {
 						return result{}, err
 					}
-					return v.capture(ctx, strings.TrimSuffix(file.Name, filepath.Ext(file.Name)), attachmentLink(file))
+					return v.capture(ctx, strings.TrimSuffix(file.Name, filepath.Ext(file.Name)), exchange.NewAttachment(file).Link)
 				})
-			case isURL || !isText && webAddress.MatchString(arguments[0]):
-				address, err := url.Parse(arguments[0])
-				if err != nil || !webAddress.MatchString(arguments[0]) {
+			case isURL || !isText && notes.LooksLikeWebAddress(arguments[0]):
+				address, isAddress := notes.WebAddressSubject(arguments[0])
+				if !isAddress {
 					return result{}, usageError("%q is not a web address", arguments[0])
 				}
-				subject, text = address.Host+address.Path, arguments[0]
+				subject, text = address, arguments[0]
 			default:
 				subject, text = arguments[0], arguments[0]
 			}
@@ -79,46 +67,19 @@ func (p *program) inboxAddCommand() *cobra.Command {
 	return command
 }
 
-var webAddress = regexp.MustCompile(`^https?://\S+$`)
-
-// capture puts the tag first: after the text, an open block of code could swallow it.
 func (v *vault) capture(ctx context.Context, subject, text string) (result, error) {
-	title := fmt.Sprintf("%s inbox %s", v.program.now().Format("2006-01-02 1504"), slug(subject))
-	content := notes.Content{Title: title, Kind: inboxKind, Body: "#" + inboxTag + "\n\n" + text}
-	const attempts = 100
-	for number := 2; ; number++ {
-		note, err := v.notes.Create(ctx, v.viewer, content, false)
-		if errors.Is(err, notes.ErrTitleTaken) && number <= attempts {
-			content.Title = fmt.Sprintf("%s %d", title, number)
-			continue
-		}
-		if err != nil {
-			return result{}, err
-		}
-		return saved("Captured", note, ""), nil
+	note, err := v.notes.Capture(ctx, v.viewer, subject, text)
+	if err != nil {
+		return result{}, err
 	}
-}
-
-// slug makes the first words of a text fit in a title.
-func slug(text string) string {
-	const longest = 40 // In characters.
-	line, _, _ := strings.Cut(strings.TrimSpace(strings.ToValidUTF8(text, "")), "\n")
-	words := strings.FieldsFunc(strings.ToLower(line), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) })
-	joined := strings.Join(words, "-")
-	if characters := []rune(joined); len(characters) > longest {
-		joined = string(characters[:longest])
-		if end := strings.LastIndex(joined, "-"); end > 0 { // Not in the middle of a word.
-			joined = joined[:end]
-		}
-	}
-	return cmp.Or(joined, "note")
+	return saved("Captured", note, ""), nil
 }
 
 func (p *program) inboxListCommand() *cobra.Command {
 	var pages pageFlags
 	command := p.notesCommand("list", "List the captured notes that still have the tag #inbox, the last changed first",
 		func(ctx context.Context, v *vault, _ []string) (result, error) {
-			return v.listPage(pages, func(page notes.Page) (notes.NoteList, error) { return v.notes.List(ctx, v.viewer, inboxFilter, page) })
+			return v.listPage(pages, func(page notes.Page) (notes.NoteList, error) { return v.notes.List(ctx, v.viewer, notes.Inbox, page) })
 		})
 	pages.addTo(command.Flags())
 	return command

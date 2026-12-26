@@ -7,31 +7,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
 )
-
-type revisionDocument struct {
-	ID       string  `json:"id"` // Of the note, as everywhere.
-	Revision string  `json:"revision"`
-	Parent   *string `json:"parent"` // Nil for the first revision.
-	Created  moment  `json:"created"`
-	Author   *string `json:"author"` // Nil for an agent, which is never told.
-	Title    string  `json:"title"`
-	Hidden   bool    `json:"hidden"`
-	Deleted  bool    `json:"deleted"`
-}
-
-func describeRevision(revision notes.RevisionSummary) revisionDocument {
-	return revisionDocument{revision.NoteID, revision.ID, nilIfEmpty(revision.ParentID), moment(revision.Created),
-		nilIfEmpty(revision.Author), revision.Title, revision.Hidden, revision.Deleted}
-}
-
-func nilIfEmpty(text string) *string {
-	if text == "" {
-		return nil
-	}
-	return &text
-}
 
 func (p *program) historyCommand() *cobra.Command {
 	command := p.notesCommand("history NOTE", "List the revisions of a note, the latest first",
@@ -55,7 +33,7 @@ func (p *program) historyCommand() *cobra.Command {
 				}
 				fmt.Fprintf(&text, "%s  %s  %s  %s%s\n", revision.ID, localTime(revision.Created), revision.Title, revision.Author, marks)
 			}
-			return result{data: listOf(revisions, describeRevision), text: text.String()}, nil
+			return result{data: exchange.ListOf(revisions, exchange.NewRevisionSummary), text: text.String()}, nil
 		})
 	command.AddCommand(p.notesCommand("show REVISION", "Show a note as it was at a revision",
 		func(ctx context.Context, v *vault, arguments []string) (result, error) {
@@ -64,14 +42,9 @@ func (p *program) historyCommand() *cobra.Command {
 				return result{}, err
 			}
 			content := revision.Content
-			document := struct {
-				revisionDocument
-				Kind string `json:"kind"`
-				contentDocument
-			}{describeRevision(revision.RevisionSummary), content.Kind, contentDocument{content.Body, content.Aliases, content.Properties}}
 			asNote := notes.Note{RevisionID: revision.ID, Body: content.Body, Aliases: content.Aliases, Properties: content.Properties,
 				Summary: notes.Summary{ID: revision.NoteID, Title: content.Title, Kind: content.Kind, Hidden: revision.Hidden}}
-			return result{data: document, text: revisionText(asNote, revision)}, nil
+			return result{data: exchange.NewRevision(revision), text: revisionText(asNote, revision)}, nil
 		}))
 	return command
 }

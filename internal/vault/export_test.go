@@ -349,7 +349,7 @@ func TestFollow(t *testing.T) {
 		return func() bool {
 			lock.Lock()
 			defer lock.Unlock()
-			return len(reports) > 0 && slices.Equal(fileNames(contents(t, folder)), names)
+			return len(reports) > 0 && slices.Equal(fileNames(changingContents(t, folder)), names)
 		}
 	}
 	waitUntil(t, "the first export", has("Before.md"))

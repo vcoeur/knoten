@@ -112,7 +112,7 @@ type Revision struct {
 // Revisions returns the history of a note, latest first.
 func (n *Notebook) Revisions(ctx context.Context, viewer Viewer, id string) (history []RevisionSummary, err error) {
 	err = n.read(ctx, viewer, func(s *session) error {
-		if _, _, err := s.load(id); err != nil {
+		if _, err := s.locate(id); err != nil {
 			return err
 		}
 		history, err = s.history(id)
@@ -165,6 +165,20 @@ func (n *Notebook) Revision(ctx context.Context, viewer Viewer, revisionID strin
 		return nil
 	})
 	return found, err
+}
+
+// RevisionSize is Size for a revision.
+func (n *Notebook) RevisionSize(ctx context.Context, viewer Viewer, revisionID string) (size int64, err error) {
+	err = n.read(ctx, viewer, func(s *session) error {
+		err := s.queryRow(`SELECT octet_length(r.body) + octet_length(r.properties) + octet_length(r.aliases)
+			FROM revisions r JOIN notes n ON n.id = r.note_id
+			WHERE r.id = ? AND `+viewer.sees("r")+` AND `+viewer.sees("n"), revisionID).Scan(&size)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("revision %s: %w", revisionID, ErrNotFound)
+		}
+		return err
+	})
+	return size, err
 }
 
 // loadRevision returns a revision that the viewer may see: neither it nor its note may be hidden from the viewer.

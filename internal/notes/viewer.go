@@ -2,6 +2,7 @@ package notes
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -43,6 +44,26 @@ const (
 	// WriteAccess also allows every other change, except those reserved for the owner.
 	WriteAccess
 )
+
+// accessNames are in the order of the constants above, which start at 1.
+var accessNames = []string{"read", "append", "write"}
+
+// String returns "read", "append" or "write", and nothing for an unknown access.
+func (a Access) String() string {
+	if a < ReadAccess || a > WriteAccess {
+		return ""
+	}
+	return accessNames[a-ReadAccess]
+}
+
+// AccessNamed returns the access with this name, or false.
+func AccessNamed(name string) (Access, bool) {
+	position := slices.Index(accessNames, name)
+	if position < 0 {
+		return 0, false
+	}
+	return ReadAccess + Access(position), true
+}
 
 // Owner returns the viewer that sees and may do everything.
 func Owner() Viewer { return Viewer{role: owner} }
