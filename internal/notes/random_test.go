@@ -240,8 +240,8 @@ func requireModel(t *testing.T, notebook *Notebook, expected *model) {
 		if !reflect.DeepEqual(must(t, got, err), note.current) {
 			t.Errorf("got %+v, want %+v", got, note.current)
 		}
-		history, err := notebook.Revisions(t.Context(), Owner(), id)
-		if len(must(t, history, err)) != len(note.history) {
+		history := historyOf(t, notebook, Owner(), id)
+		if len(history) != len(note.history) {
 			t.Fatalf("%d revisions, want %d", len(history), len(note.history))
 		}
 		for position, want := range note.history {

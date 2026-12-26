@@ -9,6 +9,7 @@ import (
 	"github.com/vcoeur/knoten/internal/access"
 	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/turns"
 )
 
 // ErrBadOptions means that the server cannot start with the options that were given.
@@ -72,7 +73,9 @@ var ErrorKinds = []ErrorKind{
 	{KindExists, 1, http.StatusConflict, "the file already exists, and knoten does not replace it",
 		[]error{store.ErrDestinationExists, fs.ErrExist, access.ErrNameTaken}},
 	{"newer_version", 2, http.StatusServiceUnavailable, "a newer version of knoten has changed the database", []error{store.ErrNewerVersion}},
-	{KindInUse, 2, http.StatusServiceUnavailable, "another program uses the database: try again in a moment", []error{store.ErrInUse, store.ErrLocked, store.ErrServed}},
+	{"too_slow", 1, http.StatusServiceUnavailable, "finding the answer takes too long: ask for less, for example a smaller depth", []error{notes.ErrTooSlow}},
+	{KindInUse, 2, http.StatusServiceUnavailable, "another program uses the database: try again in a moment",
+		[]error{store.ErrInUse, store.ErrLocked, store.ErrServed, turns.ErrBusy}},
 	{"damaged", 2, http.StatusInternalServerError, "the database or an attachment is damaged", []error{store.ErrDamaged}},
 	{KindStopped, 2, http.StatusServiceUnavailable, "the command was stopped before its end", []error{context.Canceled}},
 	{KindFile, 1, http.StatusInternalServerError, "a file or a folder cannot be read or written",

@@ -242,53 +242,53 @@ func (p *program) backlinksCommand() *cobra.Command {
 			if err != nil {
 				return result{}, err
 			}
-			sources, err := v.notes.Backlinks(ctx, v.viewer, note.ID)
+			sources, err := v.notes.Backlinks(ctx, v.viewer, note.ID, notes.WholeList)
 			if err != nil {
 				return result{}, err
 			}
-			return summaries(sources, len(sources), notes.Page{}), nil
+			return summaries(sources.Notes, sources.Total, notes.Page{}), nil
 		})
 }
 
 func (p *program) unresolvedCommand() *cobra.Command {
 	return p.notesCommand("unresolved", "List the links that lead to no note", func(ctx context.Context, v *vault, _ []string) (result, error) {
-		links, err := v.notes.UnresolvedLinks(ctx, v.viewer)
+		links, err := v.notes.UnresolvedLinks(ctx, v.viewer, notes.WholeList)
 		if err != nil {
 			return result{}, err
 		}
 		var text strings.Builder
-		for _, link := range links {
+		for _, link := range links.Items {
 			fmt.Fprintf(&text, "[[%s]]  in  %s  %s\n", link.Target, link.From.ID, link.From.Title)
 		}
-		return result{data: exchange.ListOf(links, exchange.NewUnresolvedLink), text: orNothing(text.String())}, nil
+		return result{data: exchange.PageOf(links, exchange.NewUnresolvedLink), text: orNothing(text.String())}, nil
 	})
 }
 
 func (p *program) tagsCommand() *cobra.Command {
 	return p.notesCommand("tags", "List the tags, and how many notes have each", func(ctx context.Context, v *vault, _ []string) (result, error) {
-		tags, err := v.notes.Tags(ctx, v.viewer)
+		tags, err := v.notes.Tags(ctx, v.viewer, notes.WholeList)
 		if err != nil {
 			return result{}, err
 		}
 		var text strings.Builder
-		for _, tag := range tags {
+		for _, tag := range tags.Items {
 			fmt.Fprintf(&text, "%6d  #%s\n", tag.Notes, tag.Tag)
 		}
-		return result{data: exchange.ListOf(tags, exchange.NewTagCount), text: orNothing(text.String())}, nil
+		return result{data: exchange.PageOf(tags, exchange.NewTagCount), text: orNothing(text.String())}, nil
 	})
 }
 
 func (p *program) kindsCommand() *cobra.Command {
 	return p.notesCommand("kinds", "List the kinds, and how many notes have each", func(ctx context.Context, v *vault, _ []string) (result, error) {
-		kinds, err := v.notes.Kinds(ctx, v.viewer)
+		kinds, err := v.notes.Kinds(ctx, v.viewer, notes.WholeList)
 		if err != nil {
 			return result{}, err
 		}
 		var text strings.Builder
-		for _, kind := range kinds {
+		for _, kind := range kinds.Items {
 			fmt.Fprintf(&text, "%6d  %s\n", kind.Notes, kind.Kind)
 		}
-		return result{data: exchange.ListOf(kinds, exchange.NewKindCount), text: orNothing(text.String())}, nil
+		return result{data: exchange.PageOf(kinds, exchange.NewKindCount), text: orNothing(text.String())}, nil
 	})
 }
 
@@ -347,6 +347,12 @@ func graphText(g notes.Graph) string {
 	}
 	for _, edge := range g.Edges {
 		fmt.Fprintf(&text, "%s  →  %s\n", titles[edge.From], titles[edge.To])
+	}
+	if g.MoreNodes {
+		fmt.Fprintf(&text, "Only the %d nearest notes are shown.\n", len(g.Nodes))
+	}
+	if g.MoreEdges {
+		text.WriteString("Some links between these notes are left out.\n")
 	}
 	return text.String()
 }

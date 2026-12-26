@@ -91,9 +91,9 @@ func TestLifeOfANote(t *testing.T) {
 	if must(t, reverted, err).Body != "text" || reverted.RevisionID == first.RevisionID {
 		t.Errorf("got %+v", reverted)
 	}
-	history, err := notebook.Revisions(t.Context(), Owner(), first.ID)
+	history := historyOf(t, notebook, Owner(), first.ID)
 	ids := []string{}
-	for position, revision := range must(t, history, err) {
+	for position, revision := range history {
 		ids = append(ids, revision.ID)
 		if position > 0 && history[position-1].ParentID != revision.ID {
 			t.Errorf("revision %s has parent %s", history[position-1].ID, history[position-1].ParentID)
@@ -128,12 +128,12 @@ func TestTrash(t *testing.T) {
 	}
 	live, err := notebook.List(t.Context(), Owner(), Filter{}, Page{})
 	trash, trashErr := notebook.Trash(t.Context(), Owner(), Page{})
-	tags, tagsErr := notebook.Tags(t.Context(), Owner())
-	links, linksErr := notebook.UnresolvedLinks(t.Context(), Owner())
+	tags, tagsErr := notebook.Tags(t.Context(), Owner(), WholeList)
+	links, linksErr := notebook.UnresolvedLinks(t.Context(), Owner(), WholeList)
 	if err := errors.Join(err, trashErr, tagsErr, linksErr); err != nil {
 		t.Fatal(err)
 	}
-	if live.Total != 0 || trash.Total != 1 || len(tags) != 0 || len(links) != 0 || len(search(t, notebook, Owner(), "plan")) != 0 {
+	if live.Total != 0 || trash.Total != 1 || tags.Total != 0 || links.Total != 0 || len(search(t, notebook, Owner(), "plan")) != 0 {
 		t.Errorf("live %+v, trash %+v, tags %v, links %v", live, trash, tags, links)
 	}
 	requireHealthy(t, notebook)
@@ -178,8 +178,8 @@ func TestRenameKeepsLinksAndChangesOneNote(t *testing.T) {
 	source := createNote(t, notebook, "Source", "[[OLD name#part|text]] [[Missing]] [[old NAME]]")
 	backlinks := func(id string) []string {
 		t.Helper()
-		found, err := notebook.Backlinks(t.Context(), Owner(), id)
-		return titles(must(t, found, err))
+		found, err := notebook.Backlinks(t.Context(), Owner(), id, WholeList)
+		return titles(must(t, found, err).Notes)
 	}
 	leadsTo := func(name string) string {
 		t.Helper()
@@ -226,12 +226,12 @@ func TestRenameKeepsLinksAndChangesOneNote(t *testing.T) {
 		t.Errorf("aliases after a change of case: %q", recased.Aliases)
 	}
 
-	unresolved, err := notebook.UnresolvedLinks(t.Context(), Owner())
-	if must(t, unresolved, err); len(unresolved) != 1 || unresolved[0].Target != "Missing" || unresolved[0].From.ID != source.ID {
+	unresolved, err := notebook.UnresolvedLinks(t.Context(), Owner(), WholeList)
+	if must(t, unresolved, err); len(unresolved.Items) != 1 || unresolved.Items[0].Target != "Missing" || unresolved.Items[0].From.ID != source.ID {
 		t.Errorf("unresolved: %+v", unresolved)
 	}
 	createNote(t, notebook, "Missing", "")
-	if unresolved, err := notebook.UnresolvedLinks(t.Context(), Owner()); len(must(t, unresolved, err)) != 0 {
+	if unresolved, err := notebook.UnresolvedLinks(t.Context(), Owner(), WholeList); must(t, unresolved, err).Total != 0 {
 		t.Error("a link does not lead to a note made after it")
 	}
 	requireHealthy(t, notebook)
@@ -507,16 +507,16 @@ func TestImportOfADeletedNote(t *testing.T) {
 	must(t, twin, err)
 	requireHealthy(t, notebook)
 
-	history, err := notebook.Revisions(t.Context(), Owner(), id)
-	if len(must(t, history, err)) != 1 || !history[0].Deleted || history[0].Author != authorImport || !history[0].Created.Equal(deleted) {
+	history := historyOf(t, notebook, Owner(), id)
+	if len(history) != 1 || !history[0].Deleted || history[0].Author != authorImport || !history[0].Created.Equal(deleted) {
 		t.Errorf("the note was live, or its history is wrong: %+v", history)
 	}
 	trash, err := notebook.Trash(t.Context(), Owner(), Page{})
 	if must(t, trash, err).Total != 2 || trash.Notes[0].ID != id || !trash.Notes[0].Deleted.Equal(deleted) || !trash.Notes[1].Deleted.Equal(updated) {
 		t.Errorf("the trash holds %+v", trash)
 	}
-	tags, err := notebook.Tags(t.Context(), Owner())
-	if len(must(t, tags, err)) != 0 || len(search(t, notebook, Owner(), "buried")) != 0 {
+	tags, err := notebook.Tags(t.Context(), Owner(), WholeList)
+	if must(t, tags, err).Total != 0 || len(search(t, notebook, Owner(), "buried")) != 0 {
 		t.Errorf("a deleted note is found: %+v", tags)
 	}
 	found, err := notebook.Resolve(t.Context(), Owner(), "plan")
@@ -796,7 +796,7 @@ func TestFindingNotesByName(t *testing.T) {
 	if found, err := notebook.CloseTitles(t.Context(), Owner(), "numbered 3"); len(must(t, found, err)) != 5 || found[0].Title != "Numbered 3" {
 		t.Errorf("got %q", titles(found))
 	}
-	if kinds, err := notebook.Kinds(t.Context(), Owner()); !slices.Equal(must(t, kinds, err), []KindCount{{"note", 9}, {"topic", 1}}) {
+	if kinds, err := notebook.Kinds(t.Context(), Owner(), WholeList); !slices.Equal(must(t, kinds, err).Items, []KindCount{{"note", 9}, {"topic", 1}}) {
 		t.Errorf("got %+v", kinds)
 	}
 

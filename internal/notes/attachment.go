@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -285,25 +286,29 @@ func (s *session) checkNewAttachments(content Content, noteID string) error {
 	if s.viewer.isOwner() {
 		return nil
 	}
-	known := map[string]bool{}
-	_, err := queryAll(s, func(row scanner) (none struct{}, err error) {
-		contentHash, err := scanText(row)
-		known[contentHash] = true
-		return none, err
-	}, `SELECT u.hash FROM revision_attachments u JOIN revisions r ON r.sequence = u.revision
-		WHERE r.note_id = ? AND `+s.viewer.sees("r"), noteID)
+	hashes := s.readingOf(content).attachments
+	if len(hashes) == 0 {
+		return nil
+	}
+	list, err := json.Marshal(hashes)
 	if err != nil {
 		return err
 	}
-	for _, contentHash := range s.readingOf(content).attachments {
-		if known[contentHash] {
-			continue
-		}
-		if _, err := s.loadAttachment(contentHash); err != nil {
-			return err
-		}
+	// The history comes last, and only for a file that is not stored any more: a note can have thousands of files in each of
+	// thousands of revisions, and the owner waits meanwhile.
+	var unknown string
+	err = s.queryRow(`SELECT wanted.value FROM json_each(?1) wanted WHERE NOT (
+			EXISTS (SELECT 1 FROM attachments WHERE hash = wanted.value AND `+visibleToAgents+`)
+			OR EXISTS (SELECT 1 FROM revision_attachments u INDEXED BY revision_attachments_hash CROSS JOIN revisions r ON r.sequence = u.revision
+				WHERE u.hash = wanted.value AND r.note_id = ?2 AND `+s.viewer.sees("r")+`))
+		LIMIT 1`, string(list), noteID).Scan(&unknown)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("attachment %s: %w", unknown, ErrNotFound)
 }
 
 // forgetAgentUploads hides the attachments of a note together with the note, even those that an agent uploaded. The name

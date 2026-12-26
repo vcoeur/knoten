@@ -181,6 +181,8 @@ In each group, the note that was changed last comes first. How often a word occu
 
 One need for memory has no limit yet. If the last word of a query has one letter, or four and more, SQLite holds every place of the words that start with it, in all notes together, at up to 4 bytes for each. A search that would need more than 256 MB fails with an error. The complete word between quotes is still found.
 
+The part of a text that a result shows is its start if looking for the words in all these texts takes more than a second.
+
 Words are separated by spaces and punctuation, so in Chinese, Japanese or Thai only the start of a run of characters is found.
 
 ### Attachments
@@ -201,7 +203,7 @@ An agent is never told that a hidden note exists. This has these effects:
 - An agent is never told who made a revision, not even for its own. Otherwise it could learn the names of other agents.
 - An agent that uploaded a file loses sight of it when unused attachments are removed, if only hidden notes have it. It also gets back the name that it gave, not the owner's.
 
-Some traces remain. If you create a note hidden and show it later, its creation date and its id tell when it was made. If you put a file of a hidden note in a visible one too, agents can see the name of its first upload. Uploading a file that is already stored takes a few milliseconds longer.
+Some traces remain. How long it takes to follow links depends on all notes, also on hidden ones, and the server gives it up after 5 seconds. If you create a note hidden and show it later, its creation date and its id tell when it was made. If you put a file of a hidden note in a visible one too, agents can see the name of its first upload. Uploading a file that is already stored takes a few milliseconds longer.
 
 This is a rule that knoten applies, not encryption: a program that can open the database file with its key can read everything.
 
@@ -223,6 +225,11 @@ This is a rule that knoten applies, not encryption: a program that can open the 
 - Passwords are stored with Argon2id, and everything else that lets someone in as the SHA-256 of a random value of 260 bits.
 - Only one server at a time can use a database. It keeps a lock on `<name>.serving`, an empty file that stays there. Commands do not need this lock and go on working beside the server.
 - A database has at most 16 connections in one program, and its changes wait for each other before they take one.
+- **What follows links or reads many notes is limited by time, not by a count** (`readBriefly` in `internal/notes/`), because no count of notes, links or aliases tells how long it takes. The limit is a minute, and 5 seconds for an agent on the server.
+- **A list keeps only the page that is asked for in the memory of Go** (`queryPage` in `internal/notes/`). Agents choose how many links, tags and titles there are and how long, and only the memory of SQLite has a limit of its own.
+- **Each token has at most four requests at work** (`takePlace` in `internal/server/`), and four uploads or downloads apart from these. The others wait before their body is read, so many at once need little memory.
+- **Agents cannot keep the owner waiting for long.** Three things take turns, all with `internal/turns/`: reading more than one note (`inTurn`), notes over 1 MB (`oneAtATime`), and the changes of agents (`writeReading` in `internal/notes/`). All agents have one turn together, before they take a connection, and each of them waits for it with one request at a time. The owner has turns apart from theirs. A change of the owner can still come after one change of an agent. Calls that read one note or one file take no turn, because each one is short. They share the 16 connections with the owner, and the limit for each token keeps them few.
+- A save writes only the links and aliases that changed. The words for the search are written again when any text changed, and for the largest notes that takes most of the time.
 
 ## Development
 

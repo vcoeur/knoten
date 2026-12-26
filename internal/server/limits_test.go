@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/turns"
 )
 
 // form returns the body of an upload, and its media type.
@@ -256,30 +258,265 @@ func TestLargeNotesTakeTurns(t *testing.T) {
 	at := "/api/v1/notes/" + large.ID
 	r.ask("GET", at, "", helper).require(http.StatusOK)
 	r.ask("POST", at+"/append", `{"body":"end"}`, helper).require(http.StatusOK)
-	done, err := r.largeNotes.take(t.Context(), time.Second)
+	done, err := r.largeNotes.Take(t.Context(), "other", time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.asOwner("GET", at, "").require(http.StatusOK)
+	r.asOwner("POST", at+"/append", `{"body":"end"}`).require(http.StatusOK)
 	r.ask("GET", at, "", helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
 	r.ask("GET", "/api/v1/revisions/"+large.RevisionID, "", helper).require(http.StatusServiceUnavailable)
 	r.ask("DELETE", at, "", helper).require(http.StatusServiceUnavailable)
+	largeNote := inJSON(map[string]string{"title": "Another", "body": strings.Repeat("wood ", 300_000)})
+	r.ask("POST", "/api/v1/notes", largeNote, helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
 	r.ask("GET", "/api/v1/notes/"+small.ID, "", helper).require(http.StatusOK)
 	done()
+	r.ask("POST", "/api/v1/notes", largeNote, helper).require(http.StatusOK)
 	r.ask("DELETE", at, "", helper).require(http.StatusOK)
+	if done, err = r.largeNotes.Take(t.Context(), "", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	r.asOwner("GET", at, "").require(http.StatusServiceUnavailable, `"error":"in_use"`)
+	r.ask("GET", at, "", helper).require(http.StatusOK)
 }
 
-func TestTurns(t *testing.T) {
-	turns := newTurns()
-	for range 100 {
-		done, err := turns.take(t.Context(), 0)
+// takeAll takes all places of an agent, and returns what gives them back.
+func takeAll(t *testing.T, places *turns.ByAgent, agent string) (done func()) {
+	t.Helper()
+	var all []func()
+	for range agentRequests {
+		done, err := places.Of(agent).Take(t.Context(), 0)
 		if err != nil {
-			t.Fatalf("nobody else has a turn: %v", err)
+			t.Fatal(err)
 		}
-		if _, err := turns.take(t.Context(), time.Millisecond); err != errBusy {
-			t.Fatalf("someone else has a turn: %v", err)
-		}
-		done()
+		all = append(all, done)
 	}
+	return func() {
+		for _, done := range all {
+			done()
+		}
+	}
+}
+
+func TestATokenHasFewRequestsAtWork(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.turn = 50 * time.Millisecond })
+	helper, other := r.token("helper", notes.WriteAccess), r.token("other", notes.WriteAccess)
+	at := "/api/v1/notes/" + r.create("Tree", "x", false).ID
+	body, mediaType := form("file", "a.txt", "", "content")
+	done := takeAll(t, r.agentCalls, "helper")
+	r.ask("GET", at, "", helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
+	r.ask("GET", at, "", other).require(http.StatusOK)
+	r.asOwner("GET", at, "").require(http.StatusOK)
+	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK).text("hash") // Files have their own places.
+	// It is refused before the server asks for its body, so waiting requests keep no text in memory.
+	waiting := r.connect(r.head("POST "+at+"/append", helper, "Content-Type: application/json", "Content-Length: 100", "Expect: 100-continue") + "\r\n")
+	if answer, err := http.ReadResponse(bufio.NewReader(waiting), nil); err != nil || answer.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("a request without its body: got %+v, %v", answer, err)
+	}
+	done()
+	r.ask("GET", at, "", helper).require(http.StatusOK)
+	defer takeAll(t, r.agentFiles, "helper")()
+	r.ask("GET", at, "", helper).require(http.StatusOK)
+	r.ask("GET", "/api/v1/attachments/"+hash+"/content", "", other).require(http.StatusOK)
+}
+
+// An agent that sends many requests at once gets an answer to each, even if they wait for longer than a body may take.
+func TestManyRequestsOfOneTokenWait(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.body = 200 * time.Millisecond })
+	helper := r.token("helper", notes.WriteAccess)
+	at := "/api/v1/notes/" + r.create("Tree", "x", false).ID
+	calls, files := takeAll(t, r.agentCalls, "helper"), takeAll(t, r.agentFiles, "helper")
+	body, mediaType := form("file", "a.txt", "", "content")
+	var group sync.WaitGroup
+	for range 10 {
+		group.Go(func() { r.ask("POST", at+"/append", `{"body":"y"}`, helper).require(http.StatusOK) })
+		group.Go(func() { r.ask("GET", at, "", helper).require(http.StatusOK) })
+		group.Go(func() { r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK) })
+	}
+	time.Sleep(3 * r.limits.body)
+	if strings.Contains(r.log.String(), "route=/api/v1/") {
+		t.Error("a request does not wait")
+	}
+	calls()
+	files()
+	group.Wait()
+}
+
+// askForFiles sends a download and an upload at once, and returns their answers when both have come.
+func (r *running) askForFiles(hash string, token header) (answers [2]response) {
+	body, mediaType := form("file", "a.txt", "", "content")
+	var group sync.WaitGroup
+	group.Go(func() { answers[0] = r.ask("GET", "/api/v1/attachments/"+hash+"/content", "", token) })
+	group.Go(func() { answers[1] = r.ask("POST", "/api/v1/attachments", body, token, mediaType) })
+	group.Wait()
+	return answers
+}
+
+func TestARevokedTokenGetsNothingAfterWaiting(t *testing.T) {
+	r := newServer(t)
+	helper := r.token("helper", notes.WriteAccess)
+	body, mediaType := form("file", "b.txt", "", "earlier content")
+	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK).text("hash")
+	done := takeAll(t, r.agentFiles, "helper")
+	answered := make(chan [2]response)
+	go func() { answered <- r.askForFiles(hash, helper) }()
+	time.Sleep(200 * time.Millisecond) // So that both wait already.
+	if _, err := r.Access.RevokeToken(t.Context(), notes.Owner(), "helper"); err != nil {
+		t.Fatal(err)
+	}
+	done()
+	for _, answer := range <-answered {
+		answer.require(http.StatusUnauthorized, `"error":"unauthorized"`)
+	}
+	if atWork := len(r.agentFiles.Of("helper")); atWork != 0 {
+		t.Errorf("%d places are still taken", atWork)
+	}
+}
+
+func TestFilesDoNotWaitForLong(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.fileTurn, s.limits.turn = 50*time.Millisecond, time.Hour })
+	helper := r.token("helper", notes.WriteAccess)
+	body, mediaType := form("file", "b.txt", "", "earlier content")
+	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK).text("hash")
+	done := takeAll(t, r.agentFiles, "helper")
+	for _, answer := range r.askForFiles(hash, helper) {
+		answer.require(http.StatusServiceUnavailable, `"error":"in_use"`)
+	}
+	done()
+	for _, answer := range r.askForFiles(hash, helper) {
+		answer.require(http.StatusOK)
+	}
+}
+
+func TestStalledUploadsDoNotBlockTheirToken(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.uploadPause, s.limits.turn = time.Second, 50*time.Millisecond })
+	helper := r.token("helper", notes.WriteAccess)
+	at := "/api/v1/notes/" + r.create("Tree", "x", false).ID
+	body, mediaType := form("file", "a.txt", "", "content")
+	for range agentRequests {
+		r.connect(r.head("POST /api/v1/attachments", helper, mediaType, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:20])
+	}
+	r.eventually("all uploads have a place", func() bool { return len(r.agentFiles.Of("helper")) == agentRequests })
+	r.ask("POST", at+"/append", `{"body":"y"}`, helper).require(http.StatusOK)
+	r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK) // Once a stalled one has ended.
+}
+
+func TestAPanicLeavesNoTurn(t *testing.T) {
+	fails := func(*request) (any, error) { panic("broken") }
+	r := newServer(t, func(s *settings) {
+		s.limits.turn = 50 * time.Millisecond
+		s.routes = []route{
+			{method: get, path: "/search", who: reader, run: reply(inTurn(fails))},
+			{method: get, path: "/large", who: reader, run: func(q *request) error {
+				return q.oneAtATime(q.server.limits.largeNote+1, func() error { panic("broken") })
+			}},
+		}
+	})
+	helper := r.token("helper", notes.ReadAccess)
+	for range 2 * agentRequests {
+		r.ask("GET", "/search", "", helper).require(http.StatusInternalServerError)
+		r.ask("GET", "/large", "", helper).require(http.StatusInternalServerError)
+	}
+}
+
+// callsWithoutTurn read one thing, or nothing, so they are quick in every database.
+var callsWithoutTurn = []string{"/api/v1/me", "/api/v1/limits", "/api/v1/notes/{id}", "/api/v1/revisions/{revision}",
+	"/api/v1/attachments/{hash}", "/api/v1/attachments/{hash}/content"}
+
+// searchesOf returns the addresses of the calls that need a turn: all others with which an agent can read.
+func (r *running) searchesOf(note notes.Note) (paths []string) {
+	for _, route := range routes {
+		if route.method == get && (route.who == reader || route.who == appender || route.who == writer) && !slices.Contains(callsWithoutTurn, route.path) {
+			path := strings.ReplaceAll(route.path, "{id}", note.ID)
+			if path == "/api/v1/search" {
+				path += "?q=tree"
+			}
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) < 10 {
+		r.Errorf("only these calls need a turn: %v", paths)
+	}
+	return append(paths, "/api/v1/notes?title=Tree")
+}
+
+func TestSearchesTakeTurns(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.turn = 20 * time.Millisecond })
+	helper := r.token("helper", notes.ReadAccess)
+	note := r.create("Tree", "[[Tree]]", false)
+	paths := r.searchesOf(note)
+	done, err := r.searches.Take(t.Context(), "other", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		r.ask("GET", path, "", helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
+		r.asOwner("GET", path, "").require(http.StatusOK)
+	}
+	r.ask("GET", "/api/v1/notes/"+note.ID, "", helper).require(http.StatusOK)
+	done()
+	for _, path := range paths {
+		r.ask("GET", path, "", helper).require(http.StatusOK)
+	}
+	for range ownSearches {
+		done, err := r.searches.Take(t.Context(), "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer done()
+	}
+	for _, path := range paths {
+		r.asOwner("GET", path, "").require(http.StatusServiceUnavailable, `"error":"in_use"`)
+		r.ask("GET", path, "", helper).require(http.StatusOK)
+	}
+}
+
+// The time of an agent is over at once here, so this does not depend on how fast the computer is.
+func TestSearchesOfAgentsEndInTime(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.agentSearch = 0 })
+	helper := r.token("helper", notes.ReadAccess)
+	for _, path := range r.searchesOf(r.create("Tree", "[[Tree]]", false)) {
+		got := r.ask("GET", path, "", helper).require(http.StatusServiceUnavailable, `"error":"too_slow"`)
+		if got.text("message") != notes.ErrTooSlow.Error() { // Nothing more: it could tell of hidden notes.
+			t.Errorf("%s: got %s", path, got.body)
+		}
+		r.asOwner("GET", path, "").require(http.StatusOK)
+	}
+}
+
+// Otherwise an agent that asks and leaves again and again would make a long queue.
+func TestAWaitingSearchEndsWithItsVisitor(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.turn = time.Hour })
+	helper := r.token("helper", notes.ReadAccess)
+	note := r.create("Tree", "", false)
+	done, err := r.searches.Take(t.Context(), "other", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	connection := r.connect(r.head("GET /api/v1/notes/"+note.ID+"/graph", helper) + "\r\n")
+	time.Sleep(100 * time.Millisecond) // So that it waits already.
+	connection.Close()
+	r.eventually("the request ends", func() bool { return strings.Contains(r.log.String(), "route=/api/v1/notes/{id}/graph status=503") })
+}
+
+// The date of the deletion is the same, so only the revision tells that the owner has not seen this text.
+func TestPurgeOnlyWhatTheListShowed(t *testing.T) {
+	r := newServer(t)
+	helper := r.token("helper", notes.WriteAccess)
+	note := r.create("Tree", "x", false)
+	at := "/api/v1/notes/" + note.ID
+	r.asOwner("DELETE", at, "").require(http.StatusOK)
+	seen := r.asOwner("GET", "/api/v1/trash", "").require(http.StatusOK).text("data.0.revision")
+	r.ask("POST", at+"/restore", "{}", helper).require(http.StatusOK)
+	r.ask("POST", at+"/append", `{"body":"important"}`, helper).require(http.StatusOK)
+	r.ask("DELETE", at, "", helper).require(http.StatusOK)
+	r.asOwner("POST", at+"/purge", inJSON(map[string]string{"from": seen})).require(http.StatusConflict, `"error":"conflict"`)
+	r.asOwner("GET", at, "").require(http.StatusOK, "important")
+	seen = r.asOwner("GET", "/api/v1/trash", "").text("data.0.revision")
+	r.asOwner("POST", at+"/purge", inJSON(map[string]string{"from": seen})).require(http.StatusOK)
+	r.asOwner("GET", at, "").require(http.StatusNotFound)
 }
 
 func TestPages(t *testing.T) {

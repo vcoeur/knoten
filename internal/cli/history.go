@@ -18,7 +18,7 @@ func (p *program) historyCommand() *cobra.Command {
 			if err != nil {
 				return result{}, err
 			}
-			revisions, err := v.notes.Revisions(ctx, v.viewer, note.ID)
+			revisions, err := v.revisions(ctx, note.ID)
 			if err != nil {
 				return result{}, err
 			}
@@ -47,6 +47,20 @@ func (p *program) historyCommand() *cobra.Command {
 			return result{data: exchange.NewRevision(revision), text: revisionText(asNote, revision)}, nil
 		}))
 	return command
+}
+
+// revisions returns the whole history of a note.
+func (v *vault) revisions(ctx context.Context, id string) (all []notes.RevisionSummary, err error) {
+	for {
+		found, err := v.notes.Revisions(ctx, v.viewer, id, notes.Page{Offset: len(all), Limit: notes.MaxPageSize})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, found.Revisions...)
+		if len(found.Revisions) < notes.MaxPageSize {
+			return all, nil
+		}
+	}
 }
 
 func revisionText(asNote notes.Note, revision notes.Revision) string {

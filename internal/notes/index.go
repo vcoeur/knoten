@@ -25,13 +25,9 @@ type derived struct {
 }
 
 func (d derived) equal(other derived) bool {
-	sameDocument := func(a, b *searchDocument) bool {
-		return a == nil && b == nil || a != nil && b != nil && *a == *b
-	}
 	return maps.Equal(d.aliasesSince, other.aliasesSince) && slices.Equal(d.links, other.links) &&
 		slices.Equal(d.linkKeys, other.linkKeys) &&
-		slices.Equal(d.tags, other.tags) && sameDocument(d.inOwnerTable, other.inOwnerTable) &&
-		sameDocument(d.inAgentTable, other.inAgentTable)
+		slices.Equal(d.tags, other.tags) && d.inOwnerTable.equal(other.inOwnerTable) && d.inAgentTable.equal(other.inAgentTable)
 }
 
 // derivedRules must be raised when a change to this package, or to a library, makes it find other links, tags or words
@@ -148,41 +144,84 @@ func (s *session) indexRevision(sequence int64, hashes []string) error {
 
 var derivedTables = []string{"note_aliases", "note_links", "note_tags"}
 
+// storeDerived writes only what is not there yet. Nobody else can save meanwhile, and a note can have thousands of links and aliases.
 func (s *session) storeDerived(number int64, values derived) error {
-	for _, table := range derivedTables {
-		if err := s.execute(`DELETE FROM `+table+` WHERE note = ?`, number); err != nil {
-			return err
-		}
-	}
-	for key, since := range values.aliasesSince {
-		if err := s.execute(`INSERT INTO note_aliases VALUES (?, ?, ?)`, number, key, since); err != nil {
-			return err
-		}
-	}
-	err := s.executeEach(len(values.links), `INSERT INTO note_links VALUES (?, ?, ?, ?, ?, ?)`, func(position int) []any {
-		link := values.links[position]
-		return []any{number, position, link.target, values.linkKeys[position], link.heading, link.label}
-	})
+	stored, err := s.loadDerived(number)
 	if err != nil {
 		return err
 	}
-	err = s.executeEach(len(values.tags), `INSERT INTO note_tags VALUES (?, ?)`,
-		func(position int) []any { return []any{number, values.tags[position]} })
-	if err != nil {
+	if err := s.storeAliases(number, stored.aliasesSince, values.aliasesSince); err != nil {
 		return err
 	}
-	if err := s.storeSearchDocument(ownerSearchTable, number, values.inOwnerTable); err != nil {
+	if err := s.storeLinks(number, stored, values); err != nil {
 		return err
 	}
-	return s.storeSearchDocument(agentSearchTable, number, values.inAgentTable)
+	if err := s.storeTags(number, stored.tags, values.tags); err != nil {
+		return err
+	}
+	if err := s.storeSearchDocument(ownerSearchTable, number, stored.inOwnerTable, values.inOwnerTable); err != nil {
+		return err
+	}
+	return s.storeSearchDocument(agentSearchTable, number, stored.inAgentTable, values.inAgentTable)
 }
 
-func (s *session) storeSearchDocument(table string, number int64, document *searchDocument) error {
-	if err := s.execute(`DELETE FROM `+table+` WHERE rowid = ?`, number); err != nil || document == nil {
+func (s *session) storeAliases(number int64, stored, wanted map[string]int64) error {
+	var outdated, missing []string
+	for key, since := range stored {
+		if wantedSince, isWanted := wanted[key]; !isWanted || wantedSince != since {
+			outdated = append(outdated, key)
+		}
+	}
+	for key, since := range wanted {
+		if storedSince, isStored := stored[key]; !isStored || storedSince != since {
+			missing = append(missing, key)
+		}
+	}
+	err := s.executeEach(len(outdated), `DELETE FROM note_aliases WHERE note = ? AND alias_key = ?`,
+		func(position int) []any { return []any{number, outdated[position]} })
+	if err != nil {
+		return err
+	}
+	return s.executeEach(len(missing), `INSERT INTO note_aliases VALUES (?, ?, ?)`,
+		func(position int) []any { return []any{number, missing[position], wanted[missing[position]]} })
+}
+
+// storeLinks keeps the links before the first one that differs.
+func (s *session) storeLinks(number int64, stored, wanted derived) error {
+	same := 0
+	for same < min(len(stored.links), len(wanted.links)) && stored.links[same] == wanted.links[same] && stored.linkKeys[same] == wanted.linkKeys[same] {
+		same++
+	}
+	if err := s.execute(`DELETE FROM note_links WHERE note = ? AND position >= ?`, number, same); err != nil {
+		return err
+	}
+	return s.executeEach(len(wanted.links)-same, `INSERT INTO note_links VALUES (?, ?, ?, ?, ?, ?)`, func(position int) []any {
+		position += same
+		link := wanted.links[position]
+		return []any{number, position, link.target, wanted.linkKeys[position], link.heading, link.label}
+	})
+}
+
+func (s *session) storeTags(number int64, stored, wanted []string) error {
+	if slices.Equal(stored, wanted) {
+		return nil
+	}
+	if err := s.execute(`DELETE FROM note_tags WHERE note = ?`, number); err != nil {
+		return err
+	}
+	return s.executeEach(len(wanted), `INSERT INTO note_tags VALUES (?, ?)`,
+		func(position int) []any { return []any{number, wanted[position]} })
+}
+
+func (s *session) storeSearchDocument(table string, number int64, stored, wanted *searchDocument) error {
+	if stored.equal(wanted) {
+		return nil
+	}
+	if err := s.execute(`DELETE FROM `+table+` WHERE rowid = ?`, number); err != nil || wanted == nil {
 		return err
 	}
 	return s.execute(`INSERT INTO `+table+` (rowid, title, aliases, body) VALUES (?, ?, ?, ?)`,
-		number, document.title, document.aliases, document.body)
+		number, wanted.title, wanted.aliases, wanted.body)
 }
 
 func (s *session) loadDerived(number int64) (found derived, err error) {
@@ -253,6 +292,15 @@ func (v Viewer) resolved(key string) string {
 		(SELECT t.number FROM note_aliases a JOIN notes t ON t.number = a.note
 			WHERE a.alias_key = ` + key + ` AND t.deleted_at IS NULL AND ` + v.sees("t") + `
 			ORDER BY a.since DESC, t.id DESC LIMIT 1))`
+}
+
+// isSource returns the SQL condition that a note, under the alias n, is live and has a link to the note with the number ?1. Each key of that note is looked up once, however many links have it.
+func (v Viewer) isSource() string {
+	return `n.deleted_at IS NULL AND ` + v.sees("n") + ` AND n.number IN (
+			SELECT l.note FROM note_links l WHERE l.target_key IN (
+				SELECT k.key FROM (
+					SELECT title_key AS key FROM notes WHERE number = ?1 UNION SELECT alias_key FROM note_aliases WHERE note = ?1) k
+				WHERE ` + v.resolved("k.key") + ` = ?1))`
 }
 
 // deriveStep is how long the write lock is held at a time, plus the time for one note. Other programs wait up to 10 s for
@@ -358,6 +406,11 @@ func (s *session) deriveAgain(id string) error {
 			return err
 		}
 		if err := s.indexRevision(found.sequence, attachmentHashes(found.Content)); err != nil {
+			return err
+		}
+	}
+	for _, table := range derivedTables { // All of it, because a repair must not trust what is there.
+		if err := s.execute(`DELETE FROM `+table+` WHERE note = ?`, number); err != nil {
 			return err
 		}
 	}

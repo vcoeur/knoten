@@ -22,7 +22,7 @@ curl --header "Authorization: Bearer knoten_..." http://127.0.0.1:7979/api/v1/se
 ```
 
 - `read` allows reading, `append` also new notes, texts at the end of a note, and files, and `write` also changing and deleting. The history of a note names the agent.
-- A token is shown once. If it is lost, or if someone else may have seen it, use `knoten token revoke helper` and make another one with another name. A request that is already running with a revoked token still finishes, and an upload can take an hour. To end those too, stop the server.
+- A token is shown once. If it is lost, or if someone else may have seen it, use `knoten token revoke helper` and make another one with another name. A request that is already running with a revoked token still finishes, and an upload can take an hour. One that waits for others of its token is refused. To end those too, stop the server.
 - An agent gets 404 for a file that only you uploaded, until a note that it can read has the link to it.
 - No token gives the rights of the owner: hidden notes, purging, tokens and sessions stay out of reach. Unlike with the command line, this is real protection, if the agent cannot read your files.
 - Do not put a token in an address. The server refuses that.
@@ -137,7 +137,10 @@ The login link is on standard output. If a service manager keeps that, it keeps 
 | An uploaded file | 100 MB, or `--max-upload` |
 | Headers | about 32 KB, within 10 seconds |
 | A pause in an upload | 30 seconds, and one hour for all of it |
-| Notes over 1 MB | Read and saved one at a time |
+| Notes over 1 MB | Read and saved one at a time for all agents, and one at a time for you. With the largest notes on both sides, the server used about 400 MB of memory |
+| Lists, the search, links and the graph | One at a time for all agents, each for at most 5 seconds. Four at a time for you, each for at most a minute |
+| Requests of one token | Four at a time, and four uploads or downloads. The others wait. There is no such limit for you |
+| Waiting for a turn | 30 seconds. An upload or a download can wait up to 5 minutes for others of its token |
 
 ## What is not protected
 

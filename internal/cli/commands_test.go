@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/vcoeur/knoten/internal/notes"
 )
 
 // commandCase runs a command in a vault, once for people and once with --json, each time in its own copy of the vault.
@@ -123,5 +127,35 @@ func TestEveryCommandHasAJSONTest(t *testing.T) {
 	slices.Sort(existing)
 	if tested = slices.Compact(tested); !slices.Equal(tested, existing) {
 		t.Errorf("tested: %q\nexisting: %q", tested, existing)
+	}
+}
+
+// The notebook gives a long history in pages, and the command shows all of it.
+func TestAHistoryLongerThanAPage(t *testing.T) {
+	h := newVault(t)
+	id := h.create("Tree")
+	opened := h.openStore()
+	defer opened.Close()
+	notebook, err := notes.New(t.Context(), opened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const total = notes.MaxPageSize + 2
+	for range total - 1 {
+		if _, err := notebook.Append(t.Context(), notes.Owner(), id, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history := h.json("history", id)
+	history.require("total", strconv.Itoa(total))
+	revisions := map[string]bool{}
+	for position := range total {
+		revisions[history.text(fmt.Sprintf("data.%d.revision", position))] = true
+	}
+	if len(revisions) != total {
+		t.Errorf("%d different revisions, want %d", len(revisions), total)
+	}
+	if lines := strings.Count(h.succeed("history", id), "\n"); lines != total {
+		t.Errorf("%d lines, want %d", lines, total)
 	}
 }

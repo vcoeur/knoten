@@ -20,6 +20,8 @@ const (
 	applicationID = 0x6b6e6f74
 
 	busyTimeout = 10 * time.Second
+	// ownWritesTimeout is for changes of this same program. Longer, because one change of the largest note takes seconds.
+	ownWritesTimeout = 30 * time.Second
 
 	// mostConnections limits the memory of a server with many visitors: one connection can use up to 256 MB. Others wait for
 	// their turn, so nothing may ask for a second connection while it holds one.

@@ -41,6 +41,21 @@ func must[T any](t *testing.T, value T, err error) T {
 	return value
 }
 
+// historyOf returns the whole history of a note.
+func historyOf(t *testing.T, notebook *Notebook, viewer Viewer, id string) (history []RevisionSummary) {
+	t.Helper()
+	for {
+		found, err := notebook.Revisions(t.Context(), viewer, id, Page{Offset: len(history), Limit: MaxPageSize})
+		history = append(history, must(t, found, err).Revisions...)
+		if len(found.Revisions) < MaxPageSize {
+			if len(history) != found.Total {
+				t.Errorf("%d revisions of %d", len(history), found.Total)
+			}
+			return history
+		}
+	}
+}
+
 func requireError(t *testing.T, action string, err, want error) {
 	t.Helper()
 	if !errors.Is(err, want) {

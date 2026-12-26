@@ -19,6 +19,7 @@ import (
 	"github.com/vcoeur/knoten/internal/access"
 	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/turns"
 )
 
 // UsualAddress is where the server listens unless something else is said.
@@ -65,9 +66,12 @@ type Server struct {
 	reservation  io.Closer
 
 	passwords, secrets *attempts
-	checkingPassword   turns // Each check needs much memory.
-	largeNotes         turns
-	checkingNotes      turns
+	checkingPassword   turns.Turns // Each check needs much memory.
+	checkingNotes      turns.Turns
+	largeNotes         *turns.Queue // Each one needs much memory.
+	searches           *turns.Queue // Each one can take seconds, and holds a connection to the database.
+	agentCalls         *turns.ByAgent
+	agentFiles         *turns.ByAgent // Apart from the other calls, because a slow line can take an hour.
 	recordedUses       recordedUses
 
 	untrustedProxy, missingPublicURL sync.Once // Warnings.
@@ -85,6 +89,8 @@ type limits struct {
 	uploadPause, upload     time.Duration // Between two parts of an upload, and for all of it.
 	send                    time.Duration // For an answer, or for each piece of an attachment.
 	work, longWork, turn    time.Duration // For the work of a request, and for waiting until another one has ended.
+	fileTurn                time.Duration // For an upload or a download that waits. Until its body is read, nobody notices that its client has left.
+	agentSearch             time.Duration // For finding something for an agent, because other agents wait. The owner has the limit of notes.
 	stop                    time.Duration // For running requests when the server stops.
 	jsonSize, smallJSONSize int64
 	headerSize              int
@@ -95,10 +101,18 @@ type limits struct {
 var usualLimits = limits{
 	header: 10 * time.Second, body: 30 * time.Second, idle: 2 * time.Minute,
 	json: 2 * time.Minute, uploadPause: 30 * time.Second, upload: time.Hour,
-	send: time.Minute, work: 2 * time.Minute, longWork: time.Hour, turn: 30 * time.Second,
-	stop: 10 * time.Second, jsonSize: 11 << 20, smallJSONSize: 16 << 10, headerSize: 32 << 10,
+	send: time.Minute, work: 2 * time.Minute, longWork: time.Hour, turn: 30 * time.Second, fileTurn: 5 * time.Minute,
+	agentSearch: 5 * time.Second,
+	stop:        10 * time.Second, jsonSize: 11 << 20, smallJSONSize: 16 << 10, headerSize: 32 << 10,
 	largeNote: 1 << 20, multipartSize: 64 << 10,
 }
+
+// ownSearches is how many searches of the owner run at the same time, so that a slow one does not keep the others waiting.
+const ownSearches = 4
+
+// agentRequests is how many requests of one token are at work at the same time. The others wait before their body is read, so
+// many at once need little memory and do not slow the owner.
+const agentRequests = 4
 
 // Start checks the options, becomes the only server of the database and starts to listen.
 func Start(ctx context.Context, options Options) (*Server, error) {
@@ -118,7 +132,8 @@ func start(ctx context.Context, options Options, limits limits) (started *Server
 		log:              slog.New(slog.NewTextHandler(options.Log, nil)),
 		passwords:        newAttempts(allowance{10, time.Minute}, allowance{50, 10 * time.Second}),
 		secrets:          newAttempts(allowance{20, 10 * time.Second}, allowance{200, time.Second}),
-		checkingPassword: newTurns(), largeNotes: newTurns(), checkingNotes: newTurns(),
+		checkingPassword: turns.New(1), checkingNotes: turns.New(1), largeNotes: turns.NewQueue(1), searches: turns.NewQueue(ownSearches),
+		agentCalls: turns.NewByAgent(agentRequests), agentFiles: turns.NewByAgent(agentRequests),
 	}
 	if s.mux, err = s.newMux(routes); err != nil {
 		return nil, err
@@ -216,31 +231,6 @@ func (s *Server) close() {
 	s.entrance.Unlock()
 	s.running.Wait()
 	s.recording.Wait()
-}
-
-// turns lets one at a time do something that needs much memory or time.
-type turns chan struct{}
-
-func newTurns() turns { return make(turns, 1) }
-
-var errBusy = errors.New("the server is busy with other requests of this kind: try again in a moment")
-
-// take waits for a turn. The caller must call done afterwards.
-func (t turns) take(ctx context.Context, patience time.Duration) (done func(), err error) {
-	done = func() { <-t }
-	select { // First alone: with several choices, Go takes any of those that are ready.
-	case t <- struct{}{}:
-		return done, nil
-	default:
-	}
-	select {
-	case t <- struct{}{}:
-		return done, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(patience):
-		return nil, errBusy
-	}
 }
 
 // recordedUses remembers for which tokens this hour is already recorded, or is being recorded.

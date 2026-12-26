@@ -14,7 +14,9 @@ import (
 
 	"github.com/vcoeur/knoten/internal/access"
 	"github.com/vcoeur/knoten/internal/exchange"
+	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/turns"
 )
 
 // contentPolicy lets a page use only files of this server, and nothing written inside the page. The web pages must fit it.
@@ -171,11 +173,8 @@ func (s *Server) follow(a *answer, r *http.Request, route *route) {
 
 func (q *request) follow() (err error) {
 	if q.route.who != anyone {
-		if q.visitor, err = q.server.identify(q.Request); err != nil {
+		if err = q.admit(); err != nil {
 			return err
-		}
-		if q.visitor.level < q.route.who {
-			return failed(exchange.KindForbidden, "this token has %s access, which does not allow that", q.visitor.token.Access)
 		}
 	}
 	if q.query, err = readQuery(q.URL.RawQuery, q.route.query); err != nil {
@@ -187,7 +186,47 @@ func (q *request) follow() (err error) {
 		}
 		q.bodyIsRead()
 	}
+	done, err := q.takePlace()
+	if err != nil {
+		return err
+	}
+	defer done()
 	return q.route.run(q)
+}
+
+// admit finds out who the visitor is, and refuses one who may not use this route.
+func (q *request) admit() (err error) {
+	if q.visitor, err = q.server.identify(q.Request); err != nil {
+		return err
+	}
+	if q.visitor.level < q.route.who {
+		return failed(exchange.KindForbidden, "this token has %s access, which does not allow that", q.visitor.token.Access)
+	}
+	return nil
+}
+
+// takePlace waits until few enough requests of the same token are at work. The owner does not wait.
+func (q *request) takePlace() (done func(), err error) {
+	agent, limits := q.visitor.token.Name, q.server.limits
+	if agent == "" {
+		return func() {}, nil
+	}
+	places, patience := q.server.agentCalls, limits.turn
+	if q.route.isLong {
+		places, patience = q.server.agentFiles, limits.fileTurn
+	}
+	// First without waiting: then the token need not be looked up twice.
+	if done, err = places.Of(agent).Take(q.Context(), 0); !errors.Is(err, turns.ErrBusy) {
+		return done, err
+	}
+	if done, err = places.Of(agent).Take(q.Context(), patience); err != nil {
+		return nil, err
+	}
+	if err = q.admit(); err != nil { // The token can have been revoked meanwhile.
+		done()
+		return nil, err
+	}
+	return done, nil
 }
 
 // bodyIsRead ends the time limit for the body. Otherwise it would stop the work of a long request.
@@ -238,14 +277,15 @@ func (s *Server) fail(a *answer, r *http.Request, visitor visitor, err error) {
 	kind := exchange.KindOf(err)
 	message := err.Error()
 	switch {
-	case errors.Is(err, errBusy):
-		kind = kindNamed(exchange.KindInUse)
+	case errors.Is(err, turns.ErrBusy):
+		message = turns.ErrBusy.Error()
 	case r.Context().Err() != nil && (kind.Name == exchange.KindSystem || kind.Name == exchange.KindInUse):
 		kind, message = kindNamed(exchange.KindStopped), "the request was stopped, or took too long. A change may have been saved: look before you repeat it"
 	case kind.Name == exchange.KindUnauthorized && errors.Is(err, access.ErrDenied):
 		message = "not accepted"
 	case errors.Is(err, store.ErrLocked): // Said without the words of SQLite.
 		message = store.ErrLocked.Error()
+	case errors.Is(err, notes.ErrTooSlow): // The same words for everyone.
 	case kind.Status >= http.StatusInternalServerError && !visitor.isOwner():
 		message = "something is wrong with the server or its database. Its owner can find out more with `knoten check`"
 	}

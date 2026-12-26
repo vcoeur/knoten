@@ -51,6 +51,13 @@ func ListOf[From, To any](items []From, describe func(From) To) List[To] {
 	return List[To]{described, len(described)}
 }
 
+// PageOf describes every item of a page.
+func PageOf[From, To any](found notes.PageOf[From], describe func(From) To) List[To] {
+	list := ListOf(found.Items, describe)
+	list.Total = found.Total
+	return list
+}
+
 // Summary is a note in a list.
 type Summary struct {
 	ID      string  `json:"id"`
@@ -71,6 +78,15 @@ func NewSummary(note notes.Summary) Summary {
 type RevisedSummary struct {
 	Summary
 	Revision string `json:"revision"`
+}
+
+// NewTrash describes a page of the trash.
+func NewTrash(found notes.TrashList) List[RevisedSummary] {
+	list := ListOf(found.Notes, func(note notes.RevisedSummary) RevisedSummary {
+		return RevisedSummary{NewSummary(note.Summary), note.RevisionID}
+	})
+	list.Total = found.Total
+	return list
 }
 
 // Saved answers a change. It leaves out the body, which the caller has just written.
@@ -183,6 +199,9 @@ func NewDuplicate(group []notes.Summary) Duplicate { return Duplicate{ListOf(gro
 type Graph struct {
 	Nodes []GraphNode `json:"nodes"`
 	Edges []GraphEdge `json:"edges"`
+	// They tell that a limit has kept notes out, or links between these notes.
+	MoreNodes bool `json:"more_nodes"`
+	MoreEdges bool `json:"more_edges"`
 }
 
 // GraphNode is a note in a graph.
@@ -202,6 +221,8 @@ func NewGraph(graph notes.Graph) Graph {
 	return Graph{
 		Nodes: ListOf(graph.Nodes, func(node notes.GraphNode) GraphNode { return GraphNode{NewSummary(node.Summary), node.Distance} }).Data,
 		Edges: ListOf(graph.Edges, func(edge notes.GraphEdge) GraphEdge { return GraphEdge(edge) }).Data,
+
+		MoreNodes: graph.MoreNodes, MoreEdges: graph.MoreEdges,
 	}
 }
 
@@ -221,6 +242,13 @@ type RevisionSummary struct {
 func NewRevisionSummary(revision notes.RevisionSummary) RevisionSummary {
 	return RevisionSummary{revision.NoteID, revision.ID, NilIfEmpty(revision.ParentID), Moment(revision.Created),
 		NilIfEmpty(revision.Author), revision.Title, revision.Hidden, revision.Deleted}
+}
+
+// NewHistory describes a page of a history.
+func NewHistory(found notes.RevisionList) List[RevisionSummary] {
+	list := ListOf(found.Revisions, NewRevisionSummary)
+	list.Total = found.Total
+	return list
 }
 
 // Revision is a note as it was.
