@@ -35,4 +35,19 @@ format: ## Ruff auto-fix + format
 tool-install: ## Install `knoten` globally via `uv tool install`
 	uv tool install --force .
 
-.PHONY: help install dev-install run sync sync-full test coverage lint format tool-install
+go-test: ## Go version: run the tests, with a short data-safety gate
+	CGO_ENABLED=0 go test ./...
+
+go-gate: ## Go version: run the full data-safety gate
+	CGO_ENABLED=0 KNOTEN_STORE_GATE=full go test -count=1 -timeout 30m -run 'TestGate' -v ./internal/store
+	CGO_ENABLED=0 KNOTEN_NOTES_GATE=full go test -count=1 -timeout 30m -run 'TestRandomChanges|TestTwoProcesses|TestSpeed|TestAgentsSeeTheSame|TestMarkdownIsReadLike' -v ./internal/notes
+
+go-lint: ## Go version: check the format and run go vet
+	@unformatted=$$(gofmt -l internal); test -z "$$unformatted" || { echo "run gofmt on: $$unformatted"; exit 1; }
+	CGO_ENABLED=0 go vet ./...
+
+go-cross: ## Go version: compile for Windows and macOS
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
+
+.PHONY: help install dev-install run sync sync-full test coverage lint format tool-install go-test go-gate go-lint go-cross

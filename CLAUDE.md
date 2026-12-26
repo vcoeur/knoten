@@ -94,6 +94,23 @@ Each dir can be overridden via `KNOTEN_CONFIG_DIR` / `KNOTEN_DATA_DIR` / `KNOTEN
 
 `load_settings()` reads **exactly one** `.env` file: `settings.paths.env_file`, which lives at `config_dir / .env`. In dev mode that's `<repo>/.env`; in installed mode it's `~/.config/knoten/.env` (or the OS equivalent). Process env vars always win over the file (`environs.read_env(override=False)`).
 
+## Go version (in progress)
+
+A rewrite in Go is being built beside the Python package, which stays the released version until the switch. It keeps notes in one SQLite file, optionally encrypted, instead of a folder of Markdown files. Its documentation is in `next/`.
+
+- **`internal/store/` is the only code that may create, open or copy the database file.** A test fails if another package imports the SQLite library. Use `store.Create`, `store.Open`, `Store.Read`, `Store.Write`, `Store.Backup`, `store.Restore`, `Store.ReleaseFreeSpace` and `Store.Check`.
+- **The key is checked before anything opens the database for writing.** Opening with a wrong key would delete the write-ahead log, which can hold the only copy of confirmed notes.
+- **`internal/store/guard.go` stands between `database/sql` and the SQLite library**, which panics when it runs out of memory. Without it, such a call never returns and keeps its locks.
+- **No SQL on the search tables may need memory for each place of a word**, as `bm25`, `highlight` and `snippet` do. One connection has 256 MB, and an agent chooses what notes contain.
+- **Schema changes** are appended to `migrations` in `internal/store/migrate.go`. Never edit one that was released. Foreign keys are off while they run and are checked before the commit, so a table can be rebuilt.
+- **`internal/notes/` holds every rule about notes.** The command line, the API and sync call `notes.Notebook` and add no rules. Every call takes a `Viewer`, and the zero `Viewer` is refused. An agent's `Viewer` has a name, which the history records and only the owner can read.
+- **An agent must never learn that a hidden note exists**, not even through an error, a count or the order of search results. Read notes through `session.load` or with `Viewer.sees` in the SQL. A test fails if a new exported method is not added to `steps` in `viewer_test.go`.
+- **Notes are saved only by `session.save`**, which writes the note, its revision and what is derived from them together. Content is in `notes`, `revisions` and the attachment tables. Everything else can be rebuilt by `Repair`, and must be covered by `Check`.
+- **Never change the encoding in `revision.fields` and `revision.hash`**: it would make every stored hash wrong. `next/README.md` describes it, and a test compares the two.
+- **When links, tags, folding or title keys change for the same text, raise `derivedRules`** in `internal/notes/index.go`, and the schema version with it (see `next/README.md`). Databases are then updated when they are opened. A test fails if a library update causes such a change.
+- **Reading a note must take time in step with its length, whatever the text**, and happens before the write lock is taken. `internal/notes/inline.go` reads the text of paragraphs for this reason. Add new patterns to `hostileTexts` in `markdown_test.go`.
+- Checks: `make go-lint`, `make go-test`, and `make go-gate` after any change to `internal/store/`, to how `internal/notes/` saves, or to the version of the SQLite library.
+
 ## Commands
 
 ```bash
