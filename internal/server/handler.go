@@ -38,7 +38,7 @@ type answer struct {
 	http.ResponseWriter
 	route  string
 	status int
-	kind   string // Of the error.
+	kind   string // Of the error, also of one that only a part of the answer tells.
 }
 
 func (a *answer) WriteHeader(status int) {
@@ -138,6 +138,8 @@ type request struct {
 	query   url.Values
 	route   *route
 	hasTurn bool // It is the one that works on a large note.
+
+	bodyLength int // Of a JSON body, once it is read.
 }
 
 // newMux refuses a route that does not say who may use it.
@@ -211,24 +213,27 @@ func (q *request) admit() (err error) {
 	}
 }
 
-// takePlace waits until few enough requests of the same token are at work. The owner and the devices do not wait.
+// takePlace waits until few enough requests of the same token are at work. The owner does not wait.
 func (q *request) takePlace() (done func(), err error) {
-	agent, limits := q.visitor.token.Name, q.server.limits
-	if agent == "" {
+	name, limits := q.visitor.turnName(), q.server.limits
+	if name == "" {
 		return func() {}, nil
 	}
 	places, patience := q.server.agentCalls, limits.turn
-	if q.route.isLong {
+	switch {
+	case q.visitor.level == device:
+		places = q.server.deviceCalls
+	case q.route.isLong:
 		places, patience = q.server.agentFiles, limits.fileTurn
 	}
 	// First without waiting: then the token need not be looked up twice.
-	if done, err = places.Of(agent).Take(q.Context(), 0); !errors.Is(err, turns.ErrBusy) {
+	if done, err = places.Of(name).Take(q.Context(), 0); !errors.Is(err, turns.ErrBusy) {
 		return done, err
 	}
-	if done, err = places.Of(agent).Take(q.Context(), patience); err != nil {
+	if done, err = places.Of(name).Take(q.Context(), patience); err != nil {
 		return nil, err
 	}
-	if err = q.admit(); err != nil { // The token can have been revoked meanwhile.
+	if err = q.admit(); err != nil { // The token can have been revoked meanwhile, or the device removed.
 		done()
 		return nil, err
 	}
@@ -245,10 +250,10 @@ func readQuery(text string, allowed []string) (url.Values, error) {
 	}
 	for name, values := range query {
 		if !slices.Contains(allowed, name) {
-			return nil, failed(exchange.KindUsage, "this call does not take the parameter %q", name)
+			return nil, failed(exchange.KindUsage, "this call does not take the parameter %q", notes.Shorten(name))
 		}
 		if len(values) > 1 {
-			return nil, failed(exchange.KindUsage, "the parameter %q is given twice", name)
+			return nil, failed(exchange.KindUsage, "the parameter %q is given twice", notes.Shorten(name))
 		}
 	}
 	return query, nil
@@ -264,19 +269,28 @@ func (s *Server) send(a *answer, status int, document any) {
 		}
 		text = encoded(made)
 	}
-	s.sendText(a, status, "application/json", string(text))
+	s.sendText(a, status, jsonType, string(text))
 }
+
+const jsonType = "application/json"
 
 // encoded is a document that is JSON already.
 type encoded string
 
+func setTextHeaders(header http.Header, mediaType string, length int) {
+	header.Set("Content-Type", mediaType)
+	header.Set("Content-Length", fmt.Sprint(length))
+}
+
 func (s *Server) sendText(a *answer, status int, mediaType, text string) {
-	a.Header().Set("Content-Type", mediaType)
-	a.Header().Set("Content-Length", fmt.Sprint(len(text)))
+	setTextHeaders(a.Header(), mediaType, len(text))
 	http.NewResponseController(a).SetWriteDeadline(time.Now().Add(s.limits.send))
 	a.WriteHeader(status)
 	a.Write([]byte(text)) // If the visitor has gone, nobody is left to tell.
 }
+
+// brokenMessage is for everyone but the owner.
+const brokenMessage = "something is wrong with the server or its database. Its owner can find out more with `knoten check`"
 
 // fail answers with an error, unless a part of the answer is already on its way.
 func (s *Server) fail(a *answer, r *http.Request, visitor visitor, err error) {
@@ -291,9 +305,9 @@ func (s *Server) fail(a *answer, r *http.Request, visitor visitor, err error) {
 		message = "not accepted"
 	case errors.Is(err, store.ErrLocked): // Said without the words of SQLite.
 		message = store.ErrLocked.Error()
-	case errors.Is(err, notes.ErrTooSlow): // The same words for everyone.
+	case errors.Is(err, notes.ErrTooSlow), kind.Name == exchange.KindDiskFull: // The same words for everyone.
 	case kind.Status >= http.StatusInternalServerError && !visitor.isOwner():
-		message = "something is wrong with the server or its database. Its owner can find out more with `knoten check`"
+		message = brokenMessage
 	}
 	a.kind = kind.Name
 	if a.status != 0 {

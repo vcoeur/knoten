@@ -172,13 +172,13 @@ var steps = []step{
 		return n.Wanted(ctx, v, 0, MaxPageSize)
 	}},
 	{"SetProblem", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return nil, n.SetProblem(ctx, v, WantedNote{NoteID: e.hidden.ID}, ErrNotFound, Position{})
+		return nil, n.SetProblem(ctx, v, WantedNote{NoteID: e.hidden.ID}, ErrNotFound, Position{1, "0123456789abcdef"})
 	}},
 	{"SetSendProblem", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return nil, n.SetSendProblem(ctx, v, e.hidden.ID, ErrNotFound)
 	}},
 	{"Receive", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.Receive(ctx, v, "laptop", []SharedRevision{{NoteID: e.hidden.ID}})
+		return n.Receive(ctx, v, "laptop", []SharedRevision{{NoteID: e.hidden.ID}}, Position{})
 	}},
 	{"Accept", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Accept(ctx, v, "laptop", e.hidden.ID, e.hidden.RevisionID, Position{})
@@ -284,7 +284,7 @@ var steps = []step{
 
 // Functions and methods that need no viewer, because they give access to no notes by themselves.
 var withoutNotes = map[string]bool{
-	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "ParseProperties": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.String": true, "Properties.MarshalJSON": true,
+	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "CheckObject": true, "ParseProperties": true, "Shorten": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.String": true, "Properties.MarshalJSON": true,
 	"Properties.UnmarshalJSON": true, "Note.InTrash": true, "ConflictError.Error": true, "ConflictError.Unwrap": true,
 	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true,
 }

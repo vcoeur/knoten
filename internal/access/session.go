@@ -99,7 +99,7 @@ func (a *Access) EndSession(ctx context.Context, viewer notes.Viewer, id string)
 	return a.store.Write(ctx, func(transaction *sql.Tx) error {
 		ended, err := countChanged(transaction.ExecContext(ctx, `DELETE FROM access_sessions WHERE id = ?`, id))
 		if err == nil && ended == 0 {
-			return fmt.Errorf("session %s: %w", id, notes.ErrNotFound)
+			return fmt.Errorf("session %s: %w", notes.Shorten(id), notes.ErrNotFound)
 		}
 		return err
 	})

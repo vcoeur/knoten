@@ -127,7 +127,7 @@ func TestAHistoryThatNeedsTooMuchMemory(t *testing.T) {
 	other := sent[0]
 	other.ID, other.NoteID = id("X", 0), "00000000-0000-4000-8000-000000000002"
 	receive := func() {
-		problems, err := notebook.Receive(t.Context(), Owner(), "laptop", append(slices.Clone(sent), rehashed(other)))
+		problems, err := notebook.Receive(t.Context(), Owner(), "laptop", append(slices.Clone(sent), rehashed(other)), Position{})
 		if must(t, problems, err); len(problems) > 0 {
 			t.Fatal(problems)
 		}

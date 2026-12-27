@@ -417,17 +417,6 @@ type PairedDevice struct {
 	ServerID string `json:"server_id"`
 }
 
-// SyncProtocol is the version of the calls for sync. A device and a server with different ones do not sync.
-const SyncProtocol = 1
-
-// SyncServer is what a device must know of the server before it syncs.
-type SyncServer struct {
-	Protocol int    `json:"protocol"`
-	ServerID string `json:"server_id"`
-	Time     Moment `json:"time"`
-	Device   string `json:"device"` // The name of the one who asks.
-}
-
 // Candidate is a note that the caller may have meant.
 type Candidate struct {
 	ID    string `json:"id"`

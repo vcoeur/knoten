@@ -172,7 +172,7 @@ A flag can lower what the environment gives, never raise it, and nothing turns a
 | `knoten token create NAME` | Makes a token for an agent, with `--access read`, `append` or `write`, and shows it once. `--expires DATE` is its last day |
 | `knoten token list` | Lists the tokens, with their end and the hour of their last use |
 | `knoten token revoke NAME` | Makes a token useless for good. Its name cannot be used again |
-| `knoten device add` | Makes a code with which one of your own devices can be paired with the server, and shows it once. It works once and for 10 minutes, and a new one, a start of the server or the end of every login ends it earlier. `--public-url URL` is the address of the server, as for `serve`. Without it, the code is for a server on the same computer. The side of the device is not in this version yet |
+| `knoten device add` | Makes a code with which one of your own devices can be paired with the server, and shows it once. It works once and for 10 minutes, and a new one, a start of the server, another password or the end of every login ends it earlier. `--public-url URL` is the address of the server, as for `serve`. Without it, the code is for a server on the same computer. The side of the device is not in this version yet |
 | `knoten device list` | Lists the devices, also removed ones, with the hour of their last use |
 | `knoten device remove NAME-OR-ID` | Ends the access of a device at once. `device list` shows the ids. If a text is the id of one device and the name of another, it means the id. The notes that are on it stay there. Its name can be used again |
 

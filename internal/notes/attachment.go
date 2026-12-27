@@ -92,10 +92,10 @@ func checkFile(name, mediaType string) error {
 	}
 	isForbidden := func(r rune) bool { return unicode.IsControl(r) || strings.ContainsRune(`/\`, r) }
 	if name == "" || name == "." || name == ".." || !utf8.ValidString(name) || strings.ContainsFunc(name, isForbidden) {
-		return fmt.Errorf("%w: %q is not a file name", ErrBadAttachment, name)
+		return fmt.Errorf("%w: %q is not a file name", ErrBadAttachment, Shorten(name))
 	}
 	if _, _, err := mime.ParseMediaType(mediaType); err != nil {
-		return fmt.Errorf("%w: %q is not a media type", ErrBadAttachment, mediaType)
+		return fmt.Errorf("%w: %q is not a media type", ErrBadAttachment, Shorten(mediaType))
 	}
 	return nil
 }
@@ -207,7 +207,7 @@ func (s *session) loadAttachment(contentHash string) (found Attachment, err erro
 	err = s.queryRow(`SELECT hash, size, `+columns+` FROM attachments WHERE hash = ? AND `+condition,
 		strings.ToLower(contentHash)).Scan(&found.Hash, &found.Size, &found.Name, &found.MediaType)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Attachment{}, fmt.Errorf("attachment %s: %w", contentHash, ErrNotFound)
+		return Attachment{}, fmt.Errorf("attachment %s: %w", Shorten(contentHash), ErrNotFound)
 	}
 	return found, err
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -17,7 +18,9 @@ var (
 	ErrBadAddress = errors.New("not a usable address of a server")
 
 	errUnclearAddress = fmt.Errorf("%w: it must be a scheme and a name without a path, such as https://notes.example.org. The name can have the letters a to z, "+
-		"digits, dots and hyphens. If it has other letters, write it in its form that starts with xn--", ErrBadAddress)
+		"digits, dots and hyphens. If it has letters of other alphabets, write it in its form that starts with xn--", ErrBadAddress)
+	errUnderscore = fmt.Errorf("%w: its name has the sign _, which cannot be in a pairing code. Give the server a name with only letters, digits, dots and hyphens",
+		ErrBadAddress)
 )
 
 // PairingCode is what the owner copies from the server to a new device. As a text it is the secret, the address and a
@@ -81,6 +84,9 @@ var addressPattern = regexp.MustCompile(`^([A-Za-z]+)://([A-Za-z0-9.-]+|\[[0-9A-
 // this computer.
 func serverAddress(text string) (string, error) {
 	parts := addressPattern.FindStringSubmatch(text)
+	if parts == nil && addressPattern.MatchString(strings.ReplaceAll(text, "_", "-")) {
+		return "", errUnderscore
+	}
 	if parts == nil {
 		return "", errUnclearAddress
 	}
@@ -92,7 +98,16 @@ func serverAddress(text string) (string, error) {
 	if scheme != "https" && !(scheme == "http" && IsLoopbackName(name)) {
 		return "", fmt.Errorf("%w: it must start with https://, except for a server on this computer", ErrBadAddress)
 	}
+	if port != "" && !IsPort(port[1:]) {
+		return "", fmt.Errorf("%w: its port must be a number from 1 to 65535", ErrBadAddress)
+	}
 	return scheme + "://" + host + port, nil
+}
+
+// IsPort tells whether a server can be reached at the port that a text names. Nothing can connect to port 0.
+func IsPort(text string) bool {
+	number, err := strconv.ParseUint(text, 10, 16)
+	return err == nil && number > 0
 }
 
 // IsLoopbackName tells whether a name or an address in a URL always means the same computer.

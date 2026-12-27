@@ -296,7 +296,7 @@ func TestHostileRevisions(t *testing.T) {
 			sent = rehashed(sent)
 			other := valid
 			other.NoteID, other.ID = id[:35]+"9", strings.Repeat("Z", 26)
-			problems, err := notebook.Receive(t.Context(), Owner(), "laptop", []SharedRevision{sent, rehashed(other)})
+			problems, err := notebook.Receive(t.Context(), Owner(), "laptop", []SharedRevision{sent, rehashed(other)}, Position{})
 			if must(t, problems, err); test.want == nil && len(problems) == 0 {
 				_, err := notebook.Accept(t.Context(), Owner(), "laptop", sent.NoteID, sent.ID, Position{})
 				must(t, 0, err)
@@ -312,7 +312,7 @@ func TestHostileRevisions(t *testing.T) {
 	notebook := newNotebook(t)
 	altered := rehashed(valid)
 	altered.Content.Body = "altered"
-	problems, err := notebook.Receive(t.Context(), Owner(), "laptop", []SharedRevision{altered})
+	problems, err := notebook.Receive(t.Context(), Owner(), "laptop", []SharedRevision{altered}, Position{})
 	if must(t, problems, err); len(problems) != 1 || !errors.Is(problems[0].Err, ErrBadRevision) {
 		t.Errorf("an altered revision: %v", problems)
 	}
@@ -354,7 +354,7 @@ func TestRevisionsThatDoNotFitTogether(t *testing.T) {
 		"a revision with another content": {[]SharedRevision{make(note.RevisionID, "", "other")}, "", nil},
 		"twice with other content":        {[]SharedRevision{make(a, "", "1"), make(a, "", "2")}, "", nil},
 	} {
-		problems, err := notebook.Receive(t.Context(), Owner(), name, test.sent)
+		problems, err := notebook.Receive(t.Context(), Owner(), name, test.sent, Position{})
 		if must(t, problems, err); test.want == nil {
 			if len(problems) != 1 || !errors.Is(problems[0].Err, ErrBadRevision) {
 				t.Errorf("%s: %v", name, problems)
@@ -372,7 +372,7 @@ func TestRevisionsThatDoNotFitTogether(t *testing.T) {
 	}
 	// What one device sent does not help another.
 	must(t, 0, func() error {
-		_, err := notebook.Receive(t.Context(), Owner(), "one", []SharedRevision{make(a, note.RevisionID, "x")})
+		_, err := notebook.Receive(t.Context(), Owner(), "one", []SharedRevision{make(a, note.RevisionID, "x")}, Position{})
 		return err
 	}())
 	_, err := notebook.Accept(t.Context(), Owner(), "two", note.ID, a, Position{})
@@ -929,7 +929,7 @@ func TestWaitingRevisions(t *testing.T) {
 	_, err = receive("other laptop")
 	must(t, 0, err)
 	w.time = w.time.Add(6 * 24 * time.Hour) // Now the first one has waited for 8 days, and the second for 6.
-	problems, err := w.server.Receive(t.Context(), Owner(), "third", nil)
+	problems, err := w.server.Receive(t.Context(), Owner(), "third", nil, Position{})
 	must(t, problems, err)
 	for sender, want := range map[string]int{"laptop": 0, "other laptop": 2, "full laptop": 0} {
 		if got := countIn(t, w.server.Notebook, `waiting_revisions WHERE sender = ?`, sender); got != want {
@@ -1144,7 +1144,7 @@ func TestTooManyNewestSharedRevisions(t *testing.T) {
 			return joined
 		}
 		for place, sent := range map[*syncPlace][]SharedRevision{w.server: join("S", "A\n\nb\n\nc\n"), device: join("D", "a\n\nb\n\nC\n")} {
-			problems, err := place.Receive(t.Context(), Owner(), "", sent)
+			problems, err := place.Receive(t.Context(), Owner(), "", sent, Position{})
 			if must(t, problems, err); len(problems) > 0 {
 				t.Fatal(problems)
 			}
@@ -1211,7 +1211,7 @@ func TestALongHistoryDoesNotBlock(t *testing.T) {
 		},
 	} {
 		place := map[string]*syncPlace{"accept": w.server, "merge": w.devices[0]}[name]
-		problems, err := place.Receive(t.Context(), Owner(), "", history)
+		problems, err := place.Receive(t.Context(), Owner(), "", history, Position{})
 		if must(t, problems, err); len(problems) > 0 {
 			t.Fatal(problems)
 		}
@@ -1376,7 +1376,7 @@ func TestTwoRoundsOfOneDevice(t *testing.T) {
 			return device.Merge(t.Context(), Owner(), wanted, head, "laptop", Position{})
 		},
 		"not found": func(wanted WantedNote, _ string) error {
-			return device.SetProblem(t.Context(), Owner(), wanted, ErrNotFound, Position{})
+			return device.SetProblem(t.Context(), Owner(), wanted, ErrNotFound, changesOf(t, w.server.Notebook, Position{}).Newest)
 		},
 	} {
 		edit(t, w.server.Notebook, note.ID, Change{Body: pointer(name + " b")})
@@ -1399,6 +1399,30 @@ func TestTwoRoundsOfOneDevice(t *testing.T) {
 	state, err := device.SyncState(t.Context(), Owner())
 	if must(t, state, err); state.Proof != newer {
 		t.Errorf("the proof is %+v", state.Proof)
+	}
+}
+
+// A part is never larger than asked for, unless one revision alone is.
+func TestPartsKeepTheirSize(t *testing.T) {
+	notebook := newNotebook(t)
+	note := createNote(t, notebook, "Note", strings.Repeat("0", 100))
+	for number, length := range []int{100, 5000, 100, 100} {
+		edit(t, notebook, note.ID, Change{Body: pointer(strings.Repeat(fmt.Sprint(number+1), length))})
+	}
+	counts, after := []int{}, ""
+	for {
+		part, err := notebook.RevisionsAfter(t.Context(), Owner(), note.ID, nil, after, Position{}, 1500)
+		must(t, part, err)
+		counts, after = append(counts, len(part.Revisions)), part.Revisions[len(part.Revisions)-1].ID
+		if part.Size > 1500 && len(part.Revisions) > 1 {
+			t.Errorf("%d revisions have %d bytes", len(part.Revisions), part.Size)
+		}
+		if !part.More {
+			break
+		}
+	}
+	if want := []int{2, 1, 2}; !slices.Equal(counts, want) {
+		t.Errorf("the parts have %v revisions, want %v", counts, want)
 	}
 }
 
@@ -1473,7 +1497,7 @@ func TestTheIDOfAHidingCannotBeTaken(t *testing.T) {
 	} {
 		sent := usual
 		change(&sent)
-		problems, err := w.server.Receive(t.Context(), Owner(), "hostile", []SharedRevision{rehashed(sent)})
+		problems, err := w.server.Receive(t.Context(), Owner(), "hostile", []SharedRevision{rehashed(sent)}, Position{})
 		if must(t, problems, err); len(problems) != 1 || !errors.Is(problems[0].Err, ErrBadRevision) {
 			t.Errorf("%s: %v", name, problems)
 		}
@@ -1491,7 +1515,7 @@ func TestReceivingNothingTakesNoLock(t *testing.T) {
 	err := w.server.write(t.Context(), Owner(), owner, func(*session) error {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		problems, err := w.server.Receive(ctx, Owner(), "laptop", nil)
+		problems, err := w.server.Receive(ctx, Owner(), "laptop", nil, Position{})
 		if len(problems) > 0 {
 			t.Error(problems)
 		}
@@ -1510,14 +1534,51 @@ func TestTheLimitOfWhatWaitsIsForEachSender(t *testing.T) {
 	}
 	for _, sender := range []string{"one", "two"} {
 		for repeat := range 2 { // What waits already is not counted twice.
-			problems, err := notebook.Receive(t.Context(), Owner(), sender, []SharedRevision{make(1), make(2), make(3)})
-			if must(t, problems, err); len(problems) != 1 || problems[0].NoteID != make(3).NoteID || !errors.Is(problems[0].Err, ErrTooLong) {
+			problems, err := notebook.Receive(t.Context(), Owner(), sender, []SharedRevision{make(1), make(2), make(3)}, Position{})
+			if must(t, problems, err); len(problems) != 1 || problems[0].NoteID != make(3).NoteID || !errors.Is(problems[0].Err, ErrWaitingFull) || errors.Is(problems[0].Err, ErrTooLong) {
 				t.Errorf("%s, try %d: %v", sender, repeat, problems)
 			}
 		}
 	}
 	if waiting := countIn(t, notebook, `waiting_revisions`); waiting != 4 {
 		t.Errorf("%d revisions wait, want 4", waiting)
+	}
+}
+
+// A server that was restored must not keep what it cannot use, also if the device does not ask it to accept anything yet.
+func TestReceivingNeedsAKnownProof(t *testing.T) {
+	w := newSyncWorld(t, 1)
+	device := w.devices[0]
+	note := createNote(t, device.Notebook, "Note", "")
+	part, err := device.RevisionsAfter(t.Context(), Owner(), note.ID, nil, "", Position{}, 1<<20)
+	must(t, part, err)
+	unknown := Position{7, "0123456789abcdef"}
+	for _, sent := range [][]SharedRevision{nil, part.Revisions} {
+		_, err = w.server.Receive(t.Context(), Owner(), "laptop", sent, unknown)
+		requireError(t, "an unknown proof", err, ErrUnknownPosition)
+	}
+	// The server can also be replaced between the first look and the storing.
+	_, _, err = w.server.receiveNote(t.Context(), Owner(), "laptop", note.ID, part.Revisions, 0, unknown)
+	requireError(t, "an unknown proof at the storing", err, ErrUnknownPosition)
+	if waiting := countIn(t, w.server.Notebook, `waiting_revisions`); waiting != 0 {
+		t.Errorf("%d revisions wait", waiting)
+	}
+}
+
+// Tiny versions fill a part by their number, not by their size.
+func TestAPartHasALimitedNumberOfRevisions(t *testing.T) {
+	w := newSyncWorld(t, 1)
+	note := createNote(t, w.server.Notebook, "Note", "0")
+	for number := range MaxPartRevisions {
+		edit(t, w.server.Notebook, note.ID, Change{Body: pointer(fmt.Sprint(number + 1))})
+	}
+	after := ""
+	for _, want := range []int{MaxPartRevisions, 1} {
+		part, err := w.server.RevisionsAfter(t.Context(), Owner(), note.ID, nil, after, Position{}, 1<<30)
+		if must(t, part, err); len(part.Revisions) != want || part.More != (want > 1) {
+			t.Fatalf("a part has %d revisions, want %d, and more is %v", len(part.Revisions), want, part.More)
+		}
+		after = part.Revisions[want-1].ID
 	}
 }
 
@@ -1713,6 +1774,13 @@ func TestTheProofThatANoteIsGone(t *testing.T) {
 	if newest := changesOf(t, w.server.Notebook, Position{}).Newest; part.Newest != newest || newest.Number <= before.Number {
 		t.Errorf("the newest change is %+v, and the answer has %+v", newest, part.Newest)
 	}
+	// Such an answer may come from something else than the server.
+	for _, proof := range []Position{{}, {part.Newest.Number, "x"}, {-1, part.Newest.Mark}} {
+		requireError(t, "gone without a proof", device.SetProblem(t.Context(), Owner(), wanted[0], ErrNotFound, proof), ErrBadChanges)
+	}
+	if left := countIn(t, device.Notebook, `sync_wanted`); left != 1 {
+		t.Errorf("%d notes are wanted after an answer without a proof", left)
+	}
 	for _, step := range []struct {
 		name    string
 		problem error
@@ -1808,7 +1876,7 @@ func TestAProblemFreesWhatWaited(t *testing.T) {
 		notebook := newNotebook(t)
 		notebook.now = func() time.Time { return now }
 		receive := func(sender string, revisions ...SharedRevision) []NoteProblem {
-			problems, err := notebook.Receive(t.Context(), Owner(), sender, revisions)
+			problems, err := notebook.Receive(t.Context(), Owner(), sender, revisions, Position{})
 			return must(t, problems, err)
 		}
 		if problems := slices.Concat(receive("one", make(long, 1), make(second, 10)), receive("two", make(long, 1))); len(problems) > 0 {
@@ -1930,7 +1998,7 @@ func TestWhatExpiresIsLookedAtAgain(t *testing.T) {
 		done := make(chan error)
 		err := w.server.write(t.Context(), Owner(), owner, func(s *session) error {
 			go func() {
-				_, err := w.server.Receive(context.WithoutCancel(t.Context()), Owner(), "third", nil)
+				_, err := w.server.Receive(context.WithoutCancel(t.Context()), Owner(), "third", nil, Position{})
 				done <- err
 			}()
 			synctest.Wait() // Now it has read, and waits for the lock.

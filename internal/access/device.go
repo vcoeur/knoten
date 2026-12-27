@@ -92,7 +92,7 @@ func (a *Access) PairDevice(ctx context.Context, codeSecret, name string) (Devic
 		added, err := countChanged(transaction.ExecContext(ctx, `INSERT INTO access_devices (id, name, secret_hash, created_at) VALUES (?, ?, ?, ?)
 			ON CONFLICT (name) WHERE removed_at IS NULL DO NOTHING`, paired.ID, name, hashSecret(secret), paired.Created.UnixMilli()))
 		if err == nil && added == 0 {
-			return fmt.Errorf("%q: %w", name, ErrDeviceNameTaken)
+			return fmt.Errorf("%q: %w", notes.Shorten(name), ErrDeviceNameTaken)
 		}
 		return err
 	})
@@ -153,7 +153,7 @@ func (a *Access) RemoveDevice(ctx context.Context, viewer notes.Viewer, id strin
 		removed, err = scanDevice(transaction.QueryRowContext(ctx, `UPDATE access_devices SET removed_at = coalesce(removed_at, ?)
 			WHERE id = ? RETURNING `+deviceColumns, a.milliseconds(), id).Scan)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("a device with the id %q: %w", id, notes.ErrNotFound)
+			return fmt.Errorf("a device with the id %q: %w", notes.Shorten(id), notes.ErrNotFound)
 		}
 		return err
 	})

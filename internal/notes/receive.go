@@ -46,14 +46,14 @@ type checkedRevision struct {
 // other side, or stay visible there although it is hidden.
 func (r SharedRevision) check() (checkedRevision, error) {
 	refuse := func(format string, arguments ...any) (checkedRevision, error) {
-		return checkedRevision{}, fmt.Errorf("%w: revision %q: %w", ErrBadRevision, r.ID, fmt.Errorf(format, arguments...))
+		return checkedRevision{}, fmt.Errorf("%w: revision %q: %w", ErrBadRevision, Shorten(r.ID), fmt.Errorf(format, arguments...))
 	}
 	if !revisionIDPattern.MatchString(r.ID) || !idPattern.MatchString(r.NoteID) {
-		return refuse("it or its note, %q, has no valid id", r.NoteID)
+		return refuse("it or its note, %q, has no valid id", Shorten(r.NoteID))
 	}
 	for _, parent := range []string{r.ParentID, r.SecondParentID} {
 		if parent != "" && (!revisionIDPattern.MatchString(parent) || parent == r.ID) {
-			return refuse("%q cannot be its parent", parent)
+			return refuse("%q cannot be its parent", Shorten(parent))
 		}
 	}
 	if r.SecondParentID != "" && (r.ParentID == "" || r.ParentID == r.SecondParentID) {
@@ -102,8 +102,11 @@ type NoteProblem struct {
 
 // Receive checks revisions that come from elsewhere and lets them wait until Accept or Merge finds all of their note. sender is
 // the id of the device that sent them, or empty on a device. A note with a problem does not stop the others, and nothing of it
-// from this sender waits any more: it would only take the place of the others. Only the owner may use it.
-func (n *Notebook) Receive(ctx context.Context, viewer Viewer, sender string, revisions []SharedRevision) (problems []NoteProblem, err error) {
+// from this sender waits any more: it would only take the place of the others.
+//
+// proof is as for Accept, and zero on a device. If it is not known here, the error is ErrUnknownPosition and nothing more is stored. Only
+// the owner may use it.
+func (n *Notebook) Receive(ctx context.Context, viewer Viewer, sender string, revisions []SharedRevision, proof Position) (problems []NoteProblem, err error) {
 	if err := viewer.require(owner); err != nil {
 		return nil, err
 	}
@@ -112,6 +115,9 @@ func (n *Notebook) Receive(ctx context.Context, viewer Viewer, sender string, re
 	}
 	var waiting int64 // In bytes. Added up once, because that takes longer the more waits.
 	err = n.read(ctx, viewer, func(s *session) error {
+		if err := s.requireKnown(proof); err != nil { // Also if there is no revision.
+			return err
+		}
 		return s.queryRow(`SELECT coalesce(sum(size), 0) FROM waiting_revisions WHERE sender = ?`, sender).Scan(&waiting)
 	})
 	if err != nil {
@@ -125,7 +131,7 @@ func (n *Notebook) Receive(ctx context.Context, viewer Viewer, sender string, re
 		ofNote[received.NoteID] = append(ofNote[received.NoteID], received)
 	}
 	for _, id := range noteIDs {
-		added, problem, err := n.receiveNote(ctx, viewer, sender, id, ofNote[id], waiting)
+		added, problem, err := n.receiveNote(ctx, viewer, sender, id, ofNote[id], waiting, proof)
 		if err != nil {
 			return problems, err
 		}
@@ -164,7 +170,7 @@ func (n *Notebook) dropExpired(ctx context.Context, viewer Viewer) error {
 // receiveNote returns how many bytes it added to those that wait already. This is negative if there is a problem, because then what
 // waited of the note is removed.
 func (n *Notebook) receiveNote(ctx context.Context, viewer Viewer, sender, noteID string, received []SharedRevision,
-	waiting int64) (added int64, problem, err error) {
+	waiting int64, proof Position) (added int64, problem, err error) {
 	checked := make([]checkedRevision, len(received))
 	for position, one := range received { // Before the lock is taken: it takes long for large notes.
 		if checked[position], problem = one.check(); problem != nil {
@@ -172,17 +178,19 @@ func (n *Notebook) receiveNote(ctx context.Context, viewer Viewer, sender, noteI
 		}
 	}
 	err = n.write(ctx, viewer, owner, func(s *session) (err error) {
-		if problem == nil {
-			added, err = s.storeAllWaiting(sender, checked, waiting)
+		if err := s.requireKnown(proof); err != nil {
+			return err
 		}
-		if errors.Is(err, ErrBadRevision) || errors.Is(err, ErrTooLong) {
+		if problem == nil {
+			added, err = s.storeAllWaiting(sender, noteID, checked, waiting)
+		}
+		if errors.Is(err, ErrBadRevision) || errors.Is(err, ErrTooLong) || errors.Is(err, ErrWaitingFull) {
 			problem, err = err, nil
 		}
 		if err != nil || problem == nil {
 			return err
 		}
-		var dropped int64
-		err = s.queryRow(`SELECT coalesce(sum(size), 0) FROM waiting_revisions WHERE sender = ? AND note_id = ?`, sender, noteID).Scan(&dropped)
+		dropped, err := s.sizeWaiting(sender, noteID)
 		if err != nil {
 			return err
 		}
@@ -192,7 +200,13 @@ func (n *Notebook) receiveNote(ctx context.Context, viewer Viewer, sender, noteI
 	return added, problem, err
 }
 
-func (s *session) storeAllWaiting(sender string, checked []checkedRevision, waiting int64) (added int64, err error) {
+func (s *session) sizeWaiting(sender, noteID string) (size int64, err error) {
+	err = s.queryRow(`SELECT coalesce(sum(size), 0) FROM waiting_revisions WHERE sender = ? AND note_id = ?`, sender, noteID).Scan(&size)
+	return size, err
+}
+
+// storeAllWaiting returns ErrTooLong if there is never room for so much of this note, and ErrWaitingFull if other notes take it.
+func (s *session) storeAllWaiting(sender, noteID string, checked []checkedRevision, waiting int64) (added int64, err error) {
 	for _, one := range checked {
 		isNew, err := s.storeWaiting(sender, one)
 		if err != nil {
@@ -202,10 +216,18 @@ func (s *session) storeAllWaiting(sender string, checked []checkedRevision, wait
 			added += one.size
 		}
 	}
-	if waiting+added > mostWaiting {
-		return added, fmt.Errorf("%w: %d bytes of revisions would wait, and the most is %d", ErrTooLong, waiting+added, mostWaiting)
+	if waiting+added <= mostWaiting {
+		return added, nil
 	}
-	return added, nil
+	ofNote, err := s.sizeWaiting(sender, noteID)
+	if err != nil {
+		return added, err
+	}
+	reason := ErrWaitingFull
+	if ofNote > mostWaiting {
+		reason = ErrTooLong
+	}
+	return added, fmt.Errorf("%w: %d bytes of revisions would wait, %d of them of this note, and the most is %d", reason, waiting+added, ofNote, mostWaiting)
 }
 
 // storeWaiting does nothing if the revision is here already, waiting or not.
@@ -317,7 +339,7 @@ func (s *session) findReceived(sender, noteID, head string) (receivedSet, error)
 		err := s.queryRow(`SELECT note_id, note_created_at FROM revisions WHERE id = ?`, id).Scan(&owner, &created)
 		if err == nil {
 			if owner != noteID {
-				return found, fmt.Errorf("%w: revision %s belongs to another note", ErrBadRevision, id)
+				return found, fmt.Errorf("%w: revision %s belongs to another note", ErrBadRevision, Shorten(id))
 			}
 			found.continuesFrom[id], noteCreated[id], progress[id] = true, created, isDone
 			continue
@@ -326,7 +348,7 @@ func (s *session) findReceived(sender, noteID, head string) (receivedSet, error)
 			return found, err
 		}
 		if one.number == 0 {
-			return found, fmt.Errorf("revision %s of note %s: %w", id, noteID, ErrMissingParent)
+			return found, fmt.Errorf("revision %s of note %s: %w", Shorten(id), Shorten(noteID), ErrMissingParent)
 		}
 		progress[id] = isOpen
 		for _, parent := range one.parents {
