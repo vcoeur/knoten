@@ -239,7 +239,7 @@ func (n *Notebook) Revert(ctx context.Context, viewer Viewer, id, startedFrom, r
 			return state{}, err
 		}
 		if earlier.noteID != id {
-			return state{}, fmt.Errorf("revision %s of note %s: %w", revisionID, id, ErrNotFound)
+			return state{}, fmt.Errorf("revision %s of note %s: %w", Shorten(revisionID), Shorten(id), ErrNotFound)
 		}
 		next := current.state()
 		next.Content = earlier.Content

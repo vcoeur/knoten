@@ -110,7 +110,7 @@ func (n *Notebook) Resolve(ctx context.Context, viewer Viewer, title string) (fo
 		found, err = scanSummary(s.queryRow(`SELECT `+summaryColumns+` FROM notes n WHERE n.number = `+viewer.resolved("?1"),
 			titleKey(title)))
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("a note named %q: %w", title, ErrNotFound)
+			return fmt.Errorf("a note named %q: %w", Shorten(title), ErrNotFound)
 		}
 		return err
 	})

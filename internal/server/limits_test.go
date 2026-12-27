@@ -258,6 +258,8 @@ func TestLargeNotesTakeTurns(t *testing.T) {
 	at := "/api/v1/notes/" + large.ID
 	r.ask("GET", at, "", helper).require(http.StatusOK)
 	r.ask("POST", at+"/append", `{"body":"end"}`, helper).require(http.StatusOK)
+	// Both the text and the note are large, and the request must not wait for itself.
+	r.ask("POST", at+"/append", inJSON(map[string]string{"body": strings.Repeat("wood ", 300_000)}), helper).require(http.StatusOK)
 	done, err := r.largeNotes.Take(t.Context(), "other", time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -279,6 +281,78 @@ func TestLargeNotesTakeTurns(t *testing.T) {
 	defer done()
 	r.asOwner("GET", at, "").require(http.StatusServiceUnavailable, `"error":"in_use"`)
 	r.ask("GET", at, "", helper).require(http.StatusOK)
+}
+
+// No answer repeats a long text of a visitor, whatever the call. A new route is tried too.
+func TestLongTextsOfVisitors(t *testing.T) {
+	r := newServer(t)
+	owner, laptop := r.logIn(), r.device("laptop")
+	loginFor := func(who level) []header {
+		switch who {
+		case anyone:
+			return nil
+		case device:
+			return []header{laptop}
+		}
+		return []header{owner, r.origin()}
+	}
+	const longestAnswer = 12_000
+	inPath := strings.NewReplacer("{id}", strings.Repeat("%7F", 9000), "{revision}", strings.Repeat("%7F", 9000), "{hash}", strings.Repeat("%7F", 9000),
+		"{session}", strings.Repeat("%7F", 9000), "{device}", strings.Repeat("%7F", 9000), "{$}", "")
+	long := strings.Repeat("\x7f", 7000)
+	for _, route := range routes {
+		path, login := inPath.Replace(route.path), loginFor(route.who)
+		if route.takesBody && route.path != "/api/v1/attachments" {
+			for _, body := range []string{`{"` + long + `":0}`, `{"title":"` + long + `"}`, `{"title":` + strings.Repeat("1", 7000) + `}`, strings.Repeat("[", 100) + strings.Repeat("]", 100)} {
+				got := r.ask(route.method, strings.ReplaceAll(path, strings.Repeat("%7F", 9000), "x"), body, login...)
+				if got.status != http.StatusRequestEntityTooLarge || !strings.Contains(got.body, `"error":"over_limit"`) || len(got.body) > longestAnswer {
+					t.Errorf("%s with %.12s: status %d and %d bytes: %.200s", route.pattern(), body, got.status, len(got.body), got.body)
+				}
+			}
+		}
+		if path != route.path && route.path != "/{$}" {
+			if got := r.ask(route.method, path, "", login...); got.status < 400 || len(got.body) > longestAnswer {
+				t.Errorf("%s with a long name: status %d and %d bytes", route.pattern(), got.status, len(got.body))
+			}
+		}
+		if got := r.ask(route.method, strings.ReplaceAll(path, strings.Repeat("%7F", 9000), "x")+"?"+strings.Repeat("%7F", 9000)+"=1", "", login...); got.status < 400 || len(got.body) > longestAnswer {
+			t.Errorf("%s with a long parameter: status %d and %d bytes", route.pattern(), got.status, len(got.body))
+		}
+	}
+	if got := r.ask("GET", "/api/v1/notes?title="+strings.Repeat("%7F", 9000), "", owner); got.status < 400 || len(got.body) > longestAnswer {
+		t.Errorf("a long title: status %d and %d bytes", got.status, len(got.body))
+	}
+}
+
+// The body has arrived long ago, and only the turn of large notes is missing.
+func TestATokenRevokedBeforeItsTurnSavesNothing(t *testing.T) {
+	large := strings.Repeat("wood ", 300_000)
+	for name, values := range map[string]string{"a large text": inJSON(map[string]string{"title": "Late", "body": large}),
+		"many short values": `{"title":"Late","properties":{"a":[0` + strings.Repeat(",0", 20_000) + `]}}`, "a large note": ""} {
+		r := newServer(t)
+		helper := r.token("helper", notes.WriteAccess)
+		note := r.create("Large", large, false)
+		path, body := "/api/v1/notes", values
+		if values == "" {
+			path, body = path+"/"+note.ID+"/append", `{"body":"late"}`
+		}
+		done, err := r.largeNotes.Take(t.Context(), "other", time.Second)
+		check(t, 0, err)
+		answered := make(chan response, 1)
+		go func() { answered <- r.ask("POST", path, body, helper) }()
+		r.eventually(name+" waits for its turn", func() bool { return len(r.agentCalls.Of("helper")) == 1 })
+		time.Sleep(300 * time.Millisecond)
+		token, err := r.Access.RevokeToken(t.Context(), notes.Owner(), "helper")
+		check(t, token, err)
+		done()
+		(<-answered).require(http.StatusUnauthorized, `"error":"unauthorized"`)
+		if saved := revisionsOf(t, r.Notes); len(saved) != 1 || saved[note.ID] != note.RevisionID {
+			t.Errorf("%s: the server has %v", name, saved)
+		}
+		done, err = r.largeNotes.Take(t.Context(), "other", time.Second)
+		check(t, 0, err)
+		done()
+	}
 }
 
 // takeAll takes all places of an agent, and returns what gives them back.

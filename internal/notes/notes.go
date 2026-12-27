@@ -58,7 +58,7 @@ type TitleTakenError struct {
 }
 
 func (e *TitleTakenError) Error() string {
-	return fmt.Sprintf("%v: %q is the title of note %s", ErrTitleTaken, e.Title, e.HolderID)
+	return fmt.Sprintf("%v: %q is the title of note %s", ErrTitleTaken, Shorten(e.Title), e.HolderID)
 }
 
 // Unwrap makes errors.Is(err, ErrTitleTaken) true.
@@ -324,7 +324,7 @@ func scanNote(row scanner) (note Note, number int64, err error) {
 func (s *session) load(id string) (note Note, number int64, err error) {
 	note, number, err = scanNote(s.queryRow(`SELECT `+noteColumns+` FROM notes n WHERE n.id = ? AND `+s.viewer.sees("n"), id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return Note{}, 0, fmt.Errorf("note %s: %w", id, ErrNotFound)
+		return Note{}, 0, fmt.Errorf("note %s: %w", Shorten(id), ErrNotFound)
 	}
 	return note, number, err
 }
@@ -333,7 +333,7 @@ func (s *session) load(id string) (note Note, number int64, err error) {
 func (s *session) locate(id string) (number int64, err error) {
 	err = s.queryRow(`SELECT n.number FROM notes n WHERE n.id = ? AND `+s.viewer.sees("n"), id).Scan(&number)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("note %s: %w", id, ErrNotFound)
+		return 0, fmt.Errorf("note %s: %w", Shorten(id), ErrNotFound)
 	}
 	return number, err
 }

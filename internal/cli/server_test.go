@@ -121,7 +121,8 @@ func TestServe(t *testing.T) {
 	}
 	h.serve().stop() // It can start again.
 
-	for _, arguments := range [][]string{{"--listen", "0.0.0.0:0"}, {"--listen", "x"}, {"--public-url", "http://notes.example.org"}, {"--trusted-proxy", "x"}, {"--max-upload", "0"}} {
+	for _, arguments := range [][]string{{"--listen", "0.0.0.0:0"}, {"--listen", "x"}, {"--public-url", "http://notes.example.org"},
+		{"--public-url", "https://notes.example.org:0"}, {"--public-url", "https://notes.example.org:65536"}, {"--trusted-proxy", "x"}, {"--max-upload", "0"}} {
 		h.requireFailure("usage", append([]string{"serve"}, arguments...)...)
 	}
 }
@@ -218,11 +219,11 @@ func (h *home) pair(name string) string {
 
 func TestDeviceCommands(t *testing.T) {
 	h := newVault(t)
-	for _, address := range []string{"http://notes.example.org", "notes.example.org", "", "https://notes.example.org/knoten", "https://nötes.example.org"} {
+	for _, address := range []string{"http://notes.example.org", "notes.example.org", "", "https://notes.example.org/knoten", "https://nötes.example.org", "https://notes.example.org:0", "https://my_notes.example.org"} {
 		h.requireFailure("usage", "device", "add", "--public-url", address)
 	}
 	h.requireFailure("usage", "device", "add", "laptop")
-	if text := h.succeed("device", "add"); !strings.Contains(text, "http://127.0.0.1:7979") || !strings.Contains(text, "Only this computer") {
+	if text := h.succeed("device", "add"); !strings.Contains(text, "http://127.0.0.1:7979") || !strings.Contains(text, "the password") || !strings.Contains(text, "Only this computer") {
 		t.Errorf("got %s", text)
 	}
 	if text := h.succeed("device", "add", "--public-url", "https://notes.example.org"); strings.Contains(text, "Only this computer") {

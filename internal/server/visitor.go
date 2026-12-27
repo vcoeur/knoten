@@ -58,6 +58,14 @@ type visitor struct {
 
 func (v visitor) isOwner() bool { return v.level == owner }
 
+// turnName is for internal/turns: the name of an agent, something that no agent can be called for a device, and empty for the owner.
+func (v visitor) turnName() string {
+	if v.level == device {
+		return "\x00" + v.device.ID
+	}
+	return v.token.Name
+}
+
 // failure is an error of the server itself.
 type failure struct {
 	kind    string
@@ -138,7 +146,7 @@ func (s *Server) findAgent(ctx context.Context, secret string) (visitor, error) 
 	return visitor{level: levelOf(token.Access), viewer: token.Viewer(), token: token}, nil
 }
 
-// findDevice returns a visitor without a viewer, so that a device can read no note yet.
+// findDevice returns a visitor without a viewer, so that only the calls for sync give a device notes: see viewerForSync.
 func (s *Server) findDevice(ctx context.Context, secret string) (visitor, error) {
 	found, err := s.Access.FindDevice(ctx, secret)
 	if err != nil {

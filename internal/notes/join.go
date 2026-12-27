@@ -40,7 +40,7 @@ func (n *Notebook) Accept(ctx context.Context, viewer Viewer, sender, noteID, re
 				return err
 			}
 			if !set.canReplace() {
-				return fmt.Errorf("note %s: %w", noteID, ErrOutdated)
+				return fmt.Errorf("note %s: %w", Shorten(noteID), ErrOutdated)
 			}
 			if err := set.checkStep(); err != nil {
 				return err

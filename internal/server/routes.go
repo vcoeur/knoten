@@ -1,10 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"io"
 	"mime"
 	"net/http"
-	"strings"
+	"time"
 
 	"github.com/vcoeur/knoten/internal/exchange"
 )
@@ -87,6 +88,9 @@ var routes = []route{
 	{method: get, path: "/api/v1/check", who: owner, isLong: true, run: reply(checkNotes)},
 
 	{method: get, path: "/api/v1/sync", who: device, run: reply(describeSync)},
+	{method: get, path: "/api/v1/sync/changes", who: device, query: []string{"after", "proof", "limit"}, run: reply(listChanges)},
+	withRevisions("/api/v1/sync/read", medium, readRevisions),
+	withRevisions("/api/v1/sync/push", huge, pushNotes),
 }
 
 // reply sends what a call returns as JSON.
@@ -101,30 +105,37 @@ func reply(call func(*request) (any, error)) func(*request) error {
 	}
 }
 
-type bodySize bool
+type bodySize int
 
 const (
-	small bodySize = false
-	large bodySize = true // It can hold a note.
+	small  bodySize = iota
+	medium          // It can name many notes.
+	large           // It can hold a note.
+	huge            // It can hold every note, however its text is escaped.
 )
+
+func (l limits) of(size bodySize) int64 {
+	return [...]int64{small: l.smallJSONSize, medium: l.mediumJSONSize, large: l.jsonSize, huge: l.hugeJSONSize}[size]
+}
 
 // withBody returns a route that takes a JSON object. An empty body is an empty object.
 func withBody[Body any](method, path string, who level, size bodySize, call func(*request, Body) (any, error)) route {
 	return route{method: method, path: path, who: who, takesBody: true, run: reply(func(q *request) (any, error) {
-		limit := q.server.limits.smallJSONSize
-		if size == large {
-			limit = q.server.limits.jsonSize
-		}
-		text, err := q.readBody(limit)
+		weight, parse, err := receiveObject[Body](q, size)
 		if err != nil {
 			return nil, err
 		}
+		if q.route.who != anyone && q.ContentLength != 0 { // The session, the token or the device can have ended while the body came.
+			if err := q.admit(); err != nil {
+				return nil, err
+			}
+		}
 		var document any
 		// Reading and saving a large note takes several times its size in memory.
-		err = q.oneAtATime(int64(len(text)), func() error {
-			body, err := exchange.Parse[Body](text)
+		err = q.oneAtATime(weight, func() error {
+			body, err := parse()
 			if err != nil {
-				return failed(exchange.KindInvalid, "the body cannot be read: %w", err)
+				return err
 			}
 			document, err = call(q, body)
 			return err
@@ -145,13 +156,26 @@ func (q *request) readBody(limit int64) ([]byte, error) {
 	if q.ContentLength > limit {
 		return nil, tooLarge(limit)
 	}
-	q.limitReading(q.server.limits.json)
-	text, err := io.ReadAll(http.MaxBytesReader(q.answer, q.Body, limit))
+	source := http.MaxBytesReader(q.answer, q.Body, limit)
+	if q.route.isLong {
+		source = &uploadReader{request: q, end: time.Now().Add(q.server.limits.transfer), source: source}
+	} else {
+		q.limitReading(q.server.limits.json)
+	}
+	var text []byte
+	var err error
+	if q.ContentLength > 0 { // Without the copies that a growing buffer leaves behind.
+		text = make([]byte, q.ContentLength)
+		_, err = io.ReadFull(source, text)
+	} else {
+		text, err = io.ReadAll(source)
+	}
 	if err != nil {
 		return nil, bodyFailure(err)
 	}
 	q.bodyIsRead()
-	if strings.TrimSpace(string(text)) == "" {
+	q.bodyLength = len(text)
+	if len(bytes.TrimSpace(text)) == 0 {
 		return []byte("{}"), nil
 	}
 	return text, nil

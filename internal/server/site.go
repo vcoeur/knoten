@@ -50,6 +50,9 @@ func readSite(listen, publicURL string) (place, error) {
 	if !isWhole || public.Scheme != "https" && public.Scheme != "http" {
 		return place{}, fmt.Errorf("%w: --public-url must be a scheme and a name without a path, such as https://notes.example.org", exchange.ErrBadOptions)
 	}
+	if public.Port() != "" && !access.IsPort(public.Port()) {
+		return place{}, fmt.Errorf("%w: the port in --public-url must be a number from 1 to 65535", exchange.ErrBadOptions)
+	}
 	if public.Scheme == "http" && !(isForThisComputer && access.IsLoopbackName(public.Hostname())) {
 		return place{}, fmt.Errorf("%w: --public-url must start with https://, except for a server that only this computer can reach", exchange.ErrBadOptions)
 	}

@@ -183,7 +183,7 @@ func (n *Notebook) RevisionSize(ctx context.Context, viewer Viewer, revisionID s
 			FROM revisions r JOIN notes n ON n.id = r.note_id
 			WHERE r.id = ? AND `+viewer.sees("r")+` AND `+viewer.sees("n"), revisionID).Scan(&size)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("revision %s: %w", revisionID, ErrNotFound)
+			return fmt.Errorf("revision %s: %w", Shorten(revisionID), ErrNotFound)
 		}
 		return err
 	})
@@ -195,7 +195,7 @@ func (s *session) loadRevision(revisionID string) (revision, error) {
 	found, err := scanRevision(s.queryRow(`SELECT `+revisionColumns+` FROM revisions r JOIN notes n ON n.id = r.note_id
 		WHERE r.id = ? AND `+s.viewer.sees("r")+` AND `+s.viewer.sees("n"), revisionID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return revision{}, fmt.Errorf("revision %s: %w", revisionID, ErrNotFound)
+		return revision{}, fmt.Errorf("revision %s: %w", Shorten(revisionID), ErrNotFound)
 	}
 	return found, err
 }

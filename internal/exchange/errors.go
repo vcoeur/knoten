@@ -33,6 +33,7 @@ const (
 	KindSystem          = "system"
 	KindUnauthorized    = "unauthorized"
 	KindTooManyAttempts = "too_many_attempts"
+	KindDiskFull        = "disk_full"
 )
 
 // ErrorKind is a sort of failure that a program can tell from the others.
@@ -59,6 +60,15 @@ var ErrorKinds = []ErrorKind{
 	{"in_trash", 1, http.StatusConflict, "the note must be restored first", []error{notes.ErrInTrash}},
 	{"not_in_trash", 1, http.StatusConflict, "only a note in the trash can be restored or purged", []error{notes.ErrNotInTrash}},
 	{KindOverLimit, 1, http.StatusRequestEntityTooLarge, "a note or a name is larger than allowed", []error{notes.ErrTooLong}},
+	// Before invalid, because what is wrong with a revision is often a title or a kind.
+	{"bad_revision", 0, http.StatusBadRequest, "a revision from a device breaks a rule, so it will never be accepted", []error{notes.ErrBadRevision}},
+	{"unknown_position", 0, http.StatusConflict, "the server does not know this place in its changes: it was restored from a backup, so everything must be compared", []error{notes.ErrUnknownPosition}},
+	{"missing_parent", 0, http.StatusConflict, "an earlier revision of the note is missing on the server, so everything must be compared", []error{notes.ErrMissingParent}},
+	{"outdated", 0, http.StatusConflict, "the note has changed on the server: get its new version and merge first", []error{notes.ErrOutdated}},
+	{"changed_meanwhile", 0, http.StatusConflict, "the note was changed on the server all the time: try again in the next round", []error{notes.ErrChangedMeanwhile}},
+	{"waiting_full", 0, http.StatusConflict, "too many revisions of other notes wait on the server for the rest of their notes: finish those, or try again later", []error{notes.ErrWaitingFull}},
+	{"bad_changes", 0, http.StatusBadGateway, "a device got an answer that cannot come from a knoten server that works", []error{notes.ErrBadChanges}},
+	{KindDiskFull, 0, http.StatusInsufficientStorage, "the disk of the server has too little free space", nil},
 	{KindInvalid, 1, http.StatusBadRequest, "a title, a kind, a text, properties or a file name cannot be used",
 		[]error{notes.ErrBadTitle, notes.ErrBadKind, notes.ErrBadText, notes.ErrBadProperties, notes.ErrBadAttachment, notes.ErrIncomplete,
 			notes.ErrNothingToCapture, access.ErrBadPassword, access.ErrBadToken, access.ErrBadDeviceName, access.ErrBadPairingCode, access.ErrBadAddress}},

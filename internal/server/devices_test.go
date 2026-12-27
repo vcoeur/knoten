@@ -119,8 +119,8 @@ func TestRequestsForPairingAreLimited(t *testing.T) {
 	r.ask("POST", "/api/v1/pair?name=laptop", pairing(secret, "laptop")).require(http.StatusBadRequest, "does not take the parameter")
 }
 
-// A hidden note must not reach a device through another call than those for sync.
-func TestADeviceHasNoViewerYet(t *testing.T) {
+// Only the calls for sync give a device notes, so another route that lets one in by mistake must refuse it.
+func TestADeviceHasNoViewer(t *testing.T) {
 	r := newServer(t)
 	secret := strings.TrimPrefix(string(r.device("laptop")), string(bearer("")))
 	found, err := r.findDevice(t.Context(), secret)

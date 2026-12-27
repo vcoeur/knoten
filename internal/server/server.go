@@ -72,6 +72,8 @@ type Server struct {
 	searches           *turns.Queue // Each one can take seconds, and holds a connection to the database.
 	agentCalls         *turns.ByAgent
 	agentFiles         *turns.ByAgent // Apart from the other calls, because a slow line can take an hour.
+	deviceCalls        *turns.ByAgent
+	transfers          turns.Turns // Requests of all devices that move revisions. Each one can hold much memory for long.
 	usesOfTokens       recordedUses
 	usesOfDevices      recordedUses
 
@@ -88,12 +90,18 @@ type limits struct {
 	header, body, idle      time.Duration // For the header of a request, the start of its body, and between requests.
 	json                    time.Duration // For a JSON body.
 	uploadPause, upload     time.Duration // Between two parts of an upload, and for all of it.
-	send                    time.Duration // For an answer, or for each piece of an attachment.
+	send                    time.Duration // For an answer, or for each piece of an attachment or of an answer with revisions.
+	transfer                time.Duration // For all of a body or an answer with revisions, while the pauses are as in an upload.
 	work, longWork, turn    time.Duration // For the work of a request, and for waiting until another one has ended.
 	fileTurn                time.Duration // For an upload or a download that waits. Until its body is read, nobody notices that its client has left.
 	agentSearch             time.Duration // For finding something for an agent, because other agents wait. The owner has the limit of notes.
 	stop                    time.Duration // For running requests when the server stops.
 	jsonSize, smallJSONSize int64
+	mediumJSONSize          int64
+	hugeJSONSize            int64
+	syncPage                int64  // For the revisions in one answer. One that is larger goes alone.
+	freeSpace               uint64 // With less on the disk, nothing is taken from devices, except for a short request that hides notes.
+	freeSpaceToHide         uint64 // For such a request.
 	headerSize              int
 	largeNote               int64
 	multipartSize           int64 // For what is around the file in an upload.
@@ -106,6 +114,10 @@ var usualLimits = limits{
 	agentSearch: 5 * time.Second,
 	stop:        10 * time.Second, jsonSize: 11 << 20, smallJSONSize: 16 << 10, headerSize: 32 << 10,
 	largeNote: 1 << 20, multipartSize: 64 << 10,
+	// JSON writes a control character with 6 bytes, so the largest note can need 66 MB.
+	transfer: 10 * time.Minute, mediumJSONSize: 1 << 20, hugeJSONSize: 68 << 20, syncPage: 4 << 20,
+	// Room for the largest step of one note, which is 200 MB, in the write-ahead log and in the file, and for the search.
+	freeSpace: 1 << 30, freeSpaceToHide: 100 << 20,
 }
 
 // ownSearches is how many searches of the owner run at the same time, so that a slow one does not keep the others waiting.
@@ -135,6 +147,7 @@ func start(ctx context.Context, options Options, limits limits) (started *Server
 		secrets:          newAttempts(allowance{20, 10 * time.Second}, allowance{200, time.Second}),
 		checkingPassword: turns.New(1), checkingNotes: turns.New(1), largeNotes: turns.NewQueue(1), searches: turns.NewQueue(ownSearches),
 		agentCalls: turns.NewByAgent(agentRequests), agentFiles: turns.NewByAgent(agentRequests),
+		deviceCalls: turns.NewByAgent(deviceRequests), transfers: turns.New(revisionTransfers),
 	}
 	if s.mux, err = s.newMux(routes); err != nil {
 		return nil, err

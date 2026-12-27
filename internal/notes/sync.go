@@ -23,8 +23,8 @@ import (
 //
 // To send a note: D RevisionsAfter and S Receive for each part, S Accept, then D Confirm, or D SetSendProblem.
 //
-// S Changes, S RevisionsAfter and S Accept get the proof that D SyncState has at that moment. They are the calls whose answer lets
-// the device confirm or forget something, and a server that was restored since must not give one.
+// S Changes, S RevisionsAfter, S Receive and S Accept get the proof that D SyncState has at that moment. A server that
+// was restored since must not let the device confirm or forget something, nor take revisions that it cannot use.
 //
 // A device needs one lock for its database during a whole round, also against other programs. Otherwise one round can find out that
 // the server was restored and compare everything, while the other one still confirms what it received before, and that note would
@@ -32,7 +32,7 @@ import (
 //
 // Every call can be repeated, and a round can stop after any of them. ErrUnknownPosition, and ErrMissingParent from S, lead to
 // D CompareAll and a new round. After ErrOutdated the note is pulled again, so before the pull it means nothing. After
-// ErrChangedMeanwhile the note waits for the next round. No error of one note may stop the others.
+// ErrChangedMeanwhile and ErrWaitingFull the note waits for the next round. No error of one note may stop the others.
 //
 // A server can be hostile too. The device must stop when a part brings no new revision, and after a number of pages that it chooses.
 
@@ -46,6 +46,8 @@ var (
 	ErrOutdated = errors.New("the note has changed on the server")
 	// ErrBadChanges means that a list of changes cannot come from a server that works.
 	ErrBadChanges = errors.New("not a valid list of changes")
+	// ErrWaitingFull means that the revisions of other notes take the place where revisions wait. Later there can be room again.
+	ErrWaitingFull = errors.New("too much of other notes waits here")
 	// ErrBadRevision means that a revision from elsewhere breaks a rule, so it is not stored.
 	ErrBadRevision = errors.New("not a valid revision")
 )
@@ -175,10 +177,10 @@ func (r revision) shared() SharedRevision {
 
 // size is about how many bytes the revision takes.
 func (r SharedRevision) size() int64 {
-	const otherFields = 500
+	const otherFields, eachAlias = 500, 16
 	size := otherFields + len(r.Content.Title) + len(r.Content.Body) + len(r.Content.Properties.String())
 	for _, alias := range r.Content.Aliases {
-		size += len(alias)
+		size += eachAlias + len(alias)
 	}
 	return int64(size)
 }
@@ -188,18 +190,23 @@ type RevisionPart struct {
 	// Head is the current revision of the note. It can change from one part to the next, and the one of the last part counts.
 	Head      string
 	Revisions []SharedRevision
-	More      bool
+	// Size is about how many bytes the revisions take.
+	Size int64
+	More bool
 	// Newest is the latest change of all. It proves later that the server was not put back to before this answer: that it still
 	// has Head, or that the note was gone.
 	Newest Position
 }
 
+// MaxPartRevisions is how many revisions a part has at most, however short they are. A server takes as many in one request.
+const MaxPartRevisions = 1000
+
 // mostKnown is how many known revisions count. More would only save some repetition.
 const mostKnown = 100
 
 // RevisionsAfter returns what the other side lacks to have the current revision of a note. have names revisions that it has with
-// everything before them. Unknown ones do not matter. after is the last revision of the part before, or empty. A part ends when
-// it is larger than size in bytes, so that it always has one revision more.
+// everything before them. Unknown ones do not matter. after is the last revision of the part before, or empty. A part has at most size
+// bytes and MaxPartRevisions, but always one revision, however large.
 //
 // proof is as for Changes, and zero when a device reads its own revisions. If it is not known here, the error is ErrUnknownPosition:
 // a server restored from the wrong backup would otherwise say that a note is gone. If there is no such note, the error is ErrNotFound,
@@ -222,22 +229,23 @@ func (n *Notebook) RevisionsAfter(ctx context.Context, viewer Viewer, noteID str
 		}
 		err := s.queryRow(`SELECT revision_id FROM notes WHERE id = ?`, noteID).Scan(&part.Head)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("note %s: %w", noteID, ErrNotFound)
+			return fmt.Errorf("note %s: %w", Shorten(noteID), ErrNotFound)
 		}
 		if err != nil {
 			return err
 		}
 		return s.eachRow(func(row scanner) (goOn bool, err error) {
-			if part.More = size < 0; part.More {
-				return false, nil
-			}
 			found, err := scanRevision(row)
 			if err != nil {
 				return false, err
 			}
 			shared := found.shared()
+			isFull := len(part.Revisions) == MaxPartRevisions || part.Size+shared.size() > size
+			if part.More = len(part.Revisions) > 0 && isFull; part.More {
+				return false, nil
+			}
 			part.Revisions = append(part.Revisions, shared)
-			size -= shared.size()
+			part.Size += shared.size()
 			return true, nil
 		}, `WITH RECURSIVE known(id) AS (
 				SELECT id FROM revisions WHERE note_id = ?1 AND id IN (SELECT value FROM json_each(?2))
@@ -395,8 +403,15 @@ func (n *Notebook) Wanted(ctx context.Context, viewer Viewer, after int64, limit
 // any longer.
 //
 // proof is Newest of the answer that said ErrNotFound. Without it, a server restored since could have the note again, and the device
-// would never notice. For any other problem it does not count. Only the owner may use it.
+// would never notice. So ErrNotFound without a valid one changes nothing and returns ErrBadChanges: the answer may not even be from the
+// server. For any other problem it does not count. Only the owner may use it.
 func (n *Notebook) SetProblem(ctx context.Context, viewer Viewer, wanted WantedNote, problem error, proof Position) error {
+	if err := viewer.require(owner); err != nil {
+		return err
+	}
+	if errors.Is(problem, ErrNotFound) && (proof == Position{} || !proof.isValid()) {
+		return fmt.Errorf("%w: note %s is said to be gone, but without the newest change of the server", ErrBadChanges, wanted.NoteID)
+	}
 	return n.write(ctx, viewer, owner, func(s *session) error {
 		if err := s.execute(`DELETE FROM waiting_revisions WHERE sender = ? AND note_id = ?`, fromServer, wanted.NoteID); err != nil {
 			return err

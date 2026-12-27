@@ -31,7 +31,7 @@ func (p *program) deviceAddCommand() *cobra.Command {
 			if err != nil {
 				return result{}, err
 			}
-			text := fmt.Sprintf("Pairing code for the server at %s:\n  %s\nIt works once and for %d minutes, until %s, or until the server is started again. A code from before no longer works. "+
+			text := fmt.Sprintf("Pairing code for the server at %s:\n  %s\nIt works once and for %d minutes, until %s. Starting the server again, changing or removing the password, or ending every login also ends it. A code from before no longer works. "+
 				"Whoever has it can read all your notes, so do not send it to anyone\n",
 				code.Address, code, access.PairingCodeLifetime/time.Minute, localTime(expires))
 			if strings.HasPrefix(code.Address, "http://") {
@@ -72,7 +72,7 @@ func deviceState(device access.Device) string {
 }
 
 func (p *program) deviceRemoveCommand() *cobra.Command {
-	return forOwner(p.notesCommand("remove NAME-OR-ID", "End the access of a device for good. The notes that are on it stay there",
+	return forOwner(p.notesCommand("remove NAME-OR-ID", "End the access of a device for good. The notes that are on it stay there. If the text is the id of one device and the name of another, the id counts",
 		func(ctx context.Context, v *vault, arguments []string) (result, error) {
 			devices, err := v.entrance().Devices(ctx, v.viewer)
 			if err != nil {

@@ -27,7 +27,7 @@ func TestPairingCodeAsText(t *testing.T) {
 	a := newAccess(t)
 	for given, want := range map[string]string{
 		"https://Notes.Example.org/": "https://notes.example.org", "https://notes.example.org:8443": "https://notes.example.org:8443",
-		"http://127.0.0.1:7979": "http://127.0.0.1:7979", "http://localhost:7979": "http://localhost:7979", "http://[::1]:7979": "http://[::1]:7979",
+		"https://notes.example.org:1": "https://notes.example.org:1", "https://notes.example.org:65535": "https://notes.example.org:65535", "http://127.0.0.1:7979": "http://127.0.0.1:7979", "http://localhost:7979": "http://localhost:7979", "http://[::1]:7979": "http://[::1]:7979",
 	} {
 		code, _, err := a.ReplacePairingCode(t.Context(), notes.Owner(), given)
 		if err != nil {
@@ -63,7 +63,7 @@ func TestUnsafeAddressesInPairingCodes(t *testing.T) {
 		"https://notes.example.org?", "https://notes.example.org?a=b", "https://notes.example.org#", "https://nötes.example.org", "https://notes.example.org\n", "https://notes example.org",
 		"https://n%D0%BEtes.example.org", "https://notes.example.org%E2%81%84.evil.example", "https://notes.example.org%E2%80%AEevil.example", "https://notes.example.org%2F.evil.example",
 		"http://localho%C5%BFt:7979", "http://localho\u017ft:7979", "https://\u212anoten.example.org", "https://notes.example.org\\.evil.example", "https://notes.example.org,evil.example",
-		"https://notes.example.org:", "https://notes.example.org:x", "https://[::1", "https://[::1%25eth0]", "https://[1.2.3.4]", "https://[:::]", "https:notes.example.org", "https:///notes.example.org"} {
+		"https://notes.example.org:", "https://notes.example.org:x", "https://notes.example.org:0", "https://notes.example.org:65536", "https://notes.example.org:99999", "https://my_notes.example.org", "https://[::1", "https://[::1%25eth0]", "https://[1.2.3.4]", "https://[:::]", "https:notes.example.org", "https:///notes.example.org"} {
 		_, _, err := a.ReplacePairingCode(t.Context(), notes.Owner(), address)
 		requireError(t, "make a code for "+address, err, ErrBadAddress)
 		if address == "" { // Without an address, the text is too short.
@@ -71,6 +71,15 @@ func TestUnsafeAddressesInPairingCodes(t *testing.T) {
 		}
 		_, err = ReadPairingCode(PairingCode{address, pairingPrefix + newSecret()}.String())
 		requireError(t, "read a code for "+address, err, ErrBadAddress)
+	}
+}
+
+// The form with xn-- is no help for a sign that is not a letter.
+func TestWhyAnAddressIsRefused(t *testing.T) {
+	for address, part := range map[string]string{"https://my_notes.example.org": "the sign _", "https://nötes.example.org": "xn--", "https://notes.example.org:0": "1 to 65535"} {
+		if _, err := serverAddress(address); err == nil || !strings.Contains(err.Error(), part) || part != "xn--" && strings.Contains(err.Error(), "xn--") {
+			t.Errorf("%s: %v", address, err)
+		}
 	}
 }
 

@@ -170,7 +170,7 @@ func (w *syncWorld) sendAll(device *syncPlace, hiding bool) (isSent, mustCompare
 				return false, true, w.compareAll(device)
 			case errors.Is(err, ErrOutdated), errors.Is(err, ErrChangedMeanwhile):
 				isSent = false
-			case errors.Is(err, ErrBadRevision), errors.Is(err, ErrTooLong):
+			case errors.Is(err, ErrBadRevision), errors.Is(err, ErrTooLong), errors.Is(err, ErrWaitingFull):
 				if err := w.call(func(ctx context.Context) error { return device.SetSendProblem(ctx, Owner(), note.NoteID, err) }); err != nil {
 					return false, false, err
 				}
@@ -273,24 +273,35 @@ func (w *syncWorld) move(from, to *syncPlace, sender, noteID string, have []stri
 	return last.Head, err
 }
 
+func proofOf(ctx context.Context, device *syncPlace) (Position, error) {
+	state, err := device.SyncState(ctx, Owner())
+	return state.Proof, err
+}
+
 // moveParts sends what one side has after the revisions that the other knows, and returns the last part, also with an error.
 func (w *syncWorld) moveParts(from, to *syncPlace, sender, noteID string, have []string, after string) (part RevisionPart, err error) {
 	for {
 		err := w.call(func(ctx context.Context) (err error) {
-			var state SyncState
+			var proof Position
 			if from == w.server {
-				if state, err = to.SyncState(ctx, Owner()); err != nil {
+				if proof, err = proofOf(ctx, to); err != nil {
 					return err
 				}
 			}
-			part, err = from.RevisionsAfter(ctx, Owner(), noteID, have, after, state.Proof, w.partSize)
+			part, err = from.RevisionsAfter(ctx, Owner(), noteID, have, after, proof, w.partSize)
 			return err
 		})
 		if err != nil {
 			return part, err
 		}
-		err = w.call(func(ctx context.Context) error {
-			problems, err := to.Receive(ctx, Owner(), sender, part.Revisions)
+		err = w.call(func(ctx context.Context) (err error) {
+			var proof Position
+			if to == w.server {
+				if proof, err = proofOf(ctx, from); err != nil {
+					return err
+				}
+			}
+			problems, err := to.Receive(ctx, Owner(), sender, part.Revisions, proof)
 			if err == nil && len(problems) > 0 {
 				return problems[0].Err
 			}

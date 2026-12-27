@@ -15,27 +15,69 @@ import (
 
 const maxPageSize = 200
 
-// oneAtATime does the work alone if it is about a large note, because each one needs much memory.
+// oneAtATime does the work alone if it is about a large note, because each one needs much memory. Whoever had to wait is admitted again.
 func (q *request) oneAtATime(size int64, work func() error) error {
 	if size <= q.server.limits.largeNote || q.hasTurn {
 		return work()
 	}
-	done, err := q.server.largeNotes.Take(q.Context(), q.visitor.token.Name, q.server.limits.turn)
+	done, err := q.server.largeNotes.Take(q.Context(), q.visitor.turnName(), q.server.limits.turn)
 	if err != nil {
 		return err
 	}
+	defer done()
+	if q.route.who != anyone {
+		if err := q.admit(); err != nil { // The token can have been revoked while the request waited, or the device removed.
+			return err
+		}
+	}
 	q.hasTurn = true
-	defer func() {
-		q.hasTurn = false
-		done()
-	}()
+	defer func() { q.hasTurn = false }()
 	return work()
+}
+
+const (
+	// mostValues is for a JSON body that holds a note. Properties of 1 MB can have 700,000.
+	mostValues = 750_000
+	// mostSyncValues is lower, because the largest values are revisions. 4 MB of them have fewer than 300,000, see SharedRevision.size.
+	mostSyncValues = 400_000
+	// sizeOfValue is about how many bytes of memory a value in a JSON body needs, however short it is.
+	sizeOfValue = 100
+)
+
+// receiveObject reads the JSON body of a request. All such bodies come this way, and none is read before its shape is checked. weight is
+// about how much memory the body needs. parse needs several times that, so it belongs in oneAtATime. It works once.
+//
+// The most memory that a body of B bytes needs at one moment: B for itself, 3 B for the copy that the JSON reader makes and enlarges, B for
+// all texts that come out, and 600 bytes for each value, which is a whole revision at worst. With 68 MB and 400,000 values that is about
+// 600 MB, and what Go has not cleared away yet comes on top. After parse, only what came out is left. What an answer or a message
+// repeats is short, because CheckShape refuses every other long text.
+func receiveObject[Body any](q *request, limit bodySize) (weight int64, parse func() (Body, error), err error) {
+	text, err := q.readBody(q.server.limits.of(limit))
+	if err != nil {
+		return 0, nil, err
+	}
+	most := mostValues
+	if q.route.who == device {
+		most = mostSyncValues
+	}
+	count, err := exchange.CheckShape[Body](text, most)
+	if err != nil {
+		return 0, nil, err
+	}
+	return int64(max(len(text), count*sizeOfValue)), func() (Body, error) {
+		body, err := exchange.Parse[Body](text)
+		text = nil // The work that follows needs the memory.
+		if err != nil {
+			err = failed(exchange.KindInvalid, "the body cannot be read: %w", err)
+		}
+		return body, err
+	}, nil
 }
 
 // inTurn is for calls that read more than one note or revision. The turn ends before the answer is sent, however slowly it is read.
 func inTurn(call func(*request) (any, error)) func(*request) (any, error) {
 	return func(q *request) (any, error) {
-		done, err := q.server.searches.Take(q.Context(), q.visitor.token.Name, q.server.limits.turn)
+		done, err := q.server.searches.Take(q.Context(), q.visitor.turnName(), q.server.limits.turn)
 		if err != nil {
 			return nil, err
 		}
@@ -231,6 +273,10 @@ type appendRequest struct {
 	Body *string `json:"body"`
 }
 
+func (appendRequest) LongFields() exchange.LongFields {
+	return exchange.LongFields{Level: 1, Most: map[string]int{"body": notes.MaxBodySize}}
+}
+
 func appendToNote(q *request, body appendRequest) (any, error) {
 	if body.Body == nil {
 		return nil, failed(exchange.KindUsage, `"body" is needed: the text to add`)
@@ -420,6 +466,10 @@ func listInbox(q *request) (any, error) {
 
 type inboxRequest struct {
 	Text string `json:"text"`
+}
+
+func (inboxRequest) LongFields() exchange.LongFields {
+	return exchange.LongFields{Level: 1, Most: map[string]int{"text": notes.MaxBodySize}}
 }
 
 func addToInbox(q *request, body inboxRequest) (any, error) {
