@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vcoeur/knoten/internal/access"
 	"github.com/vcoeur/knoten/internal/exchange"
 )
 
@@ -49,15 +50,10 @@ func readSite(listen, publicURL string) (place, error) {
 	if !isWhole || public.Scheme != "https" && public.Scheme != "http" {
 		return place{}, fmt.Errorf("%w: --public-url must be a scheme and a name without a path, such as https://notes.example.org", exchange.ErrBadOptions)
 	}
-	if public.Scheme == "http" && !(isForThisComputer && isLoopbackName(public.Hostname())) {
+	if public.Scheme == "http" && !(isForThisComputer && access.IsLoopbackName(public.Hostname())) {
 		return place{}, fmt.Errorf("%w: --public-url must start with https://, except for a server that only this computer can reach", exchange.ErrBadOptions)
 	}
 	return place{address, public}, nil
-}
-
-func isLoopbackName(name string) bool {
-	address, err := netip.ParseAddr(name)
-	return strings.EqualFold(name, "localhost") || err == nil && address.IsLoopback()
 }
 
 // at completes the site with the port on which the server listens.

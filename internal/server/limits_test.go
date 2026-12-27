@@ -389,6 +389,22 @@ func TestFilesDoNotWaitForLong(t *testing.T) {
 	}
 }
 
+// The time to send starts when the answer does, not when the request came.
+func TestHeadOfAFileAfterALongWait(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.send = 200 * time.Millisecond })
+	helper := r.token("helper", notes.WriteAccess)
+	body, mediaType := form("file", "a.txt", "", "content")
+	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK).text("hash")
+	done := takeAll(t, r.agentFiles, "helper")
+	time.AfterFunc(3*r.limits.send, done)
+	// The client of the other tests would hide a cut connection, because it sends such a request again.
+	connection := r.connect(r.head("HEAD /api/v1/attachments/"+hash+"/content", helper) + "\r\n")
+	head, err := http.ReadResponse(bufio.NewReader(connection), &http.Request{Method: http.MethodHead})
+	if err != nil || head.StatusCode != http.StatusOK || head.ContentLength != int64(len("content")) {
+		t.Errorf("got %+v, %v", head, err)
+	}
+}
+
 func TestStalledUploadsDoNotBlockTheirToken(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.uploadPause, s.limits.turn = time.Second, 50*time.Millisecond })
 	helper := r.token("helper", notes.WriteAccess)

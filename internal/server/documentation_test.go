@@ -25,10 +25,10 @@ var (
 	otherStatus  = regexp.MustCompile("Answers `(\\d+)`")
 	exampleBlock = regexp.MustCompile("(?s)```http\n(.*?)\n```(?:\n+```(json|html)\n(.*?)\n```)?")
 	// What differs each time: ids, revisions, dates and tokens.
-	randomParts = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|knoten_[A-Z2-7]{52}|\b[A-Z2-7]{26}\b|\b[0-9A-Z]{26}\b|\d{4}-\d\d-\d\d(T[\d:.]+Z| \d{4})?`)
+	randomParts = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|knoten_pair_[A-Z2-7]+|knoten_(device_)?[A-Z2-7]{52}|\b[0-9a-f]{32}\b|\b[A-Z2-7]{26}\b|\b[0-9A-Z]{26}\b|\d{4}-\d\d-\d\d(T[\d:.]+Z| \d{4})?`)
 )
 
-var levelNames = map[level]string{anyone: "nobody", reader: "read", appender: "append", writer: "write", owner: "owner"}
+var levelNames = map[level]string{anyone: "nobody", reader: "read", appender: "append", writer: "write", owner: "owner", device: "device"}
 
 // callSections returns what api.md says about each call, by method and path.
 func callSections(t *testing.T) (sections map[string]string, all string) {
@@ -101,6 +101,7 @@ func requireExample(t *testing.T, name, section string, key store.Key) {
 	for _, line := range head[1:] {
 		headers = append(headers, header(line))
 	}
+	body = strings.ReplaceAll(body, "$PAIRING", r.pairingSecret()) // Not earlier: logging in with a link ends the codes from before.
 	wanted := http.StatusOK
 	if other := otherStatus.FindStringSubmatch(section); other != nil {
 		wanted, _ = strconv.Atoi(other[1])
@@ -147,6 +148,7 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		t.Fatal(err)
 	}
 	r.token("helper", notes.WriteAccess)
+	laptop := strings.TrimPrefix(string(r.device("laptop")), string(bearer("")))
 	if err := r.Access.SetPassword(t.Context(), notes.Owner(), ownerPassword); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +158,7 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		t.Fatal(err)
 	}
 	return r, strings.NewReplacer("$NOTE", tree.ID, "$REVISION", tree.RevisionID, "$EARLIER", first.RevisionID, "$TRASHED", old.ID, "$HASH", file.Hash,
-		"$SESSION", sessions[0].ID, "$CODE", "code", "$PASSWORD", ownerPassword)
+		"$SESSION", sessions[0].ID, "$CODE", "code", "$LAPTOP", r.devices()[0].ID, "$DEVICE_TOKEN", laptop, "$PASSWORD", ownerPassword)
 }
 
 func matchesRoute(name, method, path string) bool {

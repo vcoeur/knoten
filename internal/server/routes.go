@@ -37,6 +37,8 @@ var routes = []route{
 	{method: get, path: "/login", who: anyone, query: []string{"code"}, run: logInByLink},
 	withBody(post, "/api/v1/login", anyone, small, logInByPassword),
 
+	withBody(post, "/api/v1/pair", anyone, small, pairDevice),
+
 	{method: get, path: "/api/v1/me", who: reader, run: reply(tellCaller)},
 	{method: get, path: "/api/v1/limits", who: reader, run: reply(tellLimits)},
 
@@ -78,8 +80,13 @@ var routes = []route{
 	{method: get, path: "/api/v1/tokens", who: owner, query: pageParameters, run: reply(listTokens)},
 	withBody(post, "/api/v1/tokens", owner, small, createToken),
 	withBody(post, "/api/v1/tokens/revoke", owner, small, revokeToken),
+	{method: get, path: "/api/v1/devices", who: owner, query: pageParameters, run: reply(listDevices)},
+	withBody(post, "/api/v1/devices/code", owner, small, makePairingCode),
+	{method: remove, path: "/api/v1/devices/{device}", who: owner, run: reply(removeDevice)},
 	{method: get, path: "/api/v1/status", who: owner, run: reply(showStatus)},
 	{method: get, path: "/api/v1/check", who: owner, isLong: true, run: reply(checkNotes)},
+
+	{method: get, path: "/api/v1/sync", who: device, run: reply(describeSync)},
 }
 
 // reply sends what a call returns as JSON.

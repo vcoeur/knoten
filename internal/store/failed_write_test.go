@@ -4,11 +4,14 @@ package store
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // limitFileSize makes the system refuse to extend any file beyond a size, which acts like a full disk.
@@ -26,17 +29,35 @@ func limitFileSize(t *testing.T, size uint64) {
 
 const unlimited = ^uint64(0)
 
-// allowLimits makes a refused write an error instead of the end of the process, and removes the limit after the test.
-func allowLimits(t *testing.T) {
-	signal.Ignore(syscall.SIGXFSZ)
-	t.Cleanup(func() {
-		limitFileSize(t, unlimited)
-		signal.Reset(syscall.SIGXFSZ)
-	})
+const limitedVariable = "KNOTEN_STORE_TEST_LIMITED"
+
+// inLimitedProcess runs the calling test again in a process of its own, and is true only there. A limit holds for a whole
+// process, and would also stop the files that the test program writes for go test, such as its log for the test cache.
+func inLimitedProcess(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(limitedVariable) != "" {
+		signal.Ignore(syscall.SIGXFSZ) // A refused write is then an error instead of the end of the process.
+		return true
+	}
+	arguments := []string{"-test.run=^" + t.Name() + "$", "-test.v"}
+	if deadline, exists := t.Deadline(); exists {
+		// The child stops first, so that it can show where it hangs.
+		arguments = append(arguments, fmt.Sprintf("-test.timeout=%s", time.Until(deadline)*9/10))
+	}
+	command := exec.Command(os.Args[0], arguments...)
+	command.Env = append(os.Environ(), limitedVariable+"=1")
+	output, err := command.CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "--- PASS: "+t.Name()+" ") {
+		t.Fatalf("the test did not pass in its own process (%v):\n%s", err, output)
+	}
+	t.Logf("in its own process:\n%s", output)
+	return false
 }
 
 func TestFailedWritesLoseNothingConfirmed(t *testing.T) {
-	allowLimits(t)
+	if !inLimitedProcess(t) {
+		return
+	}
 
 	folder, key := t.TempDir(), GenerateKey()
 	path := filepath.Join(folder, "notes.db")
@@ -82,7 +103,9 @@ func TestFailedWritesLoseNothingConfirmed(t *testing.T) {
 // When the WAL fits on the disk but the file cannot grow, SQLite keeps the changes in the WAL and reports nothing, because
 // they are saved. The file is then half old and half new. Every later start must still find everything.
 func TestDatabaseOpensAfterItsFileCouldNotGrow(t *testing.T) {
-	allowLimits(t)
+	if !inLimitedProcess(t) {
+		return
+	}
 	for _, withMigration := range []bool{true, false} {
 		t.Run(fmt.Sprintf("migration %t", withMigration), func(t *testing.T) {
 			bothKinds(t, func(t *testing.T, key Key) {
@@ -139,7 +162,9 @@ func TestDatabaseOpensAfterItsFileCouldNotGrow(t *testing.T) {
 
 // A restore that the disk has no room for fails before it touches the current database.
 func TestRestoreWithoutRoomKeepsTheCurrentDatabase(t *testing.T) {
-	allowLimits(t)
+	if !inLimitedProcess(t) {
+		return
+	}
 	fromOlderVersion := func(t *testing.T, path string, key Key) {
 		old := createBeforeSync(t, path, key)
 		fillDatabase(t, old, 100)

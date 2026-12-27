@@ -6,11 +6,12 @@
 
 - **An agent** sends its token with each request: `Authorization: Bearer knoten_…`. `knoten token create NAME --access read` makes one. A token in an address is refused.
 - **The owner** has a session cookie from the login. A change with the cookie also needs the header `Origin` or `Sec-Fetch-Site`, which browsers send by themselves.
-- If a request has both, only the token counts.
+- **A device of the owner** sends its own token in the same way: `Authorization: Bearer knoten_device_…`. It gets the token once, for a pairing code: see [Devices](#devices).
+- If a request has a token and a cookie, only the token counts.
 - `Host` must be the name of the server. Changes that come from other web sites are refused. Reading is not, but browsers send no cookie with such a request, or do not show the answer to the other site.
 - A body is JSON with `Content-Type: application/json`, except for an uploaded file. An unknown field and an unknown parameter are errors.
 
-Each call says what it needs: **nobody** (no login), **read**, **append**, **write** or **owner**. Each one includes those before it. No token is ever the owner. A hidden note does not exist for an agent, and the answers never tell that there is one.
+Each call says what it needs: **nobody** (no login), **read**, **append**, **write** or **owner**. Each one includes those before it. **device** stands apart: only the token of a device opens these calls, not even the owner's login, and it opens nothing else. No token is ever the owner. A hidden note does not exist for an agent, and the answers never tell that there is one.
 
 ## Answers
 
@@ -31,17 +32,17 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 | Status | `error` | Meaning |
 |---|---|---|
 | 400 | `usage` | The request is wrong: an address, a parameter, a header or a missing field |
-| 400 | `invalid` | A title, a kind, a text, properties, a file name or a token cannot be used |
+| 400 | `invalid` | A title, a kind, a text, properties, a file name, a token or the name of a device cannot be used |
 | 401 | `unauthorized` | A login or a token is needed, or the one given is not accepted |
 | 403 | `forbidden` | The token does not allow that, or the request comes from another web site |
-| 404 | `not_found` | There is no such note, revision, attachment, session, token or call |
+| 404 | `not_found` | There is no such note, revision, attachment, session, token, device or call |
 | 409 | `conflict` | The note has changed since `from` |
 | 409 | `title_taken` | Another note has this title: `taken_by` is its id |
 | 409 | `in_trash` | The note must be restored first |
 | 409 | `not_in_trash` | Only a note in the trash can be restored or purged |
-| 409 | `exists` | A token has or had this name |
+| 409 | `exists` | A token has or had this name, or another device has it |
 | 413 | `over_limit` | A note, a name, a request or a file is too large |
-| 429 | `too_many_attempts` | Too many wrong passwords or tokens. Wait for the seconds in `Retry-After` |
+| 429 | `too_many_attempts` | Too many wrong passwords, tokens or codes. Wait for the seconds in `Retry-After` |
 | 500 | `damaged` | The database or an attachment is damaged. The owner can run `knoten check` |
 | 500 | `system` | Anything else |
 | 503 | `in_use` | Another program or request holds what this one needs. Try again in a moment |
@@ -53,7 +54,7 @@ A request with too large headers gets 431 without JSON.
 
 ## Calls
 
-In the examples, `$NOTE` stands for the id of a note, `$REVISION` for its revision, `$EARLIER` for an earlier one, `$TRASHED` for the id of a note in the trash, `$HASH` for the hash of an attachment and `$SESSION` for the id of a session. Headers for the login are left out.
+In the examples, `$NOTE` stands for the id of a note, `$REVISION` for its revision, `$EARLIER` for an earlier one, `$TRASHED` for the id of a note in the trash, `$HASH` for the hash of an attachment, `$SESSION` for the id of a session, `$LAPTOP` for the id of a device, `$DEVICE_TOKEN` for its token and `$PAIRING` for the secret of a pairing code. Headers for the login are left out.
 
 ## Without a login
 
@@ -121,6 +122,30 @@ Content-Type: application/json
   "created": "2026-12-26T05:40:37.995Z",
   "expires": "2027-01-02T05:40:37.995Z",
   "current": true
+}
+```
+
+### `POST /api/v1/pair`
+
+Needs: **nobody**
+
+Makes a device for a pairing code. `secret` is the start of the code, not all of it: see [Devices](#devices). `name` has 1 to 60 bytes on one line, without control characters or invisible ones, and in the Unicode form NFC. `token` is only shown in this answer. `server_id` tells this database from every other one, also after a backup was restored: a device should stop if it ever changes.
+
+A code works once. If it is wrong, was used or is too old, the answer is the same `unauthorized`. After `invalid`, or `exists` for a name that another device has, the code still works.
+
+```http
+POST /api/v1/pair
+Content-Type: application/json
+
+{"secret": "$PAIRING", "name": "tablet"}
+```
+
+```json
+{
+  "id": "R5V2ZK3YQJ7M4XWC6TNA2HDPLE",
+  "name": "tablet",
+  "token": "knoten_device_EXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXA",
+  "server_id": "5f0c7a3e9b1d48264c8e0f7a2b6d9513"
 }
 ```
 
@@ -950,7 +975,7 @@ GET /api/v1/sessions?limit=1
 
 Needs: **owner**
 
-Ends every session, also this one.
+Ends every session, also this one, and every login link and pairing code that was not used yet. Tokens and devices go on working.
 
 ```http
 DELETE /api/v1/sessions
@@ -1046,5 +1071,109 @@ Content-Type: application/json
   "expires": null,
   "revoked": "2026-12-26T05:40:37.119Z",
   "last_used": null
+}
+```
+
+## Devices
+
+A device is a computer of the owner with a database of its own. It is paired once:
+
+1. The owner makes a pairing code, with the call below or with `knoten device add`, and copies it to the device.
+2. The device takes the code apart, and sends its secret and a name with `POST /api/v1/pair` to the address in the code.
+3. It keeps the token, its own `id` and the `server_id` of the answer.
+
+A pairing code is one text without spaces, in three parts:
+
+| Part | Content |
+|---|---|
+| The first 64 characters | The secret: `knoten_pair_` and 52 characters |
+| The rest without the last 8 | The address of the server, such as `https://notes.example.org`, in Base32 (RFC 4648) without `=` |
+| The last 8 | A checksum: the start of the SHA-256 of everything before it, in Base32 |
+
+The checksum only shows that a part is missing. Anyone can make a code, so a device must refuse every address except `https://`, or `http://` to its own computer, and should show the address before it sends anything. The name in it must be an IP address or have only the letters a to z, digits, dots and hyphens, as other letters could look like these. A name with other letters is written in its form that starts with `xn--`.
+
+The calls that move notes are not there yet.
+
+### `GET /api/v1/devices`
+
+Needs: **owner**
+
+The devices, also removed ones, without their token. `last_used` is only kept to the hour. `limit` (50, at most 200) and `offset` choose the page.
+
+```http
+GET /api/v1/devices
+```
+
+```json
+{
+  "data": [
+    {
+      "id": "R5V2ZK3YQJ7M4XWC6TNA2HDPLE",
+      "name": "laptop",
+      "created": "2026-12-27T05:40:34.971Z",
+      "removed": null,
+      "last_used": null
+    }
+  ],
+  "total": 1
+}
+```
+
+### `POST /api/v1/devices/code`
+
+Needs: **owner**
+
+Makes a pairing code with the address of this server. It works once and for 10 minutes, and is only shown in this answer. A code from before no longer works. Starting the server or ending every session ends it too.
+
+```http
+POST /api/v1/devices/code
+```
+
+```json
+{
+  "code": "knoten_pair_EXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXANB2HI4DTHIXS63TPORSXGLTFPBQW24DMMUXG64THABCDEFGH",
+  "expires": "2026-12-27T05:50:36.970Z"
+}
+```
+
+### `DELETE /api/v1/devices/{device}`
+
+Needs: **owner**
+
+Removes a device, by its `id`. Its next request is refused. The notes that are on it stay there. Its name can be used again.
+
+```http
+DELETE /api/v1/devices/$LAPTOP
+```
+
+```json
+{
+  "id": "R5V2ZK3YQJ7M4XWC6TNA2HDPLE",
+  "name": "laptop",
+  "created": "2026-12-27T05:40:34.971Z",
+  "removed": "2026-12-27T05:40:37.119Z",
+  "last_used": null
+}
+```
+
+## Sync
+
+### `GET /api/v1/sync`
+
+Needs: **device**
+
+What a device must know before it syncs: the version of these calls, the identity and the time of the server, and its own name there. If `protocol` or `server_id` is not what the device expects, it must not sync.
+
+```http
+GET /api/v1/sync
+Authorization: Bearer $DEVICE_TOKEN
+```
+
+```json
+{
+  "protocol": 1,
+  "server_id": "5f0c7a3e9b1d48264c8e0f7a2b6d9513",
+  "time": "2026-12-27T05:40:37.119Z",
+  "device": "laptop"
 }
 ```

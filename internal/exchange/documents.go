@@ -389,6 +389,45 @@ type CreatedToken struct {
 	Secret string `json:"token"`
 }
 
+// Device is a device of the owner, without its token.
+type Device struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Created  Moment  `json:"created"`
+	Removed  *Moment `json:"removed"`   // Nil if it may still sync.
+	LastUsed *Moment `json:"last_used"` // Nil if it was never used. Only kept to the hour.
+}
+
+// NewDevice describes a device.
+func NewDevice(device access.Device) Device {
+	return Device{device.ID, device.Name, Moment(device.Created), momentOrNil(device.Removed), momentOrNil(device.LastUsed)}
+}
+
+// PairingCode is a code with which one device can be paired, which is only shown once.
+type PairingCode struct {
+	Code    string `json:"code"`
+	Expires Moment `json:"expires"`
+}
+
+// PairedDevice is what a new device gets for its code. The token is only shown once.
+type PairedDevice struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Token    string `json:"token"`
+	ServerID string `json:"server_id"`
+}
+
+// SyncProtocol is the version of the calls for sync. A device and a server with different ones do not sync.
+const SyncProtocol = 1
+
+// SyncServer is what a device must know of the server before it syncs.
+type SyncServer struct {
+	Protocol int    `json:"protocol"`
+	ServerID string `json:"server_id"`
+	Time     Moment `json:"time"`
+	Device   string `json:"device"` // The name of the one who asks.
+}
+
 // Candidate is a note that the caller may have meant.
 type Candidate struct {
 	ID    string `json:"id"`

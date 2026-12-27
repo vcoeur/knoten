@@ -172,7 +172,7 @@ var steps = []step{
 		return n.Wanted(ctx, v, 0, MaxPageSize)
 	}},
 	{"SetProblem", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return nil, n.SetProblem(ctx, v, WantedNote{NoteID: e.hidden.ID}, ErrNotFound)
+		return nil, n.SetProblem(ctx, v, WantedNote{NoteID: e.hidden.ID}, ErrNotFound, Position{})
 	}},
 	{"SetSendProblem", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return nil, n.SetSendProblem(ctx, v, e.hidden.ID, ErrNotFound)

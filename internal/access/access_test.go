@@ -101,11 +101,14 @@ func TestAChangeOfThePasswordEndsLinks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		pairing := newPairingCode(t, a)
 		if err := change(); err != nil {
 			t.Fatal(err)
 		}
 		_, _, err = a.UseLink(ctx, code)
 		requireError(t, "a link from before: "+name, err, ErrDenied)
+		_, _, err = a.PairDevice(ctx, pairing.Secret, "laptop")
+		requireError(t, "a pairing code from before: "+name, err, ErrDenied)
 	}
 }
 
@@ -281,7 +284,7 @@ func TestTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ContainsToken("x/"+secret+"y") || ContainsToken("knoten_short") {
+	if !ContainsSecret("x/"+secret+"y") || ContainsSecret("knoten_short") {
 		t.Error("tokens are not recognised")
 	}
 	found, err := a.FindToken(ctx, secret)
@@ -304,14 +307,14 @@ func TestTokens(t *testing.T) {
 	_, _, err = a.CreateToken(ctx, owner, "other", notes.ReadAccess, start.Add(-time.Second))
 	requireError(t, "an end in the past", err, ErrBadToken)
 
-	if !a.NeedsUseRecorded(found) {
+	if !a.NeedsUseRecorded(found.LastUsed) {
 		t.Error("the first use is not recorded")
 	}
-	if err := a.RecordUse(ctx, found); err != nil {
+	if err := a.RecordUse(ctx, found.Name); err != nil {
 		t.Fatal(err)
 	}
 	found, err = a.FindToken(ctx, secret)
-	if err != nil || !found.LastUsed.Equal(a.thisHour()) || a.NeedsUseRecorded(found) {
+	if err != nil || !found.LastUsed.Equal(a.thisHour()) || a.NeedsUseRecorded(found.LastUsed) {
 		t.Errorf("got %+v, %v", found, err)
 	}
 	a.wait(time.Hour)
@@ -341,7 +344,6 @@ func TestTokens(t *testing.T) {
 	}
 }
 
-// A later version will have tokens for devices of the owner. This one must not take them for agents.
 func TestUnknownKindOfTokenOpensNothing(t *testing.T) {
 	a := newAccess(t)
 	_, secret, err := a.CreateToken(t.Context(), notes.Owner(), "device", notes.WriteAccess, time.Time{})
@@ -371,7 +373,10 @@ func TestOnlyTheOwnerManagesAccess(t *testing.T) {
 		_, sessionsErr := a.Sessions(ctx, viewer)
 		_, _, linkErr := a.ReplaceLink(ctx, viewer)
 		_, removeErr := a.RemovePassword(ctx, viewer)
-		for position, err := range []error{createErr, listErr, revokeErr, sessionsErr, linkErr, removeErr, a.SetPassword(ctx, viewer, goodPassword),
+		_, _, codeErr := a.ReplacePairingCode(ctx, viewer, "https://notes.example.org")
+		_, devicesErr := a.Devices(ctx, viewer)
+		_, removeDeviceErr := a.RemoveDevice(ctx, viewer, "x")
+		for position, err := range []error{codeErr, devicesErr, removeDeviceErr, createErr, listErr, revokeErr, sessionsErr, linkErr, removeErr, a.SetPassword(ctx, viewer, goodPassword),
 			a.EndSession(ctx, viewer, "x"), a.EndSessions(ctx, viewer), a.RemoveLinks(ctx, viewer)} {
 			if err == nil || !errors.Is(err, notes.ErrForbidden) && !errors.Is(err, notes.ErrNoViewer) {
 				t.Errorf("call %d: got %v", position, err)
@@ -390,7 +395,9 @@ func TestSecretsAreNotStored(t *testing.T) {
 	_, session, sessionErr := a.LogIn(ctx, goodPassword)
 	link, _, linkErr := a.ReplaceLink(ctx, owner)
 	_, token, tokenErr := a.CreateToken(ctx, owner, "helper", notes.ReadAccess, time.Time{})
-	if err := errors.Join(sessionErr, linkErr, tokenErr); err != nil {
+	_, device, deviceErr := a.PairDevice(ctx, newPairingCode(t, a).Secret, "laptop")
+	pairing := newPairingCode(t, a).Secret
+	if err := errors.Join(sessionErr, linkErr, tokenErr, deviceErr); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "copy.db")
@@ -404,7 +411,8 @@ func TestSecretsAreNotStored(t *testing.T) {
 	if !strings.Contains(string(content), "$argon2id$") {
 		t.Error("the copy does not hold the hash of the password, so this test proves nothing")
 	}
-	for name, secret := range map[string]string{"password": goodPassword, "session": session, "link": link, "token": strings.TrimPrefix(token, tokenPrefix)} {
+	for name, secret := range map[string]string{"password": goodPassword, "session": session, "link": link, "token": strings.TrimPrefix(token, tokenPrefix),
+		"device": strings.TrimPrefix(device, devicePrefix), "pairing code": strings.TrimPrefix(pairing, pairingPrefix)} {
 		if strings.Contains(string(content), secret) {
 			t.Errorf("the database holds the %s", name)
 		}

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/vcoeur/knoten/internal/access"
 )
 
 // served is a `knoten serve` that runs in a process of its own.
@@ -196,6 +198,87 @@ func TestTokenCommands(t *testing.T) {
 	if list := h.succeed("token", "list"); !strings.Contains(list, "REVOKED") || !strings.Contains(list, "last used") || !strings.Contains(list, "never used") {
 		t.Errorf("got %s", list)
 	}
+}
+
+// pair pairs a device without a server, and returns its token.
+func (h *home) pair(name string) string {
+	h.Helper()
+	code, err := access.ReadPairingCode(h.json("device", "add").text("code"))
+	if err != nil {
+		h.Fatal(err)
+	}
+	opened := h.openStore()
+	defer opened.Close()
+	_, token, err := access.New(opened, access.RecommendedCost).PairDevice(h.Context(), code.Secret, name)
+	if err != nil {
+		h.Fatal(err)
+	}
+	return token
+}
+
+func TestDeviceCommands(t *testing.T) {
+	h := newVault(t)
+	for _, address := range []string{"http://notes.example.org", "notes.example.org", "", "https://notes.example.org/knoten", "https://nötes.example.org"} {
+		h.requireFailure("usage", "device", "add", "--public-url", address)
+	}
+	h.requireFailure("usage", "device", "add", "laptop")
+	if text := h.succeed("device", "add"); !strings.Contains(text, "http://127.0.0.1:7979") || !strings.Contains(text, "Only this computer") {
+		t.Errorf("got %s", text)
+	}
+	if text := h.succeed("device", "add", "--public-url", "https://notes.example.org"); strings.Contains(text, "Only this computer") {
+		t.Errorf("got %s", text)
+	}
+	s := h.serve()
+	code, err := access.ReadPairingCode(h.json("device", "add", "--public-url", s.start.text("url")).text("code"))
+	if err != nil || code.Address != s.start.text("url") {
+		t.Fatalf("the address is %q, %v", code.Address, err)
+	}
+	var paired struct{ Token string }
+	answer := s.require(http.StatusOK, `"name":"laptop"`, "POST", "/api/v1/pair", `{"secret":"`+code.Secret+`","name":"laptop"}`, "")
+	if err := json.Unmarshal([]byte(answer), &paired); err != nil {
+		t.Fatal(err)
+	}
+	login := "Authorization: Bearer " + paired.Token
+	s.require(http.StatusOK, `"device":"laptop"`, "GET", "/api/v1/sync", "", login)
+	h.succeed("device", "remove", "laptop")
+	s.require(http.StatusUnauthorized, "", "GET", "/api/v1/sync", "", login)
+	s.stop()
+	h.requireFailure("not_found", "device", "remove", "laptop")
+	h.pair("laptop")
+	list := h.succeed("device", "list")
+	for _, part := range []string{"REMOVED", "last used", "never used"} {
+		if !strings.Contains(list, part) {
+			t.Errorf("%q is not in\n%s", part, list)
+		}
+	}
+	for _, text := range []string{list, h.run("device", "list", "--json").output, s.log.String()} {
+		if strings.Contains(text, "knoten_") {
+			t.Errorf("a secret is shown:\n%s", text)
+		}
+	}
+	h.json("device", "list").require("total", "2")
+}
+
+// A name can be the id of another device. The id then decides, so that it always means the same device.
+func TestRemovingADeviceByID(t *testing.T) {
+	h := newVault(t)
+	h.pair("laptop")
+	laptop := h.json("device", "list").text("data.0.id")
+	h.pair(laptop)
+	requireRemoved := func(argument, id, name string) {
+		t.Helper()
+		removed := h.json("device", "remove", argument)
+		removed.require("id", id)
+		removed.require("name", name)
+	}
+	other := h.json("device", "list").text("data.0.id")
+	if other == laptop {
+		other = h.json("device", "list").text("data.1.id")
+	}
+	requireRemoved(laptop, laptop, "laptop")
+	requireRemoved(laptop, laptop, "laptop")
+	requireRemoved(other, other, laptop)
+	h.requireFailure("not_found", "device", "remove", "laptop")
 }
 
 // The server and commands change the notes at the same time, and nothing is lost.

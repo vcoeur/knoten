@@ -124,12 +124,20 @@ func (s *session) requireKnown(position Position) error {
 	return err
 }
 
-// numberChange gives the latest change of a note, by its number in this database, the next number and a random mark.
-func (s *session) numberChange(note int64) error {
-	var change int64
-	err := s.queryRow(`INSERT INTO changes (mark) VALUES (lower(hex(randomblob(8)))) RETURNING number`).Scan(&change)
+// drawChange returns the next number, which gets a random mark.
+func (s *session) drawChange() (change int64, err error) {
+	err = s.queryRow(`INSERT INTO changes (mark) VALUES (lower(hex(randomblob(8)))) RETURNING number`).Scan(&change)
 	if err != nil {
-		return fmt.Errorf("number the change: %w", err)
+		return 0, fmt.Errorf("number the change: %w", err)
+	}
+	return change, nil
+}
+
+// numberChange gives the latest change of a note, by its number in this database, the next number.
+func (s *session) numberChange(note int64) error {
+	change, err := s.drawChange()
+	if err != nil {
+		return err
 	}
 	return s.execute(`INSERT INTO note_sync (note, change_number) VALUES (?, ?)
 		ON CONFLICT (note) DO UPDATE SET change_number = excluded.change_number`, note, change)
@@ -181,7 +189,8 @@ type RevisionPart struct {
 	Head      string
 	Revisions []SharedRevision
 	More      bool
-	// Newest is the latest change of all. It proves later that the server still has Head.
+	// Newest is the latest change of all. It proves later that the server was not put back to before this answer: that it still
+	// has Head, or that the note was gone.
 	Newest Position
 }
 
@@ -193,7 +202,8 @@ const mostKnown = 100
 // it is larger than size in bytes, so that it always has one revision more.
 //
 // proof is as for Changes, and zero when a device reads its own revisions. If it is not known here, the error is ErrUnknownPosition:
-// a server restored from the wrong backup would otherwise say that a note is gone. Only the owner may use it.
+// a server restored from the wrong backup would otherwise say that a note is gone. If there is no such note, the error is ErrNotFound,
+// and the part has only Newest, for SetProblem. Only the owner may use it.
 func (n *Notebook) RevisionsAfter(ctx context.Context, viewer Viewer, noteID string, have []string, after string, proof Position,
 	size int64) (part RevisionPart, err error) {
 	if err := viewer.require(owner); err != nil {
@@ -382,13 +392,19 @@ func (n *Notebook) Wanted(ctx context.Context, viewer Viewer, after int64, limit
 
 // SetProblem records on a device why a wanted note could not be taken over, and forgets what was received of it, so that the next
 // round starts again. With ErrNotFound the note is wanted no more, unless the server has changed it since: the server does not have it
-// any longer. Only the owner may use it.
-func (n *Notebook) SetProblem(ctx context.Context, viewer Viewer, wanted WantedNote, problem error) error {
+// any longer.
+//
+// proof is Newest of the answer that said ErrNotFound. Without it, a server restored since could have the note again, and the device
+// would never notice. For any other problem it does not count. Only the owner may use it.
+func (n *Notebook) SetProblem(ctx context.Context, viewer Viewer, wanted WantedNote, problem error, proof Position) error {
 	return n.write(ctx, viewer, owner, func(s *session) error {
 		if err := s.execute(`DELETE FROM waiting_revisions WHERE sender = ? AND note_id = ?`, fromServer, wanted.NoteID); err != nil {
 			return err
 		}
 		if errors.Is(problem, ErrNotFound) {
+			if err := s.keepProof(proof); err != nil {
+				return err
+			}
 			return s.execute(`DELETE FROM sync_wanted WHERE note_id = ? AND change_number <= ?`, wanted.NoteID, wanted.Number)
 		}
 		return s.execute(`UPDATE sync_wanted SET problem = ? WHERE note_id = ?`, problem.Error(), wanted.NoteID)

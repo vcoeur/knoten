@@ -79,6 +79,17 @@ func (w *syncWorld) backup(place *syncPlace) (path string) {
 	return path
 }
 
+// copyOf copies a backup, so that the backup itself stays for another time.
+func (w *syncWorld) copyOf(backup string) (path string) {
+	w.t.Helper()
+	path = w.newPath()
+	content, err := os.ReadFile(backup)
+	if err := os.WriteFile(path, must(w.t, content, err), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	return path
+}
+
 // replace puts a copy in the place of a database.
 func (w *syncWorld) replace(place *syncPlace, copied string) {
 	w.t.Helper()
@@ -209,14 +220,14 @@ func (w *syncWorld) pull(device *syncPlace) (isDone bool, err error) {
 		}
 		for _, note := range wanted {
 			after = note.Number
-			err := w.pullNote(device, note)
+			newest, err := w.pullNote(device, note)
 			switch {
 			case errors.Is(err, ErrUnknownPosition):
 				return false, w.compareAll(device)
 			case errors.Is(err, ErrChangedMeanwhile): // The next round tries it again.
 				err = nil
 			case errors.Is(err, ErrNotFound), errors.Is(err, ErrBadRevision), errors.Is(err, ErrMissingParent), errors.Is(err, ErrTooLong):
-				err = w.call(func(ctx context.Context) error { return device.SetProblem(ctx, Owner(), note, err) })
+				err = w.call(func(ctx context.Context) error { return device.SetProblem(ctx, Owner(), note, err, newest) })
 			}
 			if err != nil {
 				return false, err
@@ -225,13 +236,14 @@ func (w *syncWorld) pull(device *syncPlace) (isDone bool, err error) {
 	}
 }
 
-func (w *syncWorld) pullNote(device *syncPlace, note WantedNote) error {
+// pullNote returns the newest change of the server at its last answer, also if that was that the note is gone.
+func (w *syncWorld) pullNote(device *syncPlace, note WantedNote) (newest Position, err error) {
 	last, err := w.moveParts(w.server, device, fromServer, note.NoteID, note.Have, note.After)
 	if err != nil {
-		return err
+		return last.Newest, err
 	}
 	w.received++
-	return w.call(func(ctx context.Context) error {
+	return last.Newest, w.call(func(ctx context.Context) error {
 		return device.Merge(ctx, Owner(), note, last.Head, device.name, last.Newest)
 	})
 }
@@ -261,7 +273,7 @@ func (w *syncWorld) move(from, to *syncPlace, sender, noteID string, have []stri
 	return last.Head, err
 }
 
-// moveParts sends what one side has after the revisions that the other knows, and returns the last part.
+// moveParts sends what one side has after the revisions that the other knows, and returns the last part, also with an error.
 func (w *syncWorld) moveParts(from, to *syncPlace, sender, noteID string, have []string, after string) (part RevisionPart, err error) {
 	for {
 		err := w.call(func(ctx context.Context) (err error) {
@@ -275,7 +287,7 @@ func (w *syncWorld) moveParts(from, to *syncPlace, sender, noteID string, have [
 			return err
 		})
 		if err != nil {
-			return RevisionPart{}, err
+			return part, err
 		}
 		err = w.call(func(ctx context.Context) error {
 			problems, err := to.Receive(ctx, Owner(), sender, part.Revisions)
@@ -285,7 +297,7 @@ func (w *syncWorld) moveParts(from, to *syncPlace, sender, noteID string, have [
 			return err
 		})
 		if err != nil {
-			return RevisionPart{}, err
+			return part, err
 		}
 		if !part.More {
 			return part, nil
@@ -726,13 +738,8 @@ func (m *syncModel) restoreServer() {
 	if len(m.backups) == 0 {
 		return
 	}
-	copied := m.newPath() // The backup itself stays, for another time.
 	// Mostly a new one, because after an old one little is left to go wrong.
-	content, err := os.ReadFile(m.backups[max(m.random.IntN(len(m.backups)), m.random.IntN(len(m.backups)))])
-	if err := os.WriteFile(copied, must(m.t, content, err), 0o600); err != nil {
-		m.t.Fatal(err)
-	}
-	m.replace(m.server, copied)
+	m.replace(m.server, m.copyOf(m.backups[max(m.random.IntN(len(m.backups)), m.random.IntN(len(m.backups)))]))
 	m.forgetLost()
 }
 

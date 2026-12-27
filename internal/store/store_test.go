@@ -360,6 +360,12 @@ func TestMigrationsApplyInOrderAndOnlyOnce(t *testing.T) {
 // createBeforeSync makes a database as the versions without sync did.
 func createBeforeSync(t *testing.T, path string, key Key) *Store {
 	t.Helper()
+	return createWithSchema(t, path, key, 3)
+}
+
+// createWithSchema makes a database as the versions with this schema did.
+func createWithSchema(t *testing.T, path string, key Key, version int) *Store {
+	t.Helper()
 	if err := createEmptyDatabase(path, key); err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +374,7 @@ func createBeforeSync(t *testing.T, path string, key Key) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	if err := migrate(t.Context(), database, migrations[:3]); err != nil {
+	if err := migrate(t.Context(), database, migrations[:version]); err != nil {
 		t.Fatal(err)
 	}
 	return &Store{database, path, key, make(chan struct{}, 1)}
@@ -439,6 +445,49 @@ func TestMigrationNumbersTheNotes(t *testing.T) {
 	var next int
 	if err := database.QueryRowContext(t.Context(), `SELECT max(number) FROM changes`).Scan(&next); err != nil || next != 4 {
 		t.Errorf("the next number is %d (%v), want 4", next, err)
+	}
+}
+
+// Each database gets an identity of its own when it is made or migrated, and keeps it when it is opened again or copied.
+func TestMigrationGivesAnIdentity(t *testing.T) {
+	folder := t.TempDir()
+	identityOf := func(opened *Store) (identity string) {
+		t.Helper()
+		if err := opened.database.QueryRowContext(t.Context(), `SELECT identity FROM access_identity`).Scan(&identity); err != nil || len(identity) != 32 {
+			t.Fatalf("got %q, %v", identity, err)
+		}
+		return identity
+	}
+	path, copied := filepath.Join(folder, "old.db"), filepath.Join(folder, "copy.db")
+	old := createWithSchema(t, path, Key{}, 4)
+	execute(t, old, `INSERT INTO access_tokens VALUES ('helper', x'01', 'agent', 'read', 1, NULL, NULL, NULL)`)
+	closeStore(t, old)
+	open := func(path string) *Store {
+		t.Helper()
+		opened, err := Open(t.Context(), path, Key{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { opened.Close() })
+		return opened
+	}
+	migrated := open(path)
+	identity := identityOf(migrated)
+	if again := identityOf(open(path)); again != identity {
+		t.Errorf("opened again, it is %s instead of %s", again, identity)
+	}
+	if err := migrated.Backup(t.Context(), copied); err != nil {
+		t.Fatal(err)
+	}
+	if ofCopy := identityOf(open(copied)); ofCopy != identity {
+		t.Errorf("the copy has %s instead of %s", ofCopy, identity)
+	}
+	if other := identityOf(createStore(t, filepath.Join(folder, "new.db"), Key{})); other == identity {
+		t.Error("two databases have the same identity")
+	}
+	var tokens int
+	if err := migrated.database.QueryRowContext(t.Context(), `SELECT count(*) FROM access_tokens WHERE name = 'helper'`).Scan(&tokens); err != nil || tokens != 1 {
+		t.Errorf("%d tokens, %v", tokens, err)
 	}
 }
 

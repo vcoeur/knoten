@@ -27,6 +27,21 @@ curl --header "Authorization: Bearer knoten_..." http://127.0.0.1:7979/api/v1/se
 - No token gives the rights of the owner: hidden notes, purging, tokens and sessions stay out of reach. Unlike with the command line, this is real protection, if the agent cannot read your files.
 - Do not put a token in an address. The server refuses that.
 
+## Your own devices
+
+A device of yours, such as a laptop with its own knoten database, can be paired with the server. **For now, only the server's side of this exists: no notes are exchanged yet.**
+
+```bash
+knoten device add --public-url https://notes.example.org
+```
+
+- This prints a pairing code, which holds the address of the server. It works once and for 10 minutes, and a new code ends the one before. Starting the server or ending every login ends it too, so start the server first. The device gets a lasting token of its own for it, so that no lasting secret passes through the clipboard.
+- **Do not send a code to anyone.** Whoever uses it first is a device of yours, which may later read and change every note, also hidden ones. If a code does not work although it is new, look at `knoten device list`.
+- If the name of your site has other letters than a to z, give it in its form that starts with `xn--`, also to `knoten serve`. Other letters can look like these, so a code with them is refused.
+- `knoten device remove laptop` stops the access of a device at once: its next request is refused. The id that `knoten device list` shows works too, and is safer if two names look alike. **The notes that are on it stay there.** Do this first if a device is lost.
+- A device token only opens the calls for sync. It cannot make tokens, codes or logins, and cannot remove other devices.
+- **This is not end-to-end encryption: the server can read the notes.** Each device has its own encryption key, which protects its file, and HTTPS protects the way between them.
+
 ## On the internet
 
 The server has no HTTPS of its own. Put a reverse proxy in front of it, on the same computer.
@@ -105,13 +120,13 @@ curl --cookie knoten-login --header "Origin: https://notes.example.org" --json '
 
 | Command or call | What it does |
 |---|---|
-| `knoten password set` | Sets or changes the password, and ends every login. A login link that was not used yet stops working too |
-| `knoten password remove` | Removes it, and ends every login and login link. Tokens go on working |
-| `DELETE /api/v1/sessions` | Ends every login |
+| `knoten password set` | Sets or changes the password, and ends every login. A login link or a pairing code that was not used yet stops working too |
+| `knoten password remove` | Removes it, and ends every login, login link and pairing code. Tokens and devices go on working |
+| `DELETE /api/v1/sessions` | Ends every login, login link and pairing code. Tokens and devices go on working |
 
 If you forget the password, set another one on the computer of the server.
 
-**If someone else was logged in as you**, set another password, and also look at `knoten token list`. A login can make tokens, and these go on working. Revoke the ones that you do not know.
+**If someone else was logged in as you**, set another password, and also look at `knoten token list` and `knoten device list`. A login can make tokens and pair devices, and these go on working. Revoke or remove the ones that you do not know.
 
 After 10 wrong passwords from one address, that address can try once a minute. All addresses together can try 50 times, and then once in 10 seconds. An address from which you have logged in since the server started does not share the second limit. So others cannot keep you out there, unless they share that address with you, or `--trusted-proxy` is missing or wrong.
 
@@ -119,13 +134,13 @@ During an attack from many addresses, a login from a new place can fail with `to
 
 ## Backups
 
-`knoten backup PATH` also works while the server runs. A backup has the hash of the password and of the tokens, never the password or a token.
+`knoten backup PATH` also works while the server runs. A backup has the hash of the password and of the tokens, also those of devices, never the password or a token.
 
-**A restored backup brings back its old state of access**: the old password, logins that had not ended by then, and tokens that you have revoked since. After restoring one, use `knoten password set`, which also ends every login, and look at `knoten token list`. Stop the server before you restore.
+**A restored backup brings back its old state of access**: the old password, logins that had not ended by then, tokens that you have revoked since, and **devices that you have removed since**. A device that was paired after the backup is unknown then, and must be paired again. After restoring one, use `knoten password set`, which also ends every login, and look at `knoten token list` and `knoten device list`. Stop the server before you restore.
 
 ## What is logged
 
-One line for each request, on standard error: the time, the method, the pattern of the address such as `/api/v1/notes/{id}`, the status, how long it took and the kind of error. Never a title, a search, an id, a token, a cookie or the address of a visitor. If a request fails inside knoten, the log has the place in the program.
+One line for each request, on standard error: the time, the method, the pattern of the address such as `/api/v1/notes/{id}`, the status, how long it took and the kind of error. Never a title, a search, an id, a token, a pairing code, the name of a device, a cookie or the address of a visitor. If a request fails inside knoten, the log has the place in the program.
 
 The login link is on standard output. If a service manager keeps that, it keeps the link too, which is useless after 10 minutes.
 
