@@ -258,6 +258,30 @@ func queryAll[T any](s *session, read func(scanner) (T, error), query string, ar
 	return found, rows.Err()
 }
 
+// eachRow gives the rows to use one at a time, until it returns false.
+func (s *session) eachRow(use func(scanner) (goOn bool, err error), query string, arguments ...any) error {
+	rows, err := s.transaction.QueryContext(s.ctx, query, arguments...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if goOn, err := use(rows); err != nil || !goOn {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// jsonList is for json_each. An empty list must not become null, which has one row there.
+func jsonList[T any](values []T) (string, error) {
+	if len(values) == 0 {
+		return "[]", nil
+	}
+	list, err := json.Marshal(values)
+	return string(list), err
+}
+
 func scanText(row scanner) (text string, err error) {
 	err = row.Scan(&text)
 	return text, err
@@ -290,8 +314,8 @@ func scanNote(row scanner) (note Note, number int64, err error) {
 		return Note{}, 0, err
 	}
 	note.Properties = storedProperties(properties)
-	if err := json.Unmarshal([]byte(aliases), &note.Aliases); err != nil {
-		return Note{}, 0, fmt.Errorf("%w: the aliases of note %s: %w", store.ErrDamaged, note.ID, err)
+	if note.Aliases, err = readAliases(aliases, "note "+note.ID); err != nil {
+		return Note{}, 0, err
 	}
 	return note, number, nil
 }

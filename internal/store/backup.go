@@ -72,7 +72,7 @@ func (s *Store) copyInto(ctx context.Context, path string) error {
 }
 
 func copyAndCompare(ctx context.Context, source *sqlite3.Conn, path, address string, key Key) error {
-	original, err := readIdentity(source)
+	original, err := identifyContent(source)
 	if err != nil {
 		return err
 	}
@@ -86,9 +86,31 @@ func copyAndCompare(ctx context.Context, source *sqlite3.Conn, path, address str
 	return compareCopy(original, path, key)
 }
 
+// contentIdentity tells an incomplete copy from a complete one.
+type contentIdentity struct {
+	fileIdentity
+	pageCount int
+}
+
+func identifyContent(connection *sqlite3.Conn) (identity contentIdentity, err error) {
+	if identity.applicationID, err = queryInt(connection, `PRAGMA application_id`); err != nil {
+		return contentIdentity{}, err
+	}
+	if identity.schemaVersion, err = queryInt(connection, `PRAGMA user_version`); err != nil {
+		return contentIdentity{}, err
+	}
+	identity.pageCount, err = queryInt(connection, `PRAGMA page_count`)
+	return identity, err
+}
+
 // compareCopy must see the copy before anything opens it normally, because that would add a missing schema.
-func compareCopy(original fileIdentity, path string, key Key) error {
-	copied, err := inspect(path, key)
+func compareCopy(original contentIdentity, path string, key Key) error {
+	connection, err := openUntouched(path, key)
+	if err != nil {
+		return err
+	}
+	defer connection.Close()
+	copied, err := identifyContent(connection)
 	if err != nil {
 		return err
 	}

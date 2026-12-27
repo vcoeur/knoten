@@ -117,13 +117,22 @@ func checkDestinationFree(destination string) error {
 	return nil
 }
 
+// checkComplete refuses a closed draft whose WAL is still there. SQLite reports no error when it cannot move the WAL into the file.
+func (d *draft) checkComplete() error {
+	for _, suffix := range sideFileSuffixes {
+		if _, err := os.Lstat(d.path + suffix); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("the new database could not be completed (SQLite left its %s file). The disk is probably full: "+
+				"make room and try again", suffix)
+		}
+	}
+	return nil
+}
+
 // publish gives the closed draft its final name. After that it never deletes the file, even if it returns
 // an error: another program may already have opened it.
 func (d *draft) publish() error {
-	for _, suffix := range sideFileSuffixes {
-		if _, err := os.Lstat(d.path + suffix); !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("the new database is incomplete: SQLite left its %s file", suffix)
-		}
+	if err := d.checkComplete(); err != nil {
+		return err
 	}
 	if err := syncPath(d.path); err != nil {
 		return err

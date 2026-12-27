@@ -1,6 +1,6 @@
 # knoten, Go version (in progress)
 
-This is the next version of knoten, written in Go. It can be used from the terminal, by agents, and over HTTP. Web pages and sync are missing, and nothing is released: you build it yourself with `make go-build`, which makes `bin/knoten`. The released version is the Python package described in the [main README](../README.md).
+This is the next version of knoten, written in Go. It can be used from the terminal, by agents, and over HTTP. Web pages are missing, sync has only its core and no command yet, and nothing is released: you build it yourself with `make go-build`, which makes `bin/knoten`. The released version is the Python package described in the [main README](../README.md).
 
 **[Commands](commands.md)** describes how to use it, **[Notes as Markdown files](markdown.md)** the export and the import, **[The server](server.md)** how to reach the notes over HTTP, and **[The HTTP API](api.md)** its calls. This page describes how it works.
 
@@ -10,7 +10,7 @@ Both versions can be installed, because they use other files. The program has th
 
 All notes are in one SQLite file, which can be encrypted. The code is in `internal/store/`, and no other package may create, open or copy that file.
 
-While the database is open, SQLite keeps two more files beside it. `<name>-wal` holds recent changes, and after a crash it can be the only copy of recent notes. `<name>-shm` is its index, which the running programs share. **Never delete or move either of them by itself.** Deleting the index while a program has the database open can lose confirmed changes. The next normal opening after a crash puts everything back into the database.
+While the database is open, SQLite keeps two more files beside it. `<name>-wal` holds recent changes, and after a crash it can be the only copy of recent notes. `<name>-shm` is its index, which the running programs share. **Never delete or move either of them by itself.** Deleting the index while a program has the database open can lose confirmed changes. The next normal opening after a crash puts everything back into the database. A copy of the database file alone can lack the newest notes: use `knoten backup`, which always writes a complete copy.
 
 What the storage layer guarantees:
 
@@ -20,6 +20,7 @@ What the storage layer guarantees:
 - A backup can be made while other programs write. It is compared with its source and checked in full before it gets its name, and it never replaces a file.
 - A program that is older than the database's schema stops writing to it, even if it was already running when the schema changed.
 - If the SQLite library fails, for example because it needs more than the 256 MB that one connection can use, the call returns an error. Its locks are released, and the program can go on with a new connection. The change is not confirmed, but it may have been saved, if the failure came after the commit. So look before you repeat it: adding the same text again would add it twice.
+- If the disk is full, saving goes on as long as `<name>-wal` can grow. After that, each change that could not be saved is reported as an error.
 
 What it does not protect against:
 
@@ -36,6 +37,7 @@ What it does not protect against:
 
 - It copies the backup, checks the copy in full with the backup's key, and only then touches the current database.
 - It keeps the replaced database, with its `-wal` file, as `<name>.replaced-<date>-<time>`. Restoring that one undoes the restore. Nothing deletes it for you.
+- If the disk has too little room, it fails and leaves the current database as it was.
 - It refuses while a program has the database open. This relies on file locks, which some network drives do not support.
 - If it is killed during the swap, there may be no database at the usual place. Nothing is lost: run it again, or restore the `.replaced-` file. Until then, opening or creating a database there fails with an error that names that file.
 - If it is killed just before the swap, a `<name>.replaced-…-wal` file can stay without its database. It is a copy, and you can delete it if `<name>` is there.
@@ -56,7 +58,7 @@ A key is 32 random bytes, written as 64 hexadecimal digits. It comes from an ord
 
 ## Notes
 
-The code is in `internal/notes/`. It holds every rule about notes. The command line in `internal/cli/` and the server in `internal/server/` call it and add no rules of their own. Sync will do the same.
+The code is in `internal/notes/`. It holds every rule about notes. The command line in `internal/cli/` and the server in `internal/server/` call it and add no rules of their own. [Sync](#sync) will do the same.
 
 ### What a note is
 
@@ -82,7 +84,7 @@ A link target or a tag of more than 1,000 bytes stays in the text, but it is not
 
 ### Links and tags
 
-- `[[Title]]`, `[[Title#heading]]`, `[[Title|text]]` and `[[Title#heading|text]]` lead to the note with that title, or else with that alias. If several notes have the alias, the last one to get it wins.
+- `[[Title]]`, `[[Title#heading]]`, `[[Title|text]]` and `[[Title#heading|text]]` lead to the note with that title, or else with that alias. If several notes have the alias, the last one to get it wins. Since when a note has an alias follows from the parents of its revisions, so it is the same on every device.
 - A link by title wins over one by alias. So a new note takes over the links that led to another one by an alias, whoever makes it.
 - Links are looked up when they are read. A link to a note that does not exist yet works as soon as it does.
 - Renaming a note keeps its old title as an alias and changes no other note.
@@ -90,7 +92,7 @@ A link target or a tag of more than 1,000 bytes stays in the text, but it is not
 - Links and tags inside code or HTML do not count. Neither do tags in headings, in links and in web addresses.
 - Lists more than 20 levels deep, and quotes more than 40 levels deep, are read as plain text. In a mix, a list counts as two quotes. This keeps the time to read a note in step with its length.
 
-Two notes can still share a title: an agent is not told about a hidden note with the title it chooses, and sync will bring together notes made on two devices. `EqualTitles` lists them. Links with such a title lead to a hidden note first, which only the owner can see, then to the oldest note, then to the one with the lowest id.
+Two notes can still share a title: an agent is not told about a hidden note with the title it chooses, and sync brings together notes made on two devices. `EqualTitles` lists them. Links with such a title lead to a hidden note first, which only the owner can see, then to the oldest note, then to the one with the lowest id.
 
 ### Changes and history
 
@@ -114,7 +116,7 @@ Each revision has a SHA-256 of these fields, in this order. Each field is writte
 6. `true` if a parent was withheld, otherwise `false`. See below.
 7. The date of the revision, in milliseconds since 1970 UTC, as a decimal number.
 8. The date when the note was created, in the same form.
-9. The author: `owner`, `agent:` followed by the name of the agent, `import`, or `withheld`.
+9. The author: `owner`, `agent:` followed by the name of the agent, `import`, `sync`, `conflict:` followed by the id of a note, or `withheld`. [Sync](#sync) describes the two that it uses.
 10. The title.
 11. The kind.
 12. The body.
@@ -209,12 +211,44 @@ This is a rule that knoten applies, not encryption: a program that can open the 
 
 ### Checking and repairing
 
-`Check` tests the database file, then compares every note with its latest revision, every revision and attachment with its hash, and search, links and tags with the notes. It names the note that each problem belongs to. `Repair` rebuilds search, links and tags in short steps, so other programs can work, but a search can miss notes until it is done. It never changes a note, a revision or an attachment, so it cannot bring back damaged content: that needs a backup.
+`Check` tests the database file, then compares every note with its latest revision, every revision and attachment with its hash, and search, links, tags and the numbers for sync with the notes. It names the note that each problem belongs to. `Repair` rebuilds search, links and tags in short steps, so other programs can work, but a search can miss notes until it is done. It never changes a note, a revision or an attachment, so it cannot bring back damaged content: that needs a backup.
 
 - If `Check` reports damage in `search_owner` or `search_agents`, run `Repair` and then `Check` again.
 - Search, links and tags are marked with the version of the rules that made them. When a new version of knoten has other rules, it rebuilds them as it opens the database.
 - If a program saves a note before its turn in a rebuild, the rebuild still does that note.
 - If the whole file is replaced by an older copy, `Check` finds nothing wrong.
+
+## Sync
+
+One server keeps the notes that all devices of the owner share. A device takes over what is new there, merges it with its own changes, and sends the result. **The server never merges: it accepts a change only if it continues from the revision that it has.** So its history only moves forward, also when its own pages and agents change notes.
+
+Only the core exists: functions in `internal/notes/` for both sides, without network, login or commands. The comment at the start of `sync.go` shows one round.
+
+### What each side knows
+
+- Every change of a note gets a number that is never given again, and a random mark. A device remembers the last pair that it read, and the newest one that the server had at its last answer. **A server that was restored from a backup does not know these pairs any more.** Then the device compares everything, and sends again what is missing. This is why that newest pair comes with each change that is sent, each request for more changes, and each request for the revisions of a note. Nothing that such a server says makes a device confirm or forget something.
+- A device remembers for each note which revision the server has. What differs from it waits to be sent. Changes that hide a note go first, also before the device takes over what is new, because agents can read the note on the server until then.
+- **A device needs one lock for its database during a whole round**, also against other programs. Two rounds at once can lose a note: one of them compares everything after a restore, while the other still confirms what it received before. Reading and writing notes needs no such lock.
+- Received revisions wait in a table of their own until all of a note are there. Then the note changes in one transaction. What waits for more than a week is removed, and so is everything that waits of a note if one of its revisions is refused. Each sender can have at most 1 GB there. Each text is compared with its hash again before it is used.
+- **Nobody else can save while a history is copied.** So a server takes at most 100,000 new revisions and 200 MB for one note in one step. A device has no such limit, because a new one needs whole histories.
+- **The dates of aliases follow the history, which can need much memory.** A history is refused if its number of merges, times its aliases, is too high. The count depends only on the revisions, so it is the same on every side.
+- **Both sides check each received revision with the same function**: its hash, the limits, the rules for titles, its author and its dates, and that its parents belong to the same note. A note that fails does not stop the others. The device records why, both for notes that it wants and for those that it sends, and tries them again.
+- **A date in the future is accepted**, up to the year 9999. It comes from a clock that was wrong. Refusing it would keep the note away, or leave it visible although it is hidden. Such a note stays at the top of lists by date until that day, and its later changes have the same date.
+
+### Merging two versions
+
+The merge starts from the newest revision that both versions share. There can be several, none of them before another: two devices that each merged the same two versions share both. Then the merge is computed from each, and different results contradict each other, as do more than four such revisions. The result is a revision with two parents, first that of the server, and its author is `sync`. Both versions stay in the history. `internal/merge/` compares the texts line by line.
+
+If the two contradict each other, or if the result would be over a limit, the server's version stays whole. The one of the device becomes a **conflict note**, "Title (conflict, date, device)":
+
+- Its first revision has the author `conflict:` with the id of the first note. No agent can change that or learn of it.
+- It has the aliases that the first note does not have, so links that led to the first note still do.
+- It is in the trash if the version of the device was there.
+- **It is hidden if one of the two versions is, and also when the first note is hidden later**, on any side. The owner can show it again.
+
+The server and the devices each hide conflict notes by themselves. The revision for that depends only on the one before it, so all make the same one, with the same id, and there is nothing to merge. The id starts with `HIDDENBY` and follows from the content. No other revision can have such an id, so nobody can take it first and keep the note visible.
+
+A purge removes a note only from the database where it is done, for now. It comes back from another device when it is changed there.
 
 ## Server
 
@@ -239,7 +273,7 @@ You need Go 1.26 or later, and no C compiler.
 |---|---|
 | `make go-build` | Builds `bin/knoten` |
 | `make go-test` | All tests, with a short version of the data-safety gate |
-| `make go-gate` | The full data-safety gate, and longer random tests of the notes |
+| `make go-gate` | The full data-safety gate, and longer random tests of the notes, of sync and of merging. `KNOTEN_NOTES_SEED` repeats those of sync |
 | `make go-lint` | Format check and `go vet` |
 | `make go-cross` | Compiles for Windows and macOS |
 
@@ -248,7 +282,7 @@ The data-safety gate stops and overlaps real processes that work on one database
 1. After a crash that leaves notes only in the WAL, bad keys are refused and no byte of any file changes. The right key then finds every confirmed change.
 2. Backups made during constant writes are complete and undamaged, 20 times out of 20.
 3. A process is killed at random moments while another reads and writes. Nothing confirmed is lost, no change is half applied, and no reader receives a wrong value.
-4. A process is killed during a create, a backup or a migration. Every finished file is good, no migration is half applied, and the unfinished files are removed later.
+4. A process is killed during a create, a backup or a migration, also while the WAL is moved into the file. Every finished file is good, no migration is half applied, and the unfinished files are removed later.
 5. A process is killed during a restore. The previous database is always complete, and the restore can be repeated.
 6. A process is killed while it releases free space, encrypted and not, beside one that reads and writes. Nothing is lost or damaged.
 

@@ -80,10 +80,16 @@ func scanRevision(row scanner) (revision, error) {
 	}
 	found.parentID, found.secondParentID = parentID.String, secondParentID.String
 	found.Properties = storedProperties(properties)
-	if err := json.Unmarshal([]byte(aliases), &found.Aliases); err != nil {
-		return revision{}, fmt.Errorf("%w: the aliases of revision %s: %w", store.ErrDamaged, found.id, err)
+	found.Aliases, err = readAliases(aliases, "revision "+found.id)
+	return found, err
+}
+
+// readAliases reads what this package stored. The owner is named if it is damaged.
+func readAliases(stored, owner string) (aliases []string, err error) {
+	if err := json.Unmarshal([]byte(stored), &aliases); err != nil {
+		return nil, fmt.Errorf("%w: the aliases of %s: %w", store.ErrDamaged, owner, err)
 	}
-	return found, nil
+	return aliases, nil
 }
 
 // RevisionSummary identifies a revision in the history of a note.
@@ -94,8 +100,9 @@ type RevisionSummary struct {
 	// are left out, and this is the latest one before them.
 	ParentID string
 	Created  time.Time
-	// Author is who made it: "owner", "agent:" and the name of the agent, "import", or "withheld". It is empty for every agent,
-	// also about its own revisions, so that no agent learns of another.
+	// Author is who made it: "owner", "agent:" and the name of the agent, "import", "sync", "conflict:" and the id of the note
+	// that this one keeps a version of, or "withheld". It is empty for every agent, also about its own revisions, so that no agent
+	// learns of another.
 	Author string
 	Title  string
 	// Hidden and Deleted tell the state of the note from this revision on.

@@ -431,23 +431,6 @@ func TestRevisionHash(t *testing.T) {
 	}
 }
 
-func TestRevisionsWaitToBeSent(t *testing.T) {
-	notebook := newNotebook(t)
-	note := createNote(t, notebook, "A", "")
-	edit(t, notebook, note.ID, Change{Body: pointer("b")})
-	err := notebook.read(t.Context(), Owner(), func(s *session) error {
-		var unsent int
-		err := s.queryRow(`SELECT count(*) FROM revisions WHERE unsent = 1`).Scan(&unsent)
-		if unsent != 2 {
-			t.Errorf("%d revisions are marked, want 2", unsent)
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestImport(t *testing.T) {
 	notebook := newNotebook(t)
 	const id = "3f0c5a52-9d7e-4b1a-8c3d-0123456789ab"

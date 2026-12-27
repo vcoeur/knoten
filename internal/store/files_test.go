@@ -80,6 +80,27 @@ func TestPublishLeavesOneName(t *testing.T) {
 	}
 }
 
+// SQLite leaves its WAL beside a database that could not grow. Without that WAL, the database would be incomplete.
+func TestPublishRefusesADraftWithALog(t *testing.T) {
+	for _, suffix := range sideFileSuffixes {
+		folder := t.TempDir()
+		created, err := newDraft(filepath.Join(folder, "notes.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(createEmptyDatabase(created.path, Key{}), createPrivateFile(created.path+suffix)); err != nil {
+			t.Fatal(err)
+		}
+		if err := created.publish(); err == nil {
+			t.Errorf("a draft with a %s file was published", suffix)
+		}
+		created.discard()
+		if files := folderContent(t, folder); len(files) != 0 {
+			t.Errorf("%s: %d files are left", suffix, len(files))
+		}
+	}
+}
+
 // draftFolders returns the draft folders that hold a database.
 func draftFolders(t *testing.T, parent string) (folders []string) {
 	t.Helper()
@@ -102,9 +123,7 @@ func TestOnlyAbandonedDraftsAreRemoved(t *testing.T) {
 	var abandoned []string
 	for range 20 {
 		victim := startWorker(t, "back up", path, key.hex())
-		for victim.started() == 0 || len(draftFolders(t, folder)) == 0 {
-			time.Sleep(time.Millisecond)
-		}
+		waitUntil(victim, func() bool { return victim.started() > 0 && len(draftFolders(t, folder)) > 0 })
 		victim.kill()
 		if abandoned = draftFolders(t, folder); len(abandoned) > 0 {
 			break
@@ -239,7 +258,12 @@ func TestIncompleteCopyIsNoticed(t *testing.T) {
 	folder, key := t.TempDir(), GenerateKey()
 	source := createStore(t, filepath.Join(folder, "notes.db"), key)
 	closeStore(t, source)
-	original, err := inspect(source.path, key)
+	connection, err := openUntouched(source.path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	original, err := identifyContent(connection)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,6 +276,11 @@ func TestIncompleteCopyIsNoticed(t *testing.T) {
 	}
 	if err := compareCopy(original, empty, key); err == nil {
 		t.Error("an empty copy was accepted")
+	}
+	longer := original
+	longer.pageCount++
+	if err := compareCopy(longer, source.path, key); err == nil {
+		t.Error("a copy without its last page was accepted")
 	}
 }
 

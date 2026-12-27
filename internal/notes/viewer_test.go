@@ -151,6 +151,48 @@ var steps = []step{
 		return []any{found, content.String()}, err
 	}},
 
+	// Sync is only for the owner's devices.
+	{"Changes", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Changes(ctx, v, Position{}, Position{}, MaxPageSize)
+	}},
+	{"RevisionsAfter", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.RevisionsAfter(ctx, v, e.hidden.ID, nil, "", Position{}, 1<<20)
+	}},
+	{"Unsent", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Unsent(ctx, v, true, 0, MaxPageSize)
+	}},
+	{"SyncState", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.SyncState(ctx, v)
+	}},
+	{"TakeChanges", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.TakeChanges(ctx, v, Position{}, ChangeList{Notes: []ChangedNote{{e.hidden.ID, e.hidden.RevisionID, 1}},
+			Last: Position{1, "0123456789abcdef"}, Newest: Position{1, "0123456789abcdef"}})
+	}},
+	{"Wanted", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Wanted(ctx, v, 0, MaxPageSize)
+	}},
+	{"SetProblem", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.SetProblem(ctx, v, WantedNote{NoteID: e.hidden.ID}, ErrNotFound)
+	}},
+	{"SetSendProblem", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.SetSendProblem(ctx, v, e.hidden.ID, ErrNotFound)
+	}},
+	{"Receive", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Receive(ctx, v, "laptop", []SharedRevision{{NoteID: e.hidden.ID}})
+	}},
+	{"Accept", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Accept(ctx, v, "laptop", e.hidden.ID, e.hidden.RevisionID, Position{})
+	}},
+	{"Merge", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.Merge(ctx, v, WantedNote{NoteID: e.hidden.ID}, e.hidden.RevisionID, "laptop", Position{})
+	}},
+	{"Confirm", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.Confirm(ctx, v, e.hidden.ID, e.hidden.RevisionID, Position{})
+	}},
+	{"CompareAll", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.CompareAll(ctx, v)
+	}},
+
 	{"Edit", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Edit(ctx, v, e.hidden.ID, e.hidden.RevisionID, Change{Body: pointer("taken over")})
 	}},
@@ -383,7 +425,8 @@ func TestOwnersSeeHiddenNotes(t *testing.T) {
 		}
 	}
 	// TestAgentTakesTheTitleOfAHiddenNote covers EqualTitles: the owner cannot make two notes with one title here.
-	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture"}
+	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture",
+		"SyncState", "TakeChanges", "Wanted", "SetProblem", "SetSendProblem", "Receive", "Confirm", "CompareAll"}
 	for _, asked := range steps {
 		if !differs[asked.method] && !slices.Contains(same, asked.method) {
 			t.Errorf("%s: the owner's answers do not depend on the hidden notes, so the test for agents proves nothing", asked.method)
@@ -411,7 +454,8 @@ func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
 	needs := map[string]role{"Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
-		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner}
+		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
+		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {
 		viewer := Agent("robot", access)
 		for _, asked := range steps {

@@ -52,6 +52,10 @@ func Restore(ctx context.Context, backup, destination string, key Key) (replaced
 	if err := verifyCopy(ctx, draft.path, key); err != nil {
 		return "", fmt.Errorf("verify %s: %w", backup, err)
 	}
+	// publish checks this too, but by then the current database has lost its name.
+	if err := draft.checkComplete(); err != nil {
+		return "", fmt.Errorf("the current database was not touched: %w", err)
+	}
 	replaced, err = setAside(ctx, destination)
 	if err == nil {
 		err = draft.publish()

@@ -114,13 +114,21 @@ A rewrite in Go is being built beside the Python package, which stays the releas
 - **Schema changes** are appended to `migrations` in `internal/store/migrate.go`. Never edit one that was released. Foreign keys are off while they run and are checked before the commit, so a table can be rebuilt.
 - **`internal/notes/` holds every rule about notes.** The command line, the API and sync call `notes.Notebook` and add no rules. Every call takes a `Viewer`, and the zero `Viewer` is refused. An agent's `Viewer` has a name, which the history records and only the owner can read.
 - **An agent must never learn that a hidden note exists**, not even through an error, a count or the order of search results. Read notes through `session.load` or with `Viewer.sees` in the SQL. A test fails if a new exported method is not added to `steps` in `viewer_test.go`.
-- **Notes are saved only by `session.save`**, which writes the note, its revision and what is derived from them together. Content is in `notes`, `revisions` and the attachment tables. Everything else can be rebuilt by `Repair`, and must be covered by `Check`.
+- **Notes are saved only by `session.save`**, which writes the note, its revision and what is derived from them together. Sync uses the same `storeNote` and `indexSaved`, but `storeReceived` copies the revisions inside the database. Each change of a note gets a number in `storeNote`. Content is in `notes`, `revisions` and the attachment tables. Everything else can be rebuilt by `Repair`, and must be covered by `Check`.
+- **Sync** is `sync.go` (what changed, what to send), `receive.go` (the check and the waiting table) and `join.go` (accept, merge, conflict notes) in `internal/notes/`, without any network. `internal/merge/` merges two versions and knows no database. These rules hold everything together:
+  - A revision is stored after its parents, and all revisions of a note lead to its current one. `findReceived` relies on both.
+  - What is derived from a note follows the parents of its revisions, never the order in which they arrived, so that it is the same on every device.
+  - Whatever comes from another computer goes through `SharedRevision.check` and `findReceived`, on the server and on the devices. A list of changes goes through `ChangeList.check`.
+  - `Accept` and `Merge` read and compute before they take the write lock, and start again if the note has changed since. Only copying happens under the lock.
+  - Every answer of the server that lets a device confirm or forget something needs the device's proof, checked in the same transaction, and a round needs one lock for the database. Otherwise a restored server loses notes for good.
+  - A limit for what is received must give the same result on every side, whatever the order of arrival. Otherwise one side refuses what another one has. A limit for one step can only be on the server.
+- **`TestRandomChangesOnDevices` decides whether sync is right.** A new rule or a new kind of change of a note needs a case there. Run it with several seeds.
 - **Never change the encoding in `revision.fields` and `revision.hash`**: it would make every stored hash wrong. `next/README.md` describes it, and a test compares the two.
 - **When links, tags, folding or title keys change for the same text, raise `derivedRules`** in `internal/notes/index.go`, and the schema version with it (see `next/README.md`). Databases are then updated when they are opened. A test fails if a library update causes such a change.
 - **Reading a note must take time in step with its length, whatever the text**, and happens before the write lock is taken. `internal/notes/inline.go` reads the text of paragraphs for this reason. Add new patterns to `hostileTexts` in `markdown_test.go`.
 - **`internal/vault/` writes and reads folders of Markdown files.** It never changes a file that knoten did not write, nor a folder that it imports. Whatever an import cannot keep must be a `Finding` in its report, and a new kind of finding needs a line in `findingTitles` in `internal/cli/markdown.go`. `next/markdown.md` describes the format.
 - In a git worktree, `go build` can fail with "error obtaining VCS status". `make go-build` avoids it.
-- Checks: `make go-lint`, `make go-test`, and `make go-gate` after any change to `internal/store/`, to how `internal/notes/` saves, or to the version of the SQLite library.
+- Checks: `make go-lint`, `make go-test`, and `make go-gate` after any change to `internal/store/`, to `internal/merge/`, to how `internal/notes/` saves or syncs, or to the version of the SQLite library. It also runs the long random tests of `internal/merge/` (`KNOTEN_MERGE_GATE=full`, about 3 minutes).
 
 ## Commands
 

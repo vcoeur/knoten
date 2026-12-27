@@ -361,13 +361,14 @@ func (n *Notebook) findUnusedAttachments(ctx context.Context, uploadedBefore tim
 		if err != nil || len(candidates) == 0 {
 			return err
 		}
+		// The files of a note can arrive long before the last of its revisions.
 		_, err = queryAll(s, func(row scanner) (none struct{}, err error) {
 			found, err := scanRevision(row)
 			for _, contentHash := range attachmentHashes(found.Content) {
 				delete(candidates, contentHash)
 			}
 			return none, err
-		}, `SELECT `+revisionColumns+` FROM revisions r`)
+		}, `SELECT `+revisionColumns+` FROM revisions r UNION ALL SELECT `+waitingColumns+` FROM waiting_revisions r`)
 		for _, number := range candidates {
 			numbers = append(numbers, number)
 		}
