@@ -73,6 +73,9 @@ var commandCases = []commandCase{
 	{"token create", fixed("helper", "--access", "append", "--expires", "2099-01-31"), "It is not shown again", map[string]string{"name": "helper", "access": "append", "revoked": "<nil>", "last_used": "<nil>"}},
 	{"token list", fixed(), "helper", map[string]string{"data.0.name": "helper", "total": "1"}},
 	{"token revoke", fixed("helper"), "is revoked", map[string]string{"name": "helper"}},
+	{"device list", fixed(), "There is no device", map[string]string{"total": "0"}},
+	{"device add", fixed("--public-url", "https://notes.example.org/"), "for 10 minutes", map[string]string{}},
+	{"device remove", func(h *home) []string { h.pair("laptop"); return []string{"laptop"} }, "The notes that are on it stay there", map[string]string{"name": "laptop"}},
 	{"password remove", fixed(), "There was no password", map[string]string{"removed": "false"}},
 	{"init", fixed("--database", "another.db"), "Keep a copy of the key", map[string]string{"encrypted": "true", "key_created": "false"}},
 }

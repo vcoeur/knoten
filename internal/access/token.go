@@ -125,14 +125,14 @@ func (a *Access) FindToken(ctx context.Context, secret string) (found Token, err
 	return found, err
 }
 
-// NeedsUseRecorded tells whether RecordUse would change something, so that most requests write nothing.
-func (a *Access) NeedsUseRecorded(token Token) bool { return token.LastUsed.Before(a.thisHour()) }
+// NeedsUseRecorded tells whether RecordUse or RecordDeviceUse would change something, so that most requests write nothing.
+func (a *Access) NeedsUseRecorded(lastUsed time.Time) bool { return lastUsed.Before(a.thisHour()) }
 
-// RecordUse keeps the hour in which a token was used.
-func (a *Access) RecordUse(ctx context.Context, token Token) error {
+// RecordUse keeps the hour in which the token with this name was used.
+func (a *Access) RecordUse(ctx context.Context, name string) error {
 	return a.store.Write(ctx, func(transaction *sql.Tx) error {
 		_, err := transaction.ExecContext(ctx, `UPDATE access_tokens SET last_used_at = ?1 WHERE name = ?2 AND coalesce(last_used_at, 0) < ?1`,
-			a.thisHour().UnixMilli(), token.Name)
+			a.thisHour().UnixMilli(), name)
 		return err
 	})
 }

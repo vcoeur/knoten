@@ -1,5 +1,5 @@
-// Package server offers the notes of one database over HTTP: to the owner in a browser, by a session, and to agents, by a
-// token. It finds out who is asking, calls internal/notes and writes JSON. It adds no rule about notes.
+// Package server offers the notes of one database over HTTP: to the owner in a browser, by a session, and to agents and the
+// devices of the owner, by a token. It finds out who is asking, calls internal/notes and writes JSON. It adds no rule about notes.
 //
 // Every route is in the table in routes.go, with who may use it.
 package server
@@ -72,7 +72,8 @@ type Server struct {
 	searches           *turns.Queue // Each one can take seconds, and holds a connection to the database.
 	agentCalls         *turns.ByAgent
 	agentFiles         *turns.ByAgent // Apart from the other calls, because a slow line can take an hour.
-	recordedUses       recordedUses
+	usesOfTokens       recordedUses
+	usesOfDevices      recordedUses
 
 	untrustedProxy, missingPublicURL sync.Once // Warnings.
 
@@ -233,7 +234,7 @@ func (s *Server) close() {
 	s.recording.Wait()
 }
 
-// recordedUses remembers for which tokens this hour is already recorded, or is being recorded.
+// recordedUses remembers for which tokens, by a name of each, this hour is already recorded, or is being recorded.
 type recordedUses struct {
 	mutex sync.Mutex
 	hours map[string]time.Time
@@ -253,14 +254,14 @@ func (r *recordedUses) isNew(name string, hour time.Time) bool {
 }
 
 // recordUse does not keep the request waiting: another program may be changing the database.
-func (s *Server) recordUse(ctx context.Context, token access.Token) {
-	if !s.Access.NeedsUseRecorded(token) || !s.recordedUses.isNew(token.Name, time.Now().UTC().Truncate(time.Hour)) {
+func (s *Server) recordUse(ctx context.Context, recorded *recordedUses, name string, record func(ctx context.Context, name string) error) {
+	if !recorded.isNew(name, time.Now().UTC().Truncate(time.Hour)) {
 		return
 	}
 	s.recording.Go(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.limits.turn)
 		defer cancel()
-		if err := s.Access.RecordUse(ctx, token); err != nil {
+		if err := record(ctx, name); err != nil {
 			s.log.Warn("the last use of a token could not be recorded")
 		}
 	})

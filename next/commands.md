@@ -167,11 +167,14 @@ A flag can lower what the environment gives, never raise it, and nothing turns a
 | Command | What it does |
 |---|---|
 | `knoten serve` | Offers the notes to a browser and to agents, until Ctrl+C. It listens on `127.0.0.1:7979`, or at `--listen ADDRESS`. `--public-url URL` is needed if other computers can reach it. `--trusted-proxy ADDRESS` is the address from which the reverse proxy connects, and `--max-upload MEGABYTES` is 100 |
-| `knoten password set` | Sets or changes the password for the server, and ends every session and login link. It asks for it, or reads one line from standard input. It is never an argument |
-| `knoten password remove` | Removes the password, and ends every session and login link |
+| `knoten password set` | Sets or changes the password for the server, and ends every session, login link and pairing code. It asks for it, or reads one line from standard input. It is never an argument |
+| `knoten password remove` | Removes the password, and ends every session, login link and pairing code |
 | `knoten token create NAME` | Makes a token for an agent, with `--access read`, `append` or `write`, and shows it once. `--expires DATE` is its last day |
 | `knoten token list` | Lists the tokens, with their end and the hour of their last use |
 | `knoten token revoke NAME` | Makes a token useless for good. Its name cannot be used again |
+| `knoten device add` | Makes a code with which one of your own devices can be paired with the server, and shows it once. It works once and for 10 minutes, and a new one, a start of the server or the end of every login ends it earlier. `--public-url URL` is the address of the server, as for `serve`. Without it, the code is for a server on the same computer. The side of the device is not in this version yet |
+| `knoten device list` | Lists the devices, also removed ones, with the hour of their last use |
+| `knoten device remove NAME-OR-ID` | Ends the access of a device at once. `device list` shows the ids. If a text is the id of one device and the name of another, it means the id. The notes that are on it stay there. Its name can be used again |
 
 Only the owner can use them.
 
@@ -203,7 +206,7 @@ A shell shows another code if the program is killed by a signal, for example 141
 | Error | Code | Meaning |
 |---|---|---|
 | `usage` | 1 | The command line or an environment variable is wrong |
-| `not_found` | 1 | There is no such note, revision, attachment or token. `close_titles` can help, and `in_trash` lists notes with this name in the trash |
+| `not_found` | 1 | There is no such note, revision, attachment, token or device. `close_titles` can help, and `in_trash` lists notes with this name in the trash |
 | `ambiguous` | 1 | Several notes in the trash have this name: see `candidates` |
 | `conflict` | 1 | The note has changed since `--from`: see `current_revision` and `text_file` |
 | `title_taken` | 1 | Another note has this title: see `taken_by`, its id |

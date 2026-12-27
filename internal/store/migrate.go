@@ -154,7 +154,7 @@ var migrations = []string{
 	CREATE TABLE access_tokens (
 		name         TEXT    PRIMARY KEY,
 		secret_hash  BLOB    NOT NULL UNIQUE,
-		kind         TEXT    NOT NULL, -- "agent". Sync will add one for the devices of the owner. An unknown kind opens nothing.
+		kind         TEXT    NOT NULL, -- "agent". An unknown kind opens nothing. The devices of the owner have a table of their own.
 		access       TEXT    NOT NULL, -- For an agent: "read", "append" or "write".
 		created_at   INTEGER NOT NULL,
 		expires_at   INTEGER, -- NULL if it has no end.
@@ -190,7 +190,7 @@ var migrations = []string{
 	-- Revisions that came from elsewhere and do not count yet, because the others of their note are missing.
 	CREATE TABLE waiting_revisions (
 		number           INTEGER PRIMARY KEY AUTOINCREMENT, -- The order in which they came. Never given twice, so it names the content too.
-		sender           TEXT    NOT NULL, -- The name of the device, or '' for the server.
+		sender           TEXT    NOT NULL, -- The id of the device, or '' for the server.
 		received_at      INTEGER NOT NULL,
 		size             INTEGER NOT NULL, -- About the bytes that it takes here.
 		id               TEXT    NOT NULL,
@@ -231,6 +231,29 @@ var migrations = []string{
 		problem       TEXT    NOT NULL -- Why it could not be taken over, or ''.
 	) STRICT;
 	CREATE INDEX sync_wanted_order ON sync_wanted(change_number)`,
+
+	// The devices of the owner that may sync with this server. The rules are in the access package.
+	`CREATE TABLE access_devices (
+		id           TEXT    PRIMARY KEY, -- Random, and never given to another device.
+		name         TEXT    NOT NULL,
+		secret_hash  BLOB    NOT NULL UNIQUE,
+		created_at   INTEGER NOT NULL,
+		removed_at   INTEGER, -- The row of a removed device stays.
+		last_used_at INTEGER  -- Only to the hour.
+	) STRICT;
+	CREATE UNIQUE INDEX access_devices_name ON access_devices(name) WHERE removed_at IS NULL;
+
+	CREATE TABLE access_pairing_codes (
+		secret_hash BLOB    PRIMARY KEY,
+		expires_at  INTEGER NOT NULL
+	) STRICT;
+
+	-- Tells this database from every other one. A backup has the same identity, so a device knows a restored server again.
+	CREATE TABLE access_identity (
+		only_row INTEGER PRIMARY KEY CHECK (only_row = 1),
+		identity TEXT    NOT NULL
+	) STRICT;
+	INSERT INTO access_identity VALUES (1, lower(hex(randomblob(16))))`,
 }
 
 // migrate applies the missing changes in one transaction: the database gets all of them or none.

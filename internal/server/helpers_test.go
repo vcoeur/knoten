@@ -236,6 +236,35 @@ func (r *running) token(name string, level notes.Access) header {
 	return bearer(secret)
 }
 
+// pairingSecret makes a pairing code, and returns what a device sends.
+func (r *running) pairingSecret() string {
+	r.Helper()
+	code, _, err := r.Access.ReplacePairingCode(r.Context(), notes.Owner(), r.URL())
+	if err != nil {
+		r.Fatal(err)
+	}
+	return code.Secret
+}
+
+// device pairs a device, and returns its token.
+func (r *running) device(name string) header {
+	r.Helper()
+	_, secret, err := r.Access.PairDevice(r.Context(), r.pairingSecret(), name)
+	if err != nil {
+		r.Fatal(err)
+	}
+	return bearer(secret)
+}
+
+func (r *running) devices() []access.Device {
+	r.Helper()
+	found, err := r.Access.Devices(r.Context(), notes.Owner())
+	if err != nil {
+		r.Fatal(err)
+	}
+	return found
+}
+
 // logIn starts a session with a new link, and returns its cookie.
 func (r *running) logIn() header {
 	r.Helper()

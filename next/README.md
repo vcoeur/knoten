@@ -226,7 +226,7 @@ Only the core exists: functions in `internal/notes/` for both sides, without net
 
 ### What each side knows
 
-- Every change of a note gets a number that is never given again, and a random mark. A device remembers the last pair that it read, and the newest one that the server had at its last answer. **A server that was restored from a backup does not know these pairs any more.** Then the device compares everything, and sends again what is missing. This is why that newest pair comes with each change that is sent, each request for more changes, and each request for the revisions of a note. Nothing that such a server says makes a device confirm or forget something.
+- Every change of a note, and every purge, gets a number that is never given again, and a random mark. A device remembers the last pair that it read, and the newest one that the server had at its last answer. **A server that was restored from a backup does not know these pairs any more.** Then the device compares everything, and sends again what is missing. This is why that newest pair comes with each change that is sent, each request for more changes, and each request for the revisions of a note. Nothing that such a server says makes a device confirm or forget something.
 - A device remembers for each note which revision the server has. What differs from it waits to be sent. Changes that hide a note go first, also before the device takes over what is new, because agents can read the note on the server until then.
 - **A device needs one lock for its database during a whole round**, also against other programs. Two rounds at once can lose a note: one of them compares everything after a restore, while the other still confirms what it received before. Reading and writing notes needs no such lock.
 - Received revisions wait in a table of their own until all of a note are there. Then the note changes in one transaction. What waits for more than a week is removed, and so is everything that waits of a note if one of its revisions is refused. Each sender can have at most 1 GB there. Each text is compared with its hash again before it is used.
@@ -248,7 +248,7 @@ If the two contradict each other, or if the result would be over a limit, the se
 
 The server and the devices each hide conflict notes by themselves. The revision for that depends only on the one before it, so all make the same one, with the same id, and there is nothing to merge. The id starts with `HIDDENBY` and follows from the content. No other revision can have such an id, so nobody can take it first and keep the note visible.
 
-A purge removes a note only from the database where it is done, for now. It comes back from another device when it is changed there.
+A purge removes a note only from the database where it is done, for now. It comes back from another device when it is changed there. No list of changes names the purge, but its number is the newest one, so a device that has synced since notices when the server is put back to a backup from before the purge.
 
 ## Server
 

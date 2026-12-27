@@ -262,6 +262,10 @@ func (n *Notebook) Purge(ctx context.Context, viewer Viewer, id, startedFrom str
 		if err := s.execute(`DELETE FROM waiting_revisions WHERE note_id = ?`, id); err != nil { // They hold the purged text too.
 			return err
 		}
+		// A device that heard from this database after the purge must notice if it is put back to a backup from before.
+		if _, err := s.drawChange(); err != nil {
+			return err
+		}
 		return s.execute(`DELETE FROM notes WHERE number = ?`, number) // The other tables follow. Search has no trash.
 	})
 }

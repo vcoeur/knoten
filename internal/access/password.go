@@ -37,7 +37,7 @@ type Cost struct {
 // RecommendedCost is the second choice of RFC 9106, for computers without much memory: 64 MiB.
 var RecommendedCost = Cost{Passes: 3, Memory: 64 << 10, Threads: 4}
 
-// SetPassword replaces the password of the owner and ends every session and login link.
+// SetPassword replaces the password of the owner and ends every session, login link and pairing code.
 func (a *Access) SetPassword(ctx context.Context, viewer notes.Viewer, password string) error {
 	if err := viewer.RequireOwner(); err != nil {
 		return err
@@ -62,7 +62,7 @@ func (a *Access) SetPassword(ctx context.Context, viewer notes.Viewer, password 
 	})
 }
 
-// RemovePassword makes it impossible to log in with a password, and ends every session and login link. It tells whether there was one.
+// RemovePassword makes it impossible to log in with a password, and ends every session, login link and pairing code. It tells whether there was one.
 func (a *Access) RemovePassword(ctx context.Context, viewer notes.Viewer) (wasSet bool, err error) {
 	if err := viewer.RequireOwner(); err != nil {
 		return false, err
@@ -76,11 +76,6 @@ func (a *Access) RemovePassword(ctx context.Context, viewer notes.Viewer) (wasSe
 		return endEveryLogin(ctx, transaction)
 	})
 	return wasSet, err
-}
-
-// endEveryLogin also covers links that were not used yet: whoever has one could still start a session.
-func endEveryLogin(ctx context.Context, transaction *sql.Tx) error {
-	return errors.Join(endEverySession(ctx, transaction), removeLinks(ctx, transaction))
 }
 
 // HasPassword tells whether there is a password.

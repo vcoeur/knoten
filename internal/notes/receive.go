@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// fromServer is the sender of what a device receives. A server uses the names of the devices.
+// fromServer is the sender of what a device receives. A server uses the ids of the devices.
 const fromServer = ""
 
 // mostRevisionsAtOnce and mostBytesAtOnce limit what a server adds to one note in one step, because nobody else can save meanwhile, and
@@ -101,7 +101,7 @@ type NoteProblem struct {
 }
 
 // Receive checks revisions that come from elsewhere and lets them wait until Accept or Merge finds all of their note. sender is
-// the name of the device that sent them, or empty on a device. A note with a problem does not stop the others, and nothing of it
+// the id of the device that sent them, or empty on a device. A note with a problem does not stop the others, and nothing of it
 // from this sender waits any more: it would only take the place of the others. Only the owner may use it.
 func (n *Notebook) Receive(ctx context.Context, viewer Viewer, sender string, revisions []SharedRevision) (problems []NoteProblem, err error) {
 	if err := viewer.require(owner); err != nil {

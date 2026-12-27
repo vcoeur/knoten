@@ -97,7 +97,7 @@ func TestEveryChangeHasANumber(t *testing.T) {
 	if err := notebook.Purge(t.Context(), Owner(), note.ID, note.RevisionID); err != nil {
 		t.Fatal(err)
 	}
-	if list := changesOf(t, notebook, last); len(list.Notes) != 0 || list.Last != last {
+	if list := changesOf(t, notebook, last); len(list.Notes) != 0 || list.Last != last || list.Newest.Number <= last.Number {
 		t.Errorf("after the purge of the newest change: %+v", list)
 	}
 	other := createNote(t, notebook, "B", "")
@@ -429,7 +429,7 @@ func TestAProblemForgetsWhatWasReceived(t *testing.T) {
 	}
 	_, err := w.move(w.server, device, fromServer, note.ID, nil, "")
 	must(t, 0, err)
-	if err := device.SetProblem(t.Context(), Owner(), WantedNote{NoteID: note.ID}, ErrMissingParent); err != nil {
+	if err := device.SetProblem(t.Context(), Owner(), WantedNote{NoteID: note.ID}, ErrMissingParent, Position{}); err != nil {
 		t.Fatal(err)
 	}
 	wanted, err := device.Wanted(t.Context(), Owner(), 0, 10)
@@ -987,6 +987,7 @@ func TestDatabasesFromBeforeSync(t *testing.T) {
 	err := old.store.Write(t.Context(), func(transaction *sql.Tx) error {
 		_, err := transaction.ExecContext(t.Context(), `DROP TABLE note_sync; DROP TABLE changes; DROP TABLE waiting_revisions; DROP TABLE sync_state;
 			DROP TABLE sync_wanted; DROP INDEX revisions_conflict; UPDATE revisions SET unsent = 1;
+			DROP TABLE access_devices; DROP TABLE access_pairing_codes; DROP TABLE access_identity;
 			PRAGMA user_version=3`)
 		return err
 	})
@@ -1375,7 +1376,7 @@ func TestTwoRoundsOfOneDevice(t *testing.T) {
 			return device.Merge(t.Context(), Owner(), wanted, head, "laptop", Position{})
 		},
 		"not found": func(wanted WantedNote, _ string) error {
-			return device.SetProblem(t.Context(), Owner(), wanted, ErrNotFound)
+			return device.SetProblem(t.Context(), Owner(), wanted, ErrNotFound, Position{})
 		},
 	} {
 		edit(t, w.server.Notebook, note.ID, Change{Body: pointer(name + " b")})
@@ -1648,6 +1649,85 @@ func TestTwoRestoresInOnePull(t *testing.T) {
 	w.settle()
 	if got := getNote(t, w.server, note.ID); got.Body != "2" || !got.Hidden {
 		t.Errorf("the server has %+v", got)
+	}
+}
+
+// A purge on the server is taken back with a backup. Nothing else changed there since, so only the number of the purge tells the device.
+func TestARestoreAfterAPurge(t *testing.T) {
+	for name, test := range map[string]struct {
+		afterDeletion func(w *syncWorld)
+		pull          func(w *syncWorld, purge func())
+	}{
+		"told by the list of changes": {
+			// Otherwise the device reads only to before the deletion, and hears of it after the restore.
+			func(w *syncWorld) { createNote(w.t, w.server.Notebook, "Other", "") },
+			func(w *syncWorld, purge func()) {
+				purge()
+				w.syncAll(w.devices[0])
+			},
+		},
+		"told when it asks for the note": {
+			func(w *syncWorld) {}, // Pulling another note would bring the newest change too.
+			func(w *syncWorld, purge func()) {
+				w.beforeCall(map[int]func(){callForRevisions: purge})
+				isDone, err := w.pull(w.devices[0])
+				if must(w.t, isDone, err); !isDone {
+					w.t.Fatal("the pull did not end")
+				}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newSyncWorld(t, 1)
+			note := w.sharedNote(Content{Title: "Note", Body: "1"})
+			w.settle()
+			edit(t, w.server.Notebook, note.ID, Change{Body: pointer("2")})
+			deleted := deleteNote(t, w.server.Notebook, note.ID)
+			test.afterDeletion(w)
+			backup := w.backup(w.server)
+			test.pull(w, func() { must(t, 0, w.server.Purge(t.Context(), Owner(), note.ID, deleted.RevisionID)) })
+			w.replace(w.server, backup)
+			edit(t, w.devices[0].Notebook, note.ID, Change{Hidden: pointer(true)})
+			w.settle()
+			if got := getNote(t, w.server, note.ID); got.Body != "2" || !got.Hidden {
+				t.Errorf("the server has %+v", got)
+			}
+		})
+	}
+}
+
+// Only the answer that a note is gone proves something, and only if it is newer than the proof that the device has.
+func TestTheProofThatANoteIsGone(t *testing.T) {
+	w := newSyncWorld(t, 1)
+	device := w.devices[0]
+	note := createNote(t, w.server.Notebook, "Note", "")
+	w.takeChanges(device)
+	wanted, err := device.Wanted(t.Context(), Owner(), 0, 10)
+	must(t, wanted, err)
+	state, err := device.SyncState(t.Context(), Owner())
+	before := must(t, state, err).Proof
+	deleted := deleteNote(t, w.server.Notebook, note.ID)
+	must(t, 0, w.server.Purge(t.Context(), Owner(), note.ID, deleted.RevisionID))
+	part, err := w.server.RevisionsAfter(t.Context(), Owner(), note.ID, nil, "", before, 1<<20)
+	requireError(t, "asking for a purged note", err, ErrNotFound)
+	if newest := changesOf(t, w.server.Notebook, Position{}).Newest; part.Newest != newest || newest.Number <= before.Number {
+		t.Errorf("the newest change is %+v, and the answer has %+v", newest, part.Newest)
+	}
+	for _, step := range []struct {
+		name    string
+		problem error
+		proof   Position
+		want    Position
+	}{
+		{"another problem", ErrBadRevision, part.Newest, before},
+		{"gone", ErrNotFound, part.Newest, part.Newest},
+		{"gone, by an older answer", ErrNotFound, before, part.Newest},
+	} {
+		must(t, 0, device.SetProblem(t.Context(), Owner(), wanted[0], step.problem, step.proof))
+		state, err := device.SyncState(t.Context(), Owner())
+		if must(t, state, err); state.Proof != step.want {
+			t.Errorf("%s: the proof is %+v, want %+v", step.name, state.Proof, step.want)
+		}
 	}
 }
 

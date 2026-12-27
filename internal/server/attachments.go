@@ -142,6 +142,8 @@ func sendAttachment(q *request) error {
 	}
 	setFileHeaders(q.answer.Header(), file)
 	if q.Method == http.MethodHead {
+		// The request can have waited for its turn until the time to send was over.
+		http.NewResponseController(q.answer).SetWriteDeadline(time.Now().Add(q.server.limits.send))
 		q.answer.WriteHeader(http.StatusOK)
 		return nil
 	}

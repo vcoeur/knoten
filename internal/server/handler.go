@@ -98,8 +98,8 @@ func (s *Server) refuse(r *http.Request) error {
 		return errNoSuchCall
 	}
 	query, _ := url.QueryUnescape(r.URL.RawQuery)
-	if access.ContainsToken(r.URL.Path) || access.ContainsToken(r.URL.RawQuery) || access.ContainsToken(query) {
-		return failed(exchange.KindUsage, "a token must not be in an address, because addresses are kept in many places. Revoke this one, and send tokens in the header Authorization")
+	if access.ContainsSecret(r.URL.Path) || access.ContainsSecret(r.URL.RawQuery) || access.ContainsSecret(query) {
+		return failed(exchange.KindUsage, "a token or a pairing code must not be in an address, because addresses are kept in many places. Revoke this one, or remove its device, and send tokens in the header Authorization")
 	}
 	if err := s.crossOrigin.Check(r); err != nil {
 		return failed(exchange.KindForbidden, "this change comes from another web site")
@@ -145,7 +145,7 @@ func (s *Server) newMux(routes []route) (*http.ServeMux, error) {
 	mux := http.NewServeMux()
 	for position := range routes {
 		route := &routes[position]
-		if route.who <= undecided || route.who > owner {
+		if route.who <= undecided || route.who > device {
 			return nil, fmt.Errorf("the route %s does not say who may use it", route.pattern())
 		}
 		mux.HandleFunc(route.pattern(), func(w http.ResponseWriter, r *http.Request) {
@@ -199,13 +199,19 @@ func (q *request) admit() (err error) {
 	if q.visitor, err = q.server.identify(q.Request); err != nil {
 		return err
 	}
-	if q.visitor.level < q.route.who {
+	switch {
+	case q.visitor.level.mayUse(q.route.who):
+		return nil
+	case q.route.who == device:
+		return failed(exchange.KindForbidden, "only a paired device can use the calls for sync")
+	case q.visitor.level == device:
+		return failed(exchange.KindForbidden, "the token of a device only opens the calls for sync")
+	default:
 		return failed(exchange.KindForbidden, "this token has %s access, which does not allow that", q.visitor.token.Access)
 	}
-	return nil
 }
 
-// takePlace waits until few enough requests of the same token are at work. The owner does not wait.
+// takePlace waits until few enough requests of the same token are at work. The owner and the devices do not wait.
 func (q *request) takePlace() (done func(), err error) {
 	agent, limits := q.visitor.token.Name, q.server.limits
 	if agent == "" {

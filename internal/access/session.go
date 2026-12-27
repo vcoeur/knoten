@@ -105,27 +105,28 @@ func (a *Access) EndSession(ctx context.Context, viewer notes.Viewer, id string)
 	})
 }
 
-// EndSessions ends every session.
+// EndSessions ends every session, login link and pairing code.
 func (a *Access) EndSessions(ctx context.Context, viewer notes.Viewer) error {
 	if err := viewer.RequireOwner(); err != nil {
 		return err
 	}
-	return a.store.Write(ctx, func(transaction *sql.Tx) error { return endEverySession(ctx, transaction) })
+	return a.store.Write(ctx, func(transaction *sql.Tx) error { return endEveryLogin(ctx, transaction) })
 }
 
-func endEverySession(ctx context.Context, transaction *sql.Tx) error {
+// endEveryLogin also covers what was not used yet: whoever has a link or a code could still get in.
+func endEveryLogin(ctx context.Context, transaction *sql.Tx) error {
 	_, err := transaction.ExecContext(ctx, `DELETE FROM access_sessions`)
-	return err
+	return errors.Join(err, removeUnused(ctx, transaction))
 }
 
-// ReplaceLink makes a code that lets the owner log in once, and makes every earlier code useless.
+// ReplaceLink makes a code that lets the owner log in once, and makes every earlier code useless, also for pairing.
 func (a *Access) ReplaceLink(ctx context.Context, viewer notes.Viewer) (code string, expires time.Time, err error) {
 	if err := viewer.RequireOwner(); err != nil {
 		return "", time.Time{}, err
 	}
 	code, expires = newSecret(), timeFrom(a.milliseconds()).Add(LinkLifetime)
 	err = a.store.Write(ctx, func(transaction *sql.Tx) error {
-		if err := removeLinks(ctx, transaction); err != nil {
+		if err := removeUnused(ctx, transaction); err != nil {
 			return err
 		}
 		_, err := transaction.ExecContext(ctx, `INSERT INTO access_login_links (secret_hash, expires_at) VALUES (?, ?)`,
@@ -135,17 +136,18 @@ func (a *Access) ReplaceLink(ctx context.Context, viewer notes.Viewer) (code str
 	return code, expires, err
 }
 
-// RemoveLinks makes every code useless.
+// RemoveLinks makes every login link and pairing code useless.
 func (a *Access) RemoveLinks(ctx context.Context, viewer notes.Viewer) error {
 	if err := viewer.RequireOwner(); err != nil {
 		return err
 	}
-	return a.store.Write(ctx, func(transaction *sql.Tx) error { return removeLinks(ctx, transaction) })
+	return a.store.Write(ctx, func(transaction *sql.Tx) error { return removeUnused(ctx, transaction) })
 }
 
-func removeLinks(ctx context.Context, transaction *sql.Tx) error {
+// removeUnused removes login links and pairing codes.
+func removeUnused(ctx context.Context, transaction *sql.Tx) error {
 	_, err := transaction.ExecContext(ctx, `DELETE FROM access_login_links`)
-	return err
+	return errors.Join(err, removePairingCodes(ctx, transaction))
 }
 
 // UseLink starts a session with a code from ReplaceLink. It works once, even if two requests bring the code together.
