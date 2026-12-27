@@ -429,7 +429,7 @@ func TestFilesOfEarlierRevisionsDoNotSlowASave(t *testing.T) {
 	note := createAs(t, notebook, agent, Content{Title: "Files", Body: body.String()}, false)
 	executeSQL(t, notebook, `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?)
 		INSERT INTO revisions (id, note_id, parent_withheld, created_at, note_created_at, author, unsent, hash, hidden, deleted, title, kind, aliases, properties, body)
-		SELECT 'extra' || x, note_id, 0, 1, 1, author, 1, hash, 0, 0, title, kind, '[]', '{}', '' FROM revisions, c`, revisions)
+		SELECT 'extra' || x, note_id, 0, 1, 1, author, 0, hash, 0, 0, title, kind, '[]', '{}', '' FROM revisions, c`, revisions)
 	executeSQL(t, notebook, `INSERT INTO revision_attachments SELECT r.sequence, a.hash FROM revisions r, attachments a WHERE r.id LIKE 'extra%'`)
 	quickest := time.Hour
 	err := notebook.write(t.Context(), agent, agentAppending, func(s *session) error {

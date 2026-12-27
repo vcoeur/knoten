@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
+	"math/bits"
 	"slices"
 	"strings"
 	"time"
@@ -111,7 +113,8 @@ func (s *session) derive(note Note, aliasesSince map[string]int64) derived {
 	return result
 }
 
-// followAliases gives the time since when the note has had each alias, after a revision made at that time.
+// followAliases gives the time since when the note has had each alias, after a revision made at that time that continues from
+// the state before.
 func followAliases(before map[string]int64, aliases []string, revisionTime int64) map[string]int64 {
 	after := map[string]int64{}
 	for _, alias := range aliases {
@@ -125,12 +128,214 @@ func followAliases(before map[string]int64, aliases []string, revisionTime int64
 	return after
 }
 
-func (s *session) indexNote(number int64, note Note) error {
-	before, err := s.loadAliasesSince(number)
-	if err != nil {
-		return err
+// earliest joins the dates of two parents: what both sides had, the note has had since the earlier date.
+func earliest(dates, others map[string]int64) map[string]int64 {
+	joined := maps.Clone(dates)
+	if joined == nil {
+		joined = map[string]int64{}
 	}
-	return s.storeDerived(number, s.derive(note, followAliases(before, note.Aliases, note.Updated.UnixMilli())))
+	for key, since := range others {
+		if other, isInBoth := joined[key]; !isInBoth || since < other {
+			joined[key] = since
+		}
+	}
+	return joined
+}
+
+// lineage is the part of a revision on which the dates of aliases depend.
+type lineage struct {
+	id      string
+	parents []string
+	created int64
+	aliases []string
+}
+
+func scanLineage(row scanner) (found lineage, err error) {
+	var parentID, secondParentID sql.NullString
+	var aliases string
+	if err := row.Scan(&found.id, &parentID, &secondParentID, &found.created, &aliases); err != nil {
+		return lineage{}, err
+	}
+	found.parents = namedParents(parentID, secondParentID)
+	found.aliases, err = readAliases(aliases, "revision "+found.id)
+	return found, err
+}
+
+func namedParents(ids ...sql.NullString) (parents []string) {
+	for _, id := range ids {
+		if id.String != "" {
+			parents = append(parents, id.String)
+		}
+	}
+	return parents
+}
+
+// lineageWalk gives the revisions of a note to visit, each before its parents, until visit returns false.
+type lineageWalk func(visit func(lineage) (goOn bool, err error)) error
+
+// walkStored visits the whole history of a note. The sequence of a parent is always the lower one.
+func (s *session) walkStored(noteID string) lineageWalk {
+	return func(visit func(lineage) (bool, error)) error {
+		return s.eachRow(func(row scanner) (bool, error) {
+			found, err := scanLineage(row)
+			if err != nil {
+				return false, err
+			}
+			return visit(found)
+		}, `SELECT id, parent_id, second_parent_id, created_at, aliases FROM revisions WHERE note_id = ? ORDER BY sequence DESC`, noteID)
+	}
+}
+
+func (s *session) countMerges(noteID string) (merges int, err error) {
+	err = s.queryRow(`SELECT count(*) FROM revisions WHERE note_id = ? AND second_parent_id IS NOT NULL`, noteID).Scan(&merges)
+	return merges, err
+}
+
+// storedAliasesSince returns since when a note has had the aliases of one of its revisions.
+func (s *session) storedAliasesSince(noteID, revisionID string, aliases []string) (map[string]int64, error) {
+	if len(aliases) == 0 {
+		return map[string]int64{}, nil
+	}
+	merges, err := s.countMerges(noteID)
+	if err != nil {
+		return nil, err
+	}
+	search := aliasSearch{since: map[string]int64{}}
+	return search.since, search.run(revisionID, aliases, merges, s.walkStored(noteID))
+}
+
+// aliasSearch finds since when a note has had the aliases of one revision. It follows them back through the parents that have them
+// too. A revision whose parents do not have an alias is where it began, and if there are several, the earliest one counts. The
+// order in which the revisions arrived differs between two databases, and the parents do not.
+type aliasSearch struct {
+	since map[string]int64 // By the key of the alias.
+	// followed tells how much the merges needed until now. It depends only on the revisions, so it is the same on every side.
+	followed int64
+	// most ends the search with ErrTooLong when followed is over it, unless it is 0.
+	most int64
+
+	keys []string
+	bits map[string]int
+	// waitingFor has the revisions whose parent, by its id, was not visited yet.
+	waitingFor map[string][]*followedRevision
+}
+
+// mostFollowed limits the memory of a search, which holds two bits for each alias in each merge. Every side refuses a history
+// that needs more, so that no note arrives on some of them only. It is over 12,000 merges with 20,000 aliases, or 500,000 with a few.
+// Only tests change it.
+var mostFollowed int64 = 1 << 28
+
+// mergeCost is what a merge needs besides its aliases, as a number of aliases.
+const mergeCost = 500
+
+type followedRevision struct {
+	followed, missing bitSet // Those of its aliases that are searched for, and those that no parent had until now.
+	created           int64
+	parentsLeft       int
+}
+
+// run needs at least as many merges as the walk has. More only make it slower.
+func (a *aliasSearch) run(headID string, aliases []string, merges int, walk lineageWalk) error {
+	keys := make([]string, len(aliases))
+	for position, alias := range aliases {
+		keys[position] = titleKey(alias)
+	}
+	// A note can get more aliases after its merges. Then they do not all fit in memory at once.
+	atOnce := int(max(mostFollowed/int64(merges+1), 1))
+	for part := range slices.Chunk(keys, atOnce) {
+		a.keys, a.bits = part, map[string]int{}
+		for bit, key := range part {
+			a.bits[key] = bit
+		}
+		all := newBitSet(len(part))
+		for bit := range part {
+			all.add(bit)
+		}
+		a.waitingFor = map[string][]*followedRevision{headID: {{followed: all, missing: newBitSet(len(part)), parentsLeft: 1}}}
+		if err := walk(a.visit); err != nil {
+			return err
+		}
+		for _, children := range a.waitingFor { // Their parent is withheld or lost.
+			for _, child := range children {
+				a.began(child)
+			}
+		}
+	}
+	return nil
+}
+
+func (a *aliasSearch) visit(revision lineage) (goOn bool, err error) {
+	children := a.waitingFor[revision.id]
+	if len(children) == 0 {
+		return true, nil
+	}
+	delete(a.waitingFor, revision.id)
+	has := newBitSet(len(a.keys))
+	for _, alias := range revision.aliases {
+		if bit, isSearched := a.bits[titleKey(alias)]; isSearched {
+			has.add(bit)
+		}
+	}
+	current := &followedRevision{followed: newBitSet(len(a.keys)), created: revision.created, parentsLeft: len(revision.parents)}
+	for _, child := range children {
+		for word := range has {
+			current.followed[word] |= child.followed[word] & has[word]
+			child.missing[word] &^= has[word]
+		}
+		if child.parentsLeft--; child.parentsLeft == 0 {
+			a.began(child)
+		}
+	}
+	count := current.followed.count()
+	if count > 0 {
+		current.missing = slices.Clone(current.followed)
+		for _, parent := range revision.parents {
+			a.waitingFor[parent] = append(a.waitingFor[parent], current)
+		}
+		switch len(revision.parents) {
+		case 0:
+			a.began(current)
+		case 2:
+			a.followed += mergeCost + int64(count)
+		}
+	}
+	if a.most > 0 && a.followed > a.most {
+		return false, fmt.Errorf("%w: its history has too many merges for so many aliases", ErrTooLong)
+	}
+	return len(a.waitingFor) > 0, nil
+}
+
+func (a *aliasSearch) began(revision *followedRevision) {
+	for bit := range revision.missing.all() {
+		if since, isKnown := a.since[a.keys[bit]]; !isKnown || revision.created < since {
+			a.since[a.keys[bit]] = revision.created
+		}
+	}
+}
+
+type bitSet []uint64
+
+func newBitSet(size int) bitSet { return make(bitSet, (size+63)/64) }
+
+func (b bitSet) add(bit int) { b[bit/64] |= 1 << (bit % 64) }
+
+func (b bitSet) count() (count int) {
+	for _, word := range b {
+		count += bits.OnesCount64(word)
+	}
+	return count
+}
+
+func (b bitSet) all() iter.Seq[int] {
+	return func(yield func(int) bool) {
+		for position, word := range b {
+			for ; word != 0; word &= word - 1 {
+				if !yield(position*64 + bits.TrailingZeros64(word)) {
+					return
+				}
+			}
+		}
+	}
 }
 
 func (s *session) markDerived(number int64) error {
@@ -391,7 +596,7 @@ func (s *session) deriveAgain(id string) error {
 	if err := s.execute(`UPDATE notes SET title_key = ? WHERE number = ? AND title_key <> ?`, key, number, key); err != nil {
 		return err
 	}
-	var aliasesSince map[string]int64
+	var aliases []string
 	revisions, err := queryAll(s, scanText, `SELECT id FROM revisions WHERE note_id = ? ORDER BY sequence`, id)
 	if err != nil {
 		return err
@@ -401,13 +606,19 @@ func (s *session) deriveAgain(id string) error {
 		if err != nil {
 			return err
 		}
-		aliasesSince = followAliases(aliasesSince, found.Aliases, found.created)
+		if found.id == note.RevisionID {
+			aliases = found.Aliases
+		}
 		if err := s.execute(`DELETE FROM revision_attachments WHERE revision = ?`, found.sequence); err != nil {
 			return err
 		}
 		if err := s.indexRevision(found.sequence, attachmentHashes(found.Content)); err != nil {
 			return err
 		}
+	}
+	aliasesSince, err := s.storedAliasesSince(id, note.RevisionID, aliases)
+	if err != nil {
+		return err
 	}
 	for _, table := range derivedTables { // All of it, because a repair must not trust what is there.
 		if err := s.execute(`DELETE FROM `+table+` WHERE note = ?`, number); err != nil {

@@ -14,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ncruces/go-sqlite3/vfs"
+	"github.com/ncruces/go-sqlite3/vfs/adiantum"
 )
 
 func createUntilKilled(ctx context.Context, path string, key Key) error {
@@ -71,7 +74,13 @@ func restoreSlowly(ctx context.Context, path, backup string, key Key) error {
 // waitForStarted waits until a worker has reported the start of a number of steps.
 func waitForStarted(running *worker, count int) {
 	running.t.Helper()
-	for running.started() < count {
+	waitUntil(running, func() bool { return running.started() >= count })
+}
+
+// waitUntil fails the test if the worker ends before the condition holds.
+func waitUntil(running *worker, condition func() bool) {
+	running.t.Helper()
+	for !condition() {
 		select {
 		case <-running.done:
 			running.t.Fatalf("the worker stopped early: %s", running.result)
@@ -167,6 +176,77 @@ func TestGateKillsDuringCreateBackupAndMigration(t *testing.T) {
 	}
 }
 
+// slowLayer reports each write to a database file and pauses, so that a kill can land after any of them.
+type slowLayer struct{ systemLayer }
+
+func (l slowLayer) OpenFilename(name *vfs.Filename, flags vfs.OpenFlag) (vfs.File, vfs.OpenFlag, error) {
+	file, openedFlags, err := l.systemLayer.OpenFilename(name, flags)
+	if opened, isDatabase := file.(databaseFile); isDatabase {
+		return slowFile{opened}, openedFlags, err
+	}
+	return file, openedFlags, err
+}
+
+type slowFile struct{ databaseFile }
+
+func (f slowFile) WriteAt(content []byte, offset int64) (int, error) {
+	written, err := f.databaseFile.WriteAt(content, offset)
+	fmt.Println("begin", "page", offset/pageSize)
+	time.Sleep(5 * time.Millisecond)
+	return written, err
+}
+
+// migrateSlowly opens and closes a database. The migration is short enough for SQLite to move the WAL only at the end.
+func migrateSlowly(ctx context.Context, path string, key Key) error {
+	slow := slowLayer{systemLayer{vfs.Find("").(vfs.VFSFilename)}}
+	vfs.Register(plainLayer, slow)
+	vfs.Register(encryptedLayer, adiantum.Wrap(slow, nil))
+	return reportAndWait(func() error {
+		opened, err := Open(ctx, path, key)
+		if err != nil {
+			return err
+		}
+		return opened.Close()
+	})
+}
+
+// A kill between two pages, while the WAL of a migration is moved into the file, leaves a database that opens.
+func TestGateKillsWhileTheWALIsMoved(t *testing.T) {
+	bothKinds(t, func(t *testing.T, key Key) {
+		path := filepath.Join(t.TempDir(), "notes.db")
+		old := createBeforeSync(t, path, key)
+		if _, err := old.database.ExecContext(t.Context(), gateSchema); err != nil {
+			t.Fatal(err)
+		}
+		const operations = 20
+		for operation := 1; operation <= operations; operation++ {
+			if err := writeOperation(t.Context(), old, "parent", operation); err != nil {
+				t.Fatal(err)
+			}
+		}
+		closeStore(t, old)
+
+		inside := 0
+		for pages := 1; ; pages += gateRounds(4, 1) {
+			target := filepath.Join(t.TempDir(), "notes.db")
+			copyDatabase(t, path, target)
+			victim := startWorker(t, "migrate slowly", target, key.text())
+			waitUntil(victim, func() bool { return victim.started() >= 1+pages || victim.confirmed() > 0 })
+			finished := victim.confirmed() > 0
+			victim.kill()
+			requireDatabase(t, target, key, map[string]int{"parent": operations})
+			if finished {
+				break
+			}
+			inside++
+		}
+		t.Logf("%d kills while the WAL was moved", inside)
+		if inside < 5 {
+			t.Error("too few kills landed while the WAL was moved")
+		}
+	})
+}
+
 func interruptedMigrations() []string {
 	return append(append([]string{}, migrations...),
 		`CREATE TABLE added (id INTEGER, content BLOB)`,
@@ -178,12 +258,18 @@ func interruptedMigrations() []string {
 // wasMigrated fails the test if the database is anything between not migrated and migrated.
 func wasMigrated(t *testing.T, path string, key Key, operations int) bool {
 	t.Helper()
-	database, err := openDatabase(path, key)
+	released, interrupted := migrations, interruptedMigrations()
+	opened, err := Open(t.Context(), path, key)
+	if errors.Is(err, ErrNewerVersion) {
+		migrations = interrupted
+		defer func() { migrations = released }()
+		opened, err = Open(t.Context(), path, key)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened := &Store{database: database, path: path, key: key}
 	defer opened.Close()
+	database := opened.database
 	requireOperations(t, opened, map[string]int{"parent": operations})
 	version, err := schemaVersion(t.Context(), database)
 	if err != nil {
@@ -197,8 +283,8 @@ func wasMigrated(t *testing.T, path string, key Key, operations int) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	migrated := version == len(interruptedMigrations()) && tables == 2 && rows == 4000
-	if !migrated && (version != len(migrations) || tables != 0) {
+	migrated := version == len(interrupted) && tables == 2 && rows == 4000
+	if !migrated && (version != len(released) || tables != 0) {
 		t.Errorf("half migrated: version %d, %d tables, %d rows", version, tables, rows)
 	}
 	return migrated
@@ -311,9 +397,7 @@ func TestGateKillsWhileReleasingSpace(t *testing.T) {
 			before := unusedPages()
 			victim := startWorker(t, "release", path, key.text())
 			if round%2 == 0 {
-				for unusedPages() >= before && victim.confirmed() == 0 {
-					time.Sleep(time.Millisecond)
-				}
+				waitUntil(victim, func() bool { return unusedPages() < before || victim.confirmed() > 0 })
 				victim.kill()
 			} else {
 				killAtSomeMoment(victim, round, 300*time.Millisecond)

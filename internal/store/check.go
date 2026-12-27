@@ -49,13 +49,19 @@ func checkStructure(ctx context.Context, transaction *sql.Tx) error {
 }
 
 func checkForeignKeys(ctx context.Context, transaction *sql.Tx) error {
-	var broken int
-	err := transaction.QueryRowContext(ctx, `SELECT count(*) FROM pragma_foreign_key_check`).Scan(&broken)
+	broken, err := countBrokenReferences(ctx, transaction)
 	if err != nil {
-		return fmt.Errorf("check the foreign keys: %w", err)
+		return err
 	}
 	if broken > 0 {
 		return fmt.Errorf("%w: %d rows refer to a row that does not exist", ErrDamaged, broken)
 	}
 	return nil
+}
+
+func countBrokenReferences(ctx context.Context, transaction *sql.Tx) (count int, err error) {
+	if err := transaction.QueryRowContext(ctx, `SELECT count(*) FROM pragma_foreign_key_check`).Scan(&count); err != nil {
+		return 0, fmt.Errorf("check the foreign keys: %w", err)
+	}
+	return count, nil
 }
