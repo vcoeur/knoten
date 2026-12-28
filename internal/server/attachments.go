@@ -47,7 +47,7 @@ func bodyFailure(err error) error {
 func upload(q *request) (any, error) {
 	mostInBody := q.server.MaxUpload + q.server.limits.multipartSize
 	if q.ContentLength > mostInBody {
-		return nil, tooLarge(q.server.MaxUpload)
+		return nil, fileTooLarge(q.server.MaxUpload)
 	}
 	incoming := &uploadReader{request: q, end: time.Now().Add(q.server.limits.upload), source: http.MaxBytesReader(q.answer, q.Body, mostInBody)}
 	q.Body = incoming
@@ -125,9 +125,13 @@ type limitedFile struct {
 func (l *limitedFile) Read(buffer []byte) (int, error) {
 	length, err := l.source.Read(buffer)
 	if l.left -= int64(length); l.left < 0 {
-		return 0, failed(exchange.KindOverLimit, "a file can have at most %d bytes here", l.limit)
+		return 0, fileTooLarge(l.limit)
 	}
 	return length, err
+}
+
+func fileTooLarge(limit int64) error {
+	return failed(exchange.KindOverLimit, "a file can have at most %d bytes here", limit)
 }
 
 func describeAttachment(q *request) (any, error) {

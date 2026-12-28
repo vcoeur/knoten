@@ -41,8 +41,7 @@ func logInByPassword(q *request, body loginRequest) (any, error) {
 // logInByLink only works with GET: a program that looks at the address with HEAD must not use up the code.
 func logInByLink(q *request) error {
 	if !q.query.Has("code") {
-		q.showPage(http.StatusOK, "Log in", "Use the link that <code>knoten serve</code> prints on this computer, or the password with the call <code>POST /api/v1/login</code>.")
-		return nil
+		return showPages(q)
 	}
 	if q.Method != http.MethodGet {
 		return failed(exchange.KindUsage, "a login link must be opened with GET")
@@ -54,7 +53,10 @@ func logInByLink(q *request) error {
 			return refusal
 		}
 		q.answer.kind = exchange.KindUnauthorized
-		q.showPage(http.StatusUnauthorized, "This link does not work", "It was used already, or it is too old. Start <code>knoten serve</code> again to get another one.")
+		if isBuilt, err := q.showStartPage(http.StatusUnauthorized); isBuilt {
+			return err // The page says it in the language of the browser.
+		}
+		q.showPage(http.StatusUnauthorized, "This link does not work", "It was used already, or it is too old. Start <code>knoten serve</code> again to get another one, or <a href=\"/login\">use the password</a>.")
 		return nil
 	}
 	if err != nil {
@@ -63,11 +65,6 @@ func logInByLink(q *request) error {
 	http.SetCookie(q.answer, q.server.sessionCookie(secret, session.Expires))
 	q.answer.Header().Set("Location", "/")
 	q.answer.WriteHeader(http.StatusSeeOther)
-	return nil
-}
-
-func showStart(q *request) error {
-	q.showPage(http.StatusOK, "knoten is running", "The web pages are not in this version yet.")
 	return nil
 }
 

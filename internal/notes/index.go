@@ -255,6 +255,18 @@ func (v Viewer) resolved(key string) string {
 			ORDER BY a.since DESC, t.id DESC LIMIT 1))`
 }
 
+// sources returns SQL that continues a SELECT with the live notes, under the alias n, that have a link to the note with the
+// number ?1, by title. Each key of that note is looked up once, however many links have it.
+func (v Viewer) sources() string {
+	return ` FROM notes n
+		WHERE n.deleted_at IS NULL AND ` + v.sees("n") + ` AND n.number IN (
+			SELECT l.note FROM note_links l WHERE l.target_key IN (
+				SELECT k.key FROM (
+					SELECT title_key AS key FROM notes WHERE number = ?1 UNION SELECT alias_key FROM note_aliases WHERE note = ?1) k
+				WHERE ` + v.resolved("k.key") + ` = ?1))
+		ORDER BY n.title_key, n.id`
+}
+
 // deriveStep is how long the write lock is held at a time, plus the time for one note. Other programs wait up to 10 s for
 // it. Only tests change it.
 var deriveStep = time.Second

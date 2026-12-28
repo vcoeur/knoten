@@ -30,6 +30,10 @@ var (
 	ErrInTrash = errors.New("the note is in the trash")
 	// ErrNotInTrash means that only a note in the trash can be restored or purged.
 	ErrNotInTrash = errors.New("the note is not in the trash")
+	// ErrTooSlow means that finding the answer was given up. It says nothing about why: that could tell an agent of hidden notes.
+	ErrTooSlow = errors.New("finding this takes too long, so it was given up")
+	// ErrBadID means that an id that the caller has made is taken, or has another form than the ids of this package.
+	ErrBadID = errors.New("this id cannot be used")
 	// ErrBadImport means that the id or the dates of an imported note cannot be used.
 	ErrBadImport = errors.New("not a valid note to import")
 )
@@ -154,6 +158,24 @@ func (n *Notebook) read(ctx context.Context, viewer Viewer, use func(*session) e
 	}
 	return n.store.Read(ctx, func(transaction *sql.Tx) error {
 		return use(n.session(ctx, transaction, viewer, nil))
+	})
+}
+
+// longestSearch is how long readBriefly works. Only tests change it.
+var longestSearch = 5 * time.Second
+
+// readBriefly is read for what follows links, or reads many notes. No count of notes, links or aliases tells how long that
+// takes, and anyone who can write notes can make it slow. It returns ErrTooSlow rather than a part of the answer.
+func (n *Notebook) readBriefly(ctx context.Context, viewer Viewer, use func(*session) error) error {
+	return n.read(ctx, viewer, func(s *session) error {
+		limited, cancel := context.WithTimeout(ctx, longestSearch)
+		defer cancel()
+		s.ctx = limited
+		err := use(s)
+		if err != nil && limited.Err() != nil && ctx.Err() == nil {
+			return ErrTooSlow
+		}
+		return err
 	})
 }
 

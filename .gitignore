@@ -23,6 +23,11 @@ __pycache__/
 build/
 dist/
 
+# The built web pages. The file .keep lets Go embed the folder without them.
+!/internal/web/dist/
+/internal/web/dist/*
+!/internal/web/dist/.keep
+
 # Go build and test artefacts
 /bin/
 *.exe

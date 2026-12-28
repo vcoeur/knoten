@@ -17,6 +17,7 @@ Each call says what it needs: **nobody** (no login), **read**, **append**, **wri
 - A change answers with the note without its body, and `changed`. It is false if the note was already like that.
 - A list is `{"data": [...], "total": n}`, with `total` on all pages. Notes in lists have no body.
 - Dates are in UTC. An id stays for good. `revision` changes with each change of the note.
+- **Following links and searching take turns.** These are the calls for the links, the backlinks and the graph of a note, the search, `unresolved`, `duplicates`, `tags`, and the list with `title`. One of them runs at a time for all agents together, and one for the owner. A request waits up to 30 seconds for its turn, and then gets `in_use`. The work itself is given up after 5 seconds with `too_slow`, never with a part of the answer.
 - Notes over 1 MB are read and saved one at a time, so these requests can wait for each other.
 
 An error has a status other than 2xx, and says more in `error`, `message` and sometimes other fields:
@@ -28,7 +29,7 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 | Status | `error` | Meaning |
 |---|---|---|
 | 400 | `usage` | The request is wrong: an address, a parameter, a header or a missing field |
-| 400 | `invalid` | A title, a kind, a text, properties, a file name or a token cannot be used |
+| 400 | `invalid` | A title, a kind, a text, properties, a file name, an id or a token cannot be used |
 | 401 | `unauthorized` | A login or a token is needed, or the one given is not accepted |
 | 403 | `forbidden` | The token does not allow that, or the request comes from another web site |
 | 404 | `not_found` | There is no such note, revision, attachment, session, token or call |
@@ -42,6 +43,7 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 | 500 | `damaged` | The database or an attachment is damaged. The owner can run `knoten check` |
 | 500 | `system` | Anything else |
 | 503 | `in_use` | Another program or request holds what this one needs. Try again in a moment |
+| 503 | `too_slow` | Finding the answer takes too long, for example because many notes share their aliases. Ask for less, such as a smaller `depth`. The same request will probably fail again |
 | 503 | `stopped` | The request took too long, or the server stops. A change may have been saved: look before you repeat it |
 | 503 | `newer_version` | A newer knoten has changed the database. Update the server |
 
@@ -53,25 +55,23 @@ In the examples, `$NOTE` stands for the id of a note, `$REVISION` for its revisi
 
 ## Without a login
 
-### `GET /`
+### The web pages
 
-Needs: **nobody**
+These addresses are for browsers. A page holds no notes: its script asks for them with the calls below. If the program was built without the pages, the answer says so. What follows `?` in the address of a page is only for its script.
 
-Says that knoten is running. The web pages will be here.
+`GET` for any other address gives the same page with the status `404`, and the page says that there is nothing. Below `/api/`, `/assets/`, `/static/` and `/healthz`, and for every other method, an unknown address gives the error `not_found`.
 
-```http
-GET /
-```
-
-```html
-<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<title>knoten is running</title>
-<h1>knoten is running</h1>
-<p>The web pages are not in this version yet.</p>
-</html>
-```
+| Address | What it is |
+|---|---|
+| `GET /` | The list of notes and the search |
+| `GET /notes/{id}` | A note |
+| `GET /notes/{id}/history` | The history of a note |
+| `GET /notes/{id}/graph` | The notes around a note |
+| `GET /inbox` | The inbox |
+| `GET /trash` | The trash |
+| `GET /settings` | The settings |
+| `GET /assets/{name}` | A file of the pages with a hash in its name. Browsers keep it for good |
+| `GET /static/{name}` | Another file of the pages |
 
 ### `GET /healthz`
 
@@ -91,7 +91,7 @@ GET /healthz
 
 Needs: **nobody**
 
-The link that `knoten serve` prints. `code` works once and for 10 minutes. Answers `303` to `/` with the session cookie, or a page that says what is wrong. Without `code`, it explains how to log in.
+The link that `knoten serve` prints. `code` works once and for 10 minutes. Answers `303` to `/` with the session cookie, or `401` with a page that says what is wrong. Without `code`, it is the web page for the login.
 
 ```http
 GET /login?code=$CODE
@@ -217,6 +217,30 @@ Content-Type: application/json
 }
 ```
 
+### `GET /api/v1/resolve`
+
+Needs: **read**
+
+Where a link with this `title` leads: to the note with this title or alias. `note` is null if that is nowhere, also for a title that no note can have. This is quicker than the list with `title`, and looks for no similar titles.
+
+```http
+GET /api/v1/resolve?title=trees
+```
+
+```json
+{
+  "note": {
+    "id": "01a2b0dd-88cd-720a-887e-0e38af9330d6",
+    "title": "Tree",
+    "kind": "topic",
+    "hidden": false,
+    "created": "2026-12-26T05:40:38.221Z",
+    "updated": "2026-12-26T05:40:38.227Z",
+    "deleted": null
+  }
+}
+```
+
 ### `GET /api/v1/notes/{id}`
 
 Needs: **read**
@@ -250,6 +274,15 @@ GET /api/v1/notes/$NOTE
 Needs: **write**
 
 Changes a note. `from` is needed: the revision that you read. If the note has changed since, nothing is saved, and the error `conflict` has the `current_revision`. The other fields are `title`, `kind`, `body`, `aliases`, `properties`, `set_properties`, `unset_properties` and, for the owner, `hidden`. What you leave out stays as it is.
+
+If nothing differs, the note keeps its revision, and `changed` is false.
+
+**`new_revision` is for a program that must know whether a change without an answer was saved.** Only the owner can send it. It holds the id that the new revision gets: 26 characters from `A` to `Z` and `2` to `7`, made with a safe random generator.
+
+- The change then always makes a revision, even if nothing differs. `changed` is true, and the history shows a version without differences.
+- If the answer is lost, read the note, then ask for the revision with this id. If it is there, the change was saved. If it is not there, and the note has another revision than `from`, the change can never be saved any more.
+- After any new revision, an earlier request that is still on its way no longer fits its `from`, and gets `conflict`. The same request sent twice is answered with the note, or with `conflict` if the note is not like that any more.
+- An id that a revision of any note has, or one in another form, is `invalid`.
 
 ```http
 PATCH /api/v1/notes/$NOTE
@@ -503,6 +536,8 @@ Needs: **read**
 
 The notes around a note, and the links between them. `depth` is from 0 to 5, and 1 if left out. `direction` is `both`, `out` or `in`.
 
+An answer has at most 300 notes, the nearest ones, and at most 2,000 links. `more_nodes` and `more_edges` tell that notes, or links between these notes, are left out. Each note keeps the link by which it was found.
+
 ```http
 GET /api/v1/notes/$NOTE/graph?depth=1&direction=out
 ```
@@ -536,7 +571,9 @@ GET /api/v1/notes/$NOTE/graph?depth=1&direction=out
       "from": "01a2b0dd-86d7-7d59-a5da-4e4dcdcf01a0",
       "to": "01a2b0dd-86e1-7f91-9142-70edf5f069f4"
     }
-  ]
+  ],
+  "more_nodes": false,
+  "more_edges": false
 }
 ```
 
@@ -774,6 +811,8 @@ GET /api/v1/inbox
 Needs: **append**
 
 Keeps a text or a web address as a note to sort later, with a title made of the date and its first words.
+
+**With `id`, the same request can be sent again when its answer was lost.** Only the owner can send it. It is the id that the note gets: a UUID of version 7 in lowercase, made with a safe random generator. If the note is there already and was made from the same text, the answer is the note as it is now, and `changed` is false. If another note has the id, also in the trash, or if the id has another form, the error is `invalid`. A note that was removed for good leaves nothing behind, so the request makes it again.
 
 ```http
 POST /api/v1/inbox

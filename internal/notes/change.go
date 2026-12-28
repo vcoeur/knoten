@@ -23,6 +23,10 @@ type Change struct {
 	Properties *Properties
 	// Hidden may only be changed by the owner.
 	Hidden *bool
+	// RevisionID names the revision that the edit adds, which it then does even if nothing differs. If the answer never comes, the
+	// caller can look whether there is such a revision. An earlier edit that is still on its way is refused when it arrives,
+	// because it started from the revision before. Only the owner may give an id: whether it is free can tell of hidden notes.
+	RevisionID *string
 }
 
 // Create adds a note. Only the owner may create a hidden one.
@@ -35,9 +39,13 @@ func (n *Notebook) Create(ctx context.Context, viewer Viewer, content Content, h
 		needed = owner
 	}
 	return n.create(ctx, viewer, needed, content, func(s *session, content Content) (Note, error) {
-		return s.create(revision{noteID: newNoteID(s.now), created: s.now, noteCreated: s.now, author: viewer.author(),
-			state: state{Content: content, hidden: hidden}})
+		return s.createNow(newNoteID(s.now), content, hidden)
 	})
+}
+
+func (s *session) createNow(id string, content Content, hidden bool) (Note, error) {
+	return s.create(revision{noteID: id, created: s.now, noteCreated: s.now, author: s.viewer.author(),
+		state: state{Content: content, hidden: hidden}})
 }
 
 func (n *Notebook) create(ctx context.Context, viewer Viewer, needed role, content Content,
@@ -157,16 +165,16 @@ func (i Imported) lastDate(now time.Time) (time.Time, error) {
 }
 
 // Edit changes a note. startedFrom is the revision that the editor was shown. If the note has another one by now,
-// nothing is changed and the error is a *ConflictError. An edit that changes nothing adds no revision.
+// nothing is changed and the error is a *ConflictError. An edit that changes nothing adds no revision, unless it names one.
+//
+// If an edit with a RevisionID arrives twice, the second one returns the note as the first one left it, or a *ConflictError if the
+// note differs from what it asks for by then. The id of any other revision is refused with ErrBadID.
 func (n *Notebook) Edit(ctx context.Context, viewer Viewer, id, startedFrom string, change Change) (Note, error) {
 	needed := agentWriting
-	if change.Hidden != nil {
+	if change.Hidden != nil || change.RevisionID != nil {
 		needed = owner
 	}
-	return n.update(ctx, viewer, needed, id, func(s *session, current Note) (state, error) {
-		if err := requireLive(current, startedFrom); err != nil {
-			return state{}, err
-		}
+	return n.revise(ctx, viewer, needed, id, change.RevisionID, func(s *session, current Note) (state, error) {
 		next := current.state()
 		replaceIfGiven(&next.Title, change.Title)
 		replaceIfGiven(&next.Kind, change.Kind)
@@ -174,6 +182,17 @@ func (n *Notebook) Edit(ctx context.Context, viewer Viewer, id, startedFrom stri
 		replaceIfGiven(&next.Aliases, change.Aliases)
 		replaceIfGiven(&next.Properties, change.Properties)
 		replaceIfGiven(&next.hidden, change.Hidden)
+		if change.RevisionID != nil && *change.RevisionID == current.RevisionID {
+			if same, err := next.after(current); err == nil && same.equal(current.state()) {
+				return next, nil // The same request once more: revise adds nothing.
+			}
+		}
+		if err := requireLive(current, startedFrom); err != nil {
+			return state{}, err
+		}
+		if change.RevisionID != nil {
+			return next, s.requireNewRevisionID(*change.RevisionID)
+		}
 		return next, nil
 	})
 }
@@ -284,10 +303,16 @@ func requireInTrash(current Note, startedFrom string) error {
 }
 
 // update replaces the state of a note by what decide returns, unless that is the same.
+func (n *Notebook) update(ctx context.Context, viewer Viewer, needed role, id string,
+	decide func(*session, Note) (state, error)) (Note, error) {
+	return n.revise(ctx, viewer, needed, id, nil, decide)
+}
+
+// revise is update that adds a revision with this id, if there is one, even if the state is the same.
 //
 // It decides twice. The first time is only to know the new text and read it, which can take long, while other programs can
 // still write. If the note has changed when the lock is taken, the second decision is about the changed note.
-func (n *Notebook) update(ctx context.Context, viewer Viewer, needed role, id string,
+func (n *Notebook) revise(ctx context.Context, viewer Viewer, needed role, id string, revisionID *string,
 	decide func(*session, Note) (state, error)) (updated Note, err error) {
 	if err := viewer.require(needed); err != nil {
 		return Note{}, err
@@ -324,7 +349,11 @@ func (n *Notebook) update(ctx context.Context, viewer Viewer, needed role, id st
 		if err := checkCounts(s.readingOf(next.Content)); err != nil {
 			return err
 		}
-		updated, err = s.replace(current, next)
+		if next.equal(current.state()) && (revisionID == nil || *revisionID == current.RevisionID) {
+			updated = current
+			return nil
+		}
+		updated, err = s.replace(current, next, revisionID)
 		return err
 	})
 	return updated, err
@@ -344,11 +373,8 @@ func (s state) after(current Note) (state, error) {
 	return s, err
 }
 
-func (s *session) replace(current Note, next state) (Note, error) {
+func (s *session) replace(current Note, next state, revisionID *string) (Note, error) {
 	previous := current.state()
-	if next.equal(previous) {
-		return current, nil
-	}
 	becomesLive := previous.deleted && !next.deleted
 	if titleKey(next.Title) != titleKey(previous.Title) || becomesLive {
 		if err := s.checkTitleFree(next.Title, current.ID); err != nil {
@@ -363,9 +389,11 @@ func (s *session) replace(current Note, next state) (Note, error) {
 			return Note{}, err
 		}
 	}
-	return s.save(revision{noteID: current.ID, parentID: current.RevisionID, noteCreated: current.Created.UnixMilli(),
+	added := revision{noteID: current.ID, parentID: current.RevisionID, noteCreated: current.Created.UnixMilli(),
 		created: max(s.now, current.Updated.UnixMilli()), // The clock may have been set back.
-		author:  s.viewer.author(), state: next})
+		author:  s.viewer.author(), state: next}
+	replaceIfGiven(&added.id, revisionID)
+	return s.save(added)
 }
 
 // checkTitleFree looks only at the notes that the viewer may see. The database itself allows equal titles.
@@ -383,9 +411,11 @@ func (s *session) checkTitleFree(title, id string) error {
 }
 
 // save writes the next revision of a note, makes the note match it, and updates what is derived from the note. It gives the
-// revision its id.
+// revision an id, unless it has one. A note with the id of this one is replaced.
 func (s *session) save(added revision) (Note, error) {
-	added.id = rand.Text()
+	if added.id == "" {
+		added.id = rand.Text()
+	}
 	aliases, err := json.Marshal(added.Aliases)
 	if err != nil {
 		return Note{}, err
@@ -429,7 +459,30 @@ func (s *session) save(added revision) (Note, error) {
 	return saved, s.execute(`DELETE FROM derived_versions WHERE note = ? AND version <> ?`, number, s.version)
 }
 
-// newNoteID returns a UUID of version 7: the time in milliseconds, then random bits. Ids sort by creation.
+// Only the exact form that this package makes: an id that is corrected could not be found again by who sent it.
+var (
+	ownNoteID     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	ownRevisionID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+)
+
+// requireNewRevisionID refuses an id from outside that a revision of any note has, also of a hidden one, or that this package would
+// not make.
+func (s *session) requireNewRevisionID(id string) error {
+	if !ownRevisionID.MatchString(id) {
+		return fmt.Errorf("%w: a revision has 26 of the characters A-Z and 2-7", ErrBadID)
+	}
+	var isUsed bool
+	if err := s.queryRow(`SELECT EXISTS (SELECT 1 FROM revisions WHERE id = ?)`, id).Scan(&isUsed); err != nil {
+		return err
+	}
+	if isUsed {
+		return fmt.Errorf("%w: another revision has it", ErrBadID)
+	}
+	return nil
+}
+
+// newNoteID returns a UUID of version 7: the time in milliseconds, then random bits. Nothing may trust that time or depend on it,
+// because an id can come from outside.
 func newNoteID(now int64) string {
 	var id [16]byte
 	rand.Read(id[:])

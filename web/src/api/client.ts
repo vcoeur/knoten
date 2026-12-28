@@ -1,0 +1,256 @@
+import type { NoteChanges, NoteContent } from "../notes/content";
+import { encodeChanges, encodeContent } from "../notes/content";
+import type {
+  Attachment,
+  Caller,
+  Ended,
+  ErrorDocument,
+  Graph,
+  Health,
+  KindCount,
+  Limits,
+  NewToken,
+  NoteDocument,
+  NoteLink,
+  NoteSummary,
+  Page,
+  PurgedNote,
+  ResolvedTitle,
+  RevisionDocument,
+  RevisionSummary,
+  SavedNote,
+  SearchResult,
+  Session,
+  Status,
+  TagCount,
+  Token,
+} from "./documents";
+import { loginGate } from "./loginGate";
+import { rawFields } from "./rawJson";
+
+/** The server has answered with an error. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly document: ErrorDocument,
+    readonly retryAfter: number,
+  ) {
+    super(document.message);
+  }
+
+  get kind(): string {
+    return this.document.error;
+  }
+}
+
+/** No answer came, or none that can be read. A change may have been saved. */
+export class NoAnswer extends Error {}
+
+/** A note with its content in the form that the pages edit. */
+export interface LoadedNote {
+  summary: NoteSummary;
+  revision: string;
+  content: NoteContent;
+}
+
+const longestRequest = 150_000; // The server ends its own work after two minutes.
+const pauseBeforeSecondTry = 300;
+
+interface Options {
+  json?: string;
+  form?: FormData;
+  signal?: AbortSignal | undefined;
+  mayTakeLong?: boolean;
+  isLogin?: boolean;
+}
+
+let hasBeenLoggedIn = false;
+
+async function send(method: string, path: string, options: Options): Promise<Response> {
+  const signals = [options.signal, options.mayTakeLong ? null : AbortSignal.timeout(longestRequest)];
+  const init: RequestInit = {
+    method,
+    signal: AbortSignal.any(signals.filter((signal) => signal instanceof AbortSignal)),
+  };
+  if (options.json !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = options.json;
+  } else if (options.form) {
+    init.body = options.form;
+  }
+  try {
+    return await fetch(path, init);
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    throw new NoAnswer(String(error));
+  }
+}
+
+async function readError(response: Response): Promise<ApiError | NoAnswer> {
+  try {
+    const document = (await response.json()) as ErrorDocument;
+    if (typeof document.error === "string") {
+      return new ApiError(response.status, document, Number(response.headers.get("Retry-After")));
+    }
+  } catch {
+    // A proxy in front of the server answers with a page of its own.
+  }
+  return new NoAnswer(`status ${response.status}`);
+}
+
+async function request(method: string, path: string, options: Options = {}): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    const response = await send(method, path, options);
+    if (response.ok) {
+      hasBeenLoggedIn = true;
+      try {
+        return await response.text();
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        throw new NoAnswer(String(error));
+      }
+    }
+    const error = await readError(response);
+    const needsLogin = error instanceof ApiError && error.status === 401 && !options.isLogin;
+    if (!needsLogin) throw error;
+    // The first page after a click on the login link in a web mail can come before its cookie counts.
+    if (attempt === 1 && !hasBeenLoggedIn) await new Promise((resolve) => setTimeout(resolve, pauseBeforeSecondTry));
+    else await loginGate.waitForLogin(hasBeenLoggedIn);
+    options.signal?.throwIfAborted();
+  }
+}
+
+async function ask<Answer>(method: string, path: string, options?: Options): Promise<Answer> {
+  const text = await request(method, path, options);
+  try {
+    return JSON.parse(text) as Answer;
+  } catch {
+    throw new NoAnswer("the answer is not JSON");
+  }
+}
+
+function withQuery(path: string, parameters: Record<string, string | number | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(parameters)) {
+    if (value !== undefined && value !== "") query.set(name, String(value));
+  }
+  return query.size > 0 ? `${path}?${query}` : path;
+}
+
+/** Reads a note or a revision, with its properties as they are written. */
+function readContent<Document extends NoteDocument | RevisionDocument>(json: string) {
+  const { body, aliases, properties: _parsed, ...summary } = JSON.parse(json) as Document;
+  const properties = rawFields(json).find(([name]) => name === "properties")?.[1] ?? "{}";
+  const { title, kind, hidden } = summary;
+  const content: NoteContent = { title, kind, body, aliases, hidden, properties: rawFields(properties) };
+  return { summary, content };
+}
+
+export interface NoteChoice {
+  kind?: string | undefined;
+  tag?: string | undefined;
+  limit?: number;
+  offset?: number;
+}
+
+const notePath = (id: string) => `/api/v1/notes/${encodeURIComponent(id)}`;
+const revisionBody = (from: string | undefined) => JSON.stringify(from ? { from } : {});
+
+export const api = {
+  /** Never opens the login: it tells whether one is needed. */
+  isLoggedIn: async (): Promise<boolean> => {
+    try {
+      await request("GET", "/api/v1/me", { isLogin: true });
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return false;
+      throw error;
+    }
+  },
+  logIn: (password: string) =>
+    ask<Session>("POST", "/api/v1/login", { json: JSON.stringify({ password }), isLogin: true }),
+  me: () => ask<Caller>("GET", "/api/v1/me"),
+  limits: () => ask<Limits>("GET", "/api/v1/limits"),
+  status: () => ask<Status>("GET", "/api/v1/status"),
+  check: (signal: AbortSignal) => ask<Health>("GET", "/api/v1/check", { signal, mayTakeLong: true }),
+
+  list: (choice: NoteChoice, signal?: AbortSignal) =>
+    ask<Page<NoteSummary>>("GET", withQuery("/api/v1/notes", { ...choice }), { signal }),
+  search: (query: string, choice: NoteChoice, signal?: AbortSignal) =>
+    ask<Page<SearchResult>>("GET", withQuery("/api/v1/search", { q: query, ...choice }), { signal }),
+  kinds: () => ask<Page<KindCount>>("GET", "/api/v1/kinds?limit=200"),
+  tags: (offset: number) => ask<Page<TagCount>>("GET", withQuery("/api/v1/tags", { limit: 200, offset })),
+  trash: (offset: number, limit: number) =>
+    ask<Page<NoteSummary>>("GET", withQuery("/api/v1/trash", { offset, limit })),
+  inbox: (offset: number, limit: number) =>
+    ask<Page<NoteSummary>>("GET", withQuery("/api/v1/inbox", { offset, limit })),
+  /** With the same `id` and text again, it makes nothing new. */
+  capture: (text: string, id: string) =>
+    ask<SavedNote>("POST", "/api/v1/inbox", { json: JSON.stringify({ text, id }) }),
+  resolve: async (title: string) =>
+    title === "" ? null : (await ask<ResolvedTitle>("GET", withQuery("/api/v1/resolve", { title }))).note,
+
+  create: (content: Partial<NoteContent> & { title: string }) =>
+    ask<SavedNote>("POST", "/api/v1/notes", { json: encodeContent(content) }),
+  read: async (id: string, signal?: AbortSignal): Promise<LoadedNote> => {
+    const { summary, content } = readContent<NoteDocument>(await request("GET", notePath(id), { signal }));
+    const { revision, ...note } = summary;
+    return { summary: note, revision, content };
+  },
+  /**
+   * With `newRevision`, the note gets a revision with this id, even if nothing differs. An earlier request with the same `from` that
+   * is still on its way is then refused when it arrives.
+   */
+  change: (id: string, from: string, changes: NoteChanges, newRevision?: string) =>
+    ask<SavedNote>("PATCH", notePath(id), { json: encodeChanges(from, changes, newRevision) }),
+  remove: (id: string, from?: string) => ask<SavedNote>("DELETE", withQuery(notePath(id), { from })),
+  restore: (id: string, options: { from?: string; title?: string } = {}) =>
+    ask<SavedNote>("POST", `${notePath(id)}/restore`, { json: JSON.stringify(options) }),
+  revert: (id: string, revision: string, from: string) =>
+    ask<SavedNote>("POST", `${notePath(id)}/revert`, { json: JSON.stringify({ revision, from }) }),
+  purge: (id: string, from?: string) => ask<PurgedNote>("POST", `${notePath(id)}/purge`, { json: revisionBody(from) }),
+  links: (id: string, offset: number) =>
+    ask<Page<NoteLink>>("GET", withQuery(`${notePath(id)}/links`, { limit: 200, offset })),
+  backlinks: (id: string, offset: number, signal?: AbortSignal) =>
+    ask<Page<NoteSummary>>("GET", withQuery(`${notePath(id)}/backlinks`, { limit: 50, offset }), { signal }),
+  graph: (id: string, depth: number, signal?: AbortSignal) =>
+    ask<Graph>("GET", withQuery(`${notePath(id)}/graph`, { depth }), { signal }),
+  revisions: (id: string, offset: number) =>
+    ask<Page<RevisionSummary>>("GET", withQuery(`${notePath(id)}/revisions`, { limit: 50, offset })),
+  revision: async (revision: string): Promise<{ summary: RevisionSummary; content: NoteContent }> =>
+    readContent<RevisionDocument>(await request("GET", `/api/v1/revisions/${encodeURIComponent(revision)}`)),
+
+  upload: (file: File) => {
+    const form = new FormData();
+    form.set("file", file);
+    return ask<Attachment>("POST", "/api/v1/attachments", { form, mayTakeLong: true });
+  },
+  attachment: async (hash: string): Promise<Attachment | null> => {
+    try {
+      return await ask<Attachment>("GET", `/api/v1/attachments/${encodeURIComponent(hash)}`);
+    } catch (error) {
+      if (error instanceof ApiError && error.kind === "not_found") return null;
+      throw error;
+    }
+  },
+
+  sessions: (offset = 0) => ask<Page<Session>>("GET", withQuery("/api/v1/sessions", { limit: 200, offset })),
+  endSession: (id: string) => ask<Ended>("DELETE", `/api/v1/sessions/${encodeURIComponent(id)}`),
+  endAllSessions: () => ask<Ended>("DELETE", "/api/v1/sessions"),
+  tokens: (offset = 0) => ask<Page<Token>>("GET", withQuery("/api/v1/tokens", { limit: 200, offset })),
+  createToken: (token: { name: string; access: string; expires?: string }) =>
+    ask<NewToken>("POST", "/api/v1/tokens", { json: JSON.stringify(token) }),
+  revokeToken: (name: string) => ask<Token>("POST", "/api/v1/tokens/revoke", { json: JSON.stringify({ name }) }),
+};
+
+/** Asks for all pages of a list that is short as a rule. */
+export async function everyPage<Item>(ask: (offset: number) => Promise<Page<Item>>): Promise<Item[]> {
+  const items: Item[] = [];
+  for (;;) {
+    const { data, total } = await ask(items.length);
+    items.push(...data);
+    if (data.length === 0 || items.length >= total) return items;
+  }
+}
+
+export const attachmentAddress = (hash: string) => `/api/v1/attachments/${encodeURIComponent(hash)}/content`;

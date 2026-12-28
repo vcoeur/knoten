@@ -142,6 +142,11 @@ func NewLink(link notes.Link) Link {
 	return described
 }
 
+// Resolved tells where a title leads.
+type Resolved struct {
+	Note *Summary `json:"note"` // Nil if it leads nowhere.
+}
+
 // UnresolvedLink is a link that leads to no note.
 type UnresolvedLink struct {
 	Target string  `json:"target"`
@@ -183,6 +188,9 @@ func NewDuplicate(group []notes.Summary) Duplicate { return Duplicate{ListOf(gro
 type Graph struct {
 	Nodes []GraphNode `json:"nodes"`
 	Edges []GraphEdge `json:"edges"`
+	// They tell that a limit has kept notes out, or links between these notes.
+	MoreNodes bool `json:"more_nodes"`
+	MoreEdges bool `json:"more_edges"`
 }
 
 // GraphNode is a note in a graph.
@@ -202,6 +210,8 @@ func NewGraph(graph notes.Graph) Graph {
 	return Graph{
 		Nodes: ListOf(graph.Nodes, func(node notes.GraphNode) GraphNode { return GraphNode{NewSummary(node.Summary), node.Distance} }).Data,
 		Edges: ListOf(graph.Edges, func(edge notes.GraphEdge) GraphEdge { return GraphEdge(edge) }).Data,
+
+		MoreNodes: graph.MoreNodes, MoreEdges: graph.MoreEdges,
 	}
 }
 

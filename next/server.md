@@ -1,6 +1,6 @@
 # The server of knoten, Go version
 
-`knoten serve` offers your notes over HTTP: to you in a browser, and to agents with a token. The web pages are not there yet, so for now it is for programs. [The HTTP API](api.md) describes every call.
+`knoten serve` offers your notes over HTTP: to you in a browser, and to agents with a token. The web pages have the list of notes with the search, each note with its history and its graph, the inbox, the trash and the settings. [The HTTP API](api.md) describes every call.
 
 It works on the same database as the commands, and you can use both at the same time. Only one server can use a database.
 
@@ -10,7 +10,7 @@ It works on the same database as the commands, and you can use both at the same 
 knoten serve
 ```
 
-It prints a link that logs you in. The link works once and for 10 minutes. The page that opens then says that there are no web pages yet: open `http://127.0.0.1:7979/api/v1/notes` in the same browser to see that you are logged in. Start the server again to get another link. Only programs on this computer can reach the server. Ctrl+C ends it: requests that run get up to 10 seconds to finish.
+It prints a link that logs you in. The link works once and for 10 minutes. It opens the list of your notes. If the page says that the web pages are missing, the program was built without them: run `make web` and then `make go-build`. A link that was used, or is too old, opens a page that says so. Start the server again to get another link. Only programs on this computer can reach the server. Ctrl+C ends it: requests that run get up to 10 seconds to finish.
 
 A login lasts 7 days.
 
@@ -92,7 +92,7 @@ location / {
 
 ## Password and logins
 
-There is no page for the password yet. Log in with a call, for example with `curl`:
+The web pages ask for the password. A program can log in with a call, for example with `curl`:
 
 ```bash
 umask 077
@@ -109,6 +109,8 @@ curl --cookie knoten-login --header "Origin: https://notes.example.org" --json '
 | `knoten password remove` | Removes it, and ends every login and login link. Tokens go on working |
 | `DELETE /api/v1/sessions` | Ends every login |
 
+The settings of the web pages can end one login or all of them, and make and revoke tokens.
+
 If you forget the password, set another one on the computer of the server.
 
 **If someone else was logged in as you**, set another password, and also look at `knoten token list`. A login can make tokens, and these go on working. Revoke the ones that you do not know.
@@ -116,6 +118,26 @@ If you forget the password, set another one on the computer of the server.
 After 10 wrong passwords from one address, that address can try once a minute. All addresses together can try 50 times, and then once in 10 seconds. An address from which you have logged in since the server started does not share the second limit. So others cannot keep you out there, unless they share that address with you, or `--trusted-proxy` is missing or wrong.
 
 During an attack from many addresses, a login from a new place can fail with `too_many_attempts`. One computer is enough for such an attack: with IPv6, a `/64` network counts as one address, and an ordinary connection often has many of them. If that happens, wait and try again, or stop the server and start it without `--public-url`: then its link logs you in on that computer, or through an SSH tunnel that uses the same port at both ends.
+
+## Diagrams and drawings
+
+A diagram or a drawing in a note can come from a web page or from an agent. It can be made to run a script, to load something from another site, or to take minutes. So the web pages do not draw it themselves. They give its text to a frame, `/static/frame.html`, and get an image back.
+
+- The browser gives this frame no origin, so it reaches neither the page nor your login. Its policy allows it to load only the program files of this server, to connect to nothing and to send no form.
+- A picture has 3 seconds. Then the frame is removed, the note shows the text and the reason, and the next picture gets a new frame. "Try again" gives it 20 seconds, and you can stop it. After three pictures that failed like that, the others of that note wait until you ask for them.
+- Each note has a frame of its own, so a frame never gets the pictures of two notes.
+- A drawing opens only after the frame has drawn it. While it is open, it is part of the page. If the frame needed more than 3 seconds for it, the page asks before it opens: it can then stop for about three times as long as the frame needed. In a test, that was 28 seconds.
+
+**What this does not stop.** If someone found a way to run a script in the frame, through a fault in Mermaid or Excalidraw, that script could read and change the pictures of the same note, and send what is in them to another computer. A policy does not stop WebRTC, nor a link that asks the browser to load a page in advance. The script would not reach the rest of the note, other notes or your login. If it took the focus to read what you type, the page would remove the frame.
+
+A frame without an origin can only load files that every site may load. So the server sends `Access-Control-Allow-Origin: *` with the files under `/assets/`. Other sites can read them, but not use them as scripts or images in their pages. These files are the same in every knoten of this version, and hold nothing of you. No other address has this header. Another site can find out with it that a knoten runs at an address that it knows.
+
+**A proxy must not add two headers, or no diagram and no drawing is drawn:**
+
+- `Content-Security-Policy` with `frame-ancestors 'none'`;
+- `Access-Control-Allow-Origin`, also not with the same value: browsers refuse a file that has it twice.
+
+It must not replace `Content-Security-Policy` or `X-Frame-Options` either.
 
 ## Backups
 
@@ -138,11 +160,14 @@ The login link is on standard output. If a service manager keeps that, it keeps 
 | Headers | about 32 KB, within 10 seconds |
 | A pause in an upload | 30 seconds, and one hour for all of it |
 | Notes over 1 MB | Read and saved one at a time |
+| Following links and searching | One at a time for all agents, and one for you. Each is given up after 5 seconds |
 
 ## What is not protected
 
 - **Someone who controls the computer of the server.** The running server has the key of the database, so encryption only protects a copy of the file.
 - **Your browser.** Someone who can use it while you are logged in is you.
+- **Text that is not saved yet.** The browser keeps it on the disk of your computer, so that a crash or a login that has ended loses nothing. **It is not encrypted there**, also if the database is. It is removed once the note is saved. If a text could not be saved, it stays until you bring it back or throw it away, also after the login has ended. On a computer that is not yours, log out in the settings: that saves what it can, says how many texts are left, and then removes them from the browser.
+- **The memory of your browser, for a moment.** A picture made for it can take several hundred MB until its 3 seconds are over. If you choose "Try again", it has 20 seconds, and took up to 2.6 GB in a test. The memory is free again afterwards. Only Chrome on a computer was tested: a browser that runs the frame in the same process as the page, perhaps also Chrome on a phone, can also stop for these seconds or longer.
 - **Floods of requests.** The server limits what one request can use, not how many come. That is for the proxy or the provider.
 - **Other servers on `127.0.0.1`.** Browsers send cookies to every port of a computer. Another program that listens there, and that you open in the browser, receives the cookie of a local knoten. Do not log in on a computer whose users you do not trust.
 - **What an agent does with what it reads.** Hide what it must not see, and give it an end date.

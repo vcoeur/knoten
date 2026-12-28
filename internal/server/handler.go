@@ -14,10 +14,11 @@ import (
 
 	"github.com/vcoeur/knoten/internal/access"
 	"github.com/vcoeur/knoten/internal/exchange"
+	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
 )
 
-// contentPolicy lets a page use only files of this server, and nothing written inside the page. The web pages must fit it.
+// contentPolicy lets a page use only files of this server, and nothing written inside the page. pagePolicy is for the web pages.
 const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; " +
 	"form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -152,7 +153,7 @@ func (s *Server) newMux(routes []route) (*http.ServeMux, error) {
 			s.follow(a, r, route)
 		})
 	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { s.fail(w.(*answer), r, visitor{}, errNoSuchCall) })
+	mux.HandleFunc("/", s.answerUnknown)
 	return mux, nil
 }
 
@@ -178,8 +179,10 @@ func (q *request) follow() (err error) {
 			return failed(exchange.KindForbidden, "this token has %s access, which does not allow that", q.visitor.token.Access)
 		}
 	}
-	if q.query, err = readQuery(q.URL.RawQuery, q.route.query); err != nil {
-		return err
+	if !q.route.isPage {
+		if q.query, err = readQuery(q.URL.RawQuery, q.route.query); err != nil {
+			return err
+		}
 	}
 	if !q.route.takesBody {
 		if q.ContentLength != 0 {
@@ -246,6 +249,7 @@ func (s *Server) fail(a *answer, r *http.Request, visitor visitor, err error) {
 		message = "not accepted"
 	case errors.Is(err, store.ErrLocked): // Said without the words of SQLite.
 		message = store.ErrLocked.Error()
+	case errors.Is(err, notes.ErrTooSlow): // The same words for everyone.
 	case kind.Status >= http.StatusInternalServerError && !visitor.isOwner():
 		message = "something is wrong with the server or its database. Its owner can find out more with `knoten check`"
 	}

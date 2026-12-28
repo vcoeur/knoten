@@ -348,5 +348,11 @@ func graphText(g notes.Graph) string {
 	for _, edge := range g.Edges {
 		fmt.Fprintf(&text, "%s  →  %s\n", titles[edge.From], titles[edge.To])
 	}
+	if g.MoreNodes {
+		fmt.Fprintf(&text, "Only the %d nearest notes are shown.\n", len(g.Nodes))
+	}
+	if g.MoreEdges {
+		text.WriteString("Some links between these notes are left out.\n")
+	}
 	return text.String()
 }

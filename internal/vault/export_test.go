@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,21 @@ func TestExportChangesOnlyWhatChanged(t *testing.T) {
 	requireFiles(t, folder, "Renamed.md")
 	if _, err := os.Stat(filepath.Join(folder, attachmentsFolder)); err == nil {
 		t.Error("the empty attachments folder stays")
+	}
+}
+
+func TestExportAfterARevisionWithoutADifference(t *testing.T) {
+	notebook, folder := newNotebook(t), t.TempDir()
+	note := create(t, notebook, "Tree", "one\n")
+	export(t, notebook, folder, ExportOptions{})
+	id := rand.Text()
+	edit(t, notebook, note.ID, notes.Change{RevisionID: &id})
+	if report := export(t, notebook, folder, ExportOptions{}); report.Notes != 1 || report.Removed != 0 || !report.IsComplete() {
+		t.Errorf("got %+v", report)
+	}
+	requireFiles(t, folder, "Tree.md")
+	if problems, err := notebook.Check(t.Context(), notes.Owner()); len(must(t, problems, err)) > 0 {
+		t.Errorf("the check finds %+v", problems)
 	}
 }
 

@@ -31,6 +31,22 @@ func (q *request) oneAtATime(size int64, work func() error) error {
 	return work()
 }
 
+// inTurn is for calls that follow links or read many notes. The turn ends before the answer is sent, however slowly it is read.
+func inTurn(call func(*request) (any, error)) func(*request) (any, error) {
+	return func(q *request) (any, error) {
+		searches := q.server.agentSearches
+		if q.visitor.isOwner() {
+			searches = q.server.ownSearches
+		}
+		done, err := searches.take(q.Context(), q.server.limits.turn)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		return call(q)
+	}
+}
+
 // id is lowercase in the database.
 func (q *request) id() string { return strings.ToLower(q.PathValue("id")) }
 
@@ -106,7 +122,7 @@ func listNotes(q *request) (any, error) {
 		if len(q.query) > 1 {
 			return nil, failed(exchange.KindUsage, "title finds one note, so it cannot be used with other parameters")
 		}
-		return findByTitle(q, q.query.Get("title"))
+		return inTurn(findByTitle)(q)
 	}
 	page, err := q.page()
 	if err != nil {
@@ -116,7 +132,21 @@ func listNotes(q *request) (any, error) {
 	return exchange.NewPage(found.Notes, found.Total), err
 }
 
-func findByTitle(q *request, title string) (any, error) {
+// resolveTitle tells where a link leads. Unlike a list with a title, it is no error if that is nowhere.
+func resolveTitle(q *request) (any, error) {
+	found, err := q.notes().Resolve(q.Context(), q.visitor.viewer, q.query.Get("title"))
+	if errors.Is(err, notes.ErrNotFound) || errors.Is(err, notes.ErrBadTitle) || errors.Is(err, notes.ErrTooLong) {
+		return exchange.Resolved{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	summary := exchange.NewSummary(found)
+	return exchange.Resolved{Note: &summary}, nil
+}
+
+func findByTitle(q *request) (any, error) {
+	title := q.query.Get("title")
 	found, err := q.notes().Resolve(q.Context(), q.visitor.viewer, title)
 	if err == nil {
 		return exchange.NewPage([]notes.Summary{found}, 1), nil
@@ -189,7 +219,16 @@ func (q *request) change(from string, change func(note notes.Note, from string) 
 	return document, err
 }
 
-func editNote(q *request, body exchange.ChangeRequest) (any, error) {
+// editRequest is what the server takes. The command line waits for its answers, so it needs no NewRevision.
+type editRequest struct {
+	exchange.ChangeRequest
+	NewRevision *string `json:"new_revision"`
+}
+
+func editNote(q *request, body editRequest) (any, error) {
+	if body.NewRevision != nil && !q.visitor.isOwner() { // Before anything is looked up: the note can be hidden by now.
+		return nil, failed(exchange.KindForbidden, `only the owner can send "new_revision"`)
+	}
 	if body.From == "" {
 		return nil, failed(exchange.KindUsage, `"from" is needed: the revision of the note that you read. Otherwise the change of someone else could be lost`)
 	}
@@ -199,6 +238,7 @@ func editNote(q *request, body exchange.ChangeRequest) (any, error) {
 		if err != nil {
 			return notes.Note{}, err
 		}
+		change.RevisionID = body.NewRevision
 		return q.notes().Edit(q.Context(), q.visitor.viewer, note.ID, from, change)
 	})
 }
@@ -375,7 +415,8 @@ func listInbox(q *request) (any, error) {
 }
 
 type inboxRequest struct {
-	Text string `json:"text"`
+	Text string  `json:"text"`
+	ID   *string `json:"id"`
 }
 
 func addToInbox(q *request, body inboxRequest) (any, error) {
@@ -383,7 +424,15 @@ func addToInbox(q *request, body inboxRequest) (any, error) {
 	if !isAddress {
 		subject = body.Text
 	}
-	return saved(q.notes().Capture(q.Context(), q.visitor.viewer, subject, body.Text))("")
+	if body.ID == nil {
+		return saved(q.notes().Capture(q.Context(), q.visitor.viewer, subject, body.Text))("")
+	}
+	note, isNew, err := q.notes().CaptureAs(q.Context(), q.visitor.viewer, *body.ID, subject, body.Text)
+	before := ""
+	if !isNew {
+		before = note.RevisionID
+	}
+	return saved(note, err)(before)
 }
 
 func showStatus(q *request) (any, error) {

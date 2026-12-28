@@ -1,0 +1,192 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+html {
+  overflow-y: scroll;
+}
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Geist Variable", sans-serif;
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+:root {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.5 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.505 0.213 27.518);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --radius: 0.625rem;
+  /* Prose / editor */
+  --prose-body: #1e293b;
+  --prose-heading-1: #0f172a;
+  --prose-heading-2: #1e293b;
+  --prose-heading-3: #334155;
+  --prose-heading-4: #475569;
+  --prose-link: #1d4ed8;
+  --prose-link-hover: #1e40af;
+  --prose-quote-border: #cbd5e1;
+  --prose-quote-text: #5b6b82;
+  --prose-quote-bg: #f8fafc;
+  --prose-code-bg: #f1f5f9;
+  --prose-code-text: #be185d;
+  --prose-pre-bg: #f8fafc;
+  --prose-pre-border: #e2e8f0;
+  --prose-hr: #e2e8f0;
+  --prose-table-header: #f1f5f9;
+  --prose-table-border: #e2e8f0;
+  --prose-table-alt: #f8fafc;
+  --prose-del: #5b6b82;
+  --prose-footnote: #64748b;
+  --prose-footnote-border: #e2e8f0;
+  --prose-placeholder: #94a3b8;
+  /* Wikilinks */
+  --wikilink-text: #1d4ed8;
+  --wikilink-bg: #eff6ff;
+  --wikilink-hover-bg: #dbeafe;
+  --wikilink-broken-text: #b91c1c;
+  --wikilink-broken-bg: #fef2f2;
+  --wikilink-broken-underline: #fca5a5;
+  --wikilink-broken-hover-bg: #fee2e2;
+  --wikilink-suggestion-text: #4f46e5;
+  --wikilink-suggestion-bg: #eef2ff;
+}
+
+.dark {
+  color-scheme: dark; /* For what the browser draws itself, such as the fields for dates. */
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  /* Prose / editor */
+  --prose-body: #cbd5e1;
+  --prose-heading-1: #f1f5f9;
+  --prose-heading-2: #e2e8f0;
+  --prose-heading-3: #cbd5e1;
+  --prose-heading-4: #94a3b8;
+  --prose-link: #60a5fa;
+  --prose-link-hover: #93bbfd;
+  --prose-quote-border: #475569;
+  --prose-quote-text: #94a3b8;
+  --prose-quote-bg: #1e293b;
+  --prose-code-bg: #334155;
+  --prose-code-text: #f9a8d4;
+  --prose-pre-bg: #1e293b;
+  --prose-pre-border: #334155;
+  --prose-hr: #334155;
+  --prose-table-header: #334155;
+  --prose-table-border: #475569;
+  --prose-table-alt: #1e293b80;
+  --prose-del: #a8b5c8;
+  --prose-footnote: #94a3b8;
+  --prose-footnote-border: #334155;
+  --prose-placeholder: #64748b;
+  /* Wikilinks */
+  --wikilink-text: #60a5fa;
+  --wikilink-bg: #1e3a5f;
+  --wikilink-hover-bg: #1e40af40;
+  --wikilink-broken-text: #f87171;
+  --wikilink-broken-bg: #450a0a;
+  --wikilink-broken-underline: #991b1b;
+  --wikilink-broken-hover-bg: #7f1d1d40;
+  --wikilink-suggestion-text: #a5b4fc;
+  --wikilink-suggestion-bg: #312e81;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+  ::placeholder {
+    @apply text-muted-foreground;
+  }
+}
+
+@layer components {
+  .button {
+    @apply inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-sm font-medium whitespace-nowrap outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50;
+  }
+  .button-main {
+    @apply bg-primary text-primary-foreground hover:bg-primary/80;
+  }
+  .button-plain {
+    @apply border-border bg-background hover:bg-muted dark:border-input dark:bg-input/30 dark:hover:bg-input/50;
+  }
+  .button-danger {
+    @apply bg-destructive/10 text-destructive hover:bg-destructive/15 dark:bg-destructive/20 dark:hover:bg-destructive/25;
+  }
+  .button-icon {
+    @apply inline-flex cursor-pointer items-center justify-center rounded p-2 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-blue-50 aria-pressed:text-blue-700 md:p-1.5 dark:aria-pressed:bg-blue-950 dark:aria-pressed:text-blue-300;
+  }
+  .field {
+    @apply min-w-0 rounded border bg-background px-2 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-60 md:py-1;
+  }
+  .link {
+    @apply text-blue-600 hover:underline dark:text-blue-400;
+  }
+  .heading-small {
+    @apply mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase;
+  }
+  .notice {
+    @apply mb-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200;
+  }
+  .notice-bad {
+    @apply mb-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300;
+  }
+}

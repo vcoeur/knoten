@@ -16,6 +16,7 @@ type route struct {
 	query        []string // The parameters that it takes.
 	takesBody    bool
 	isLong       bool // It may work for much longer than others.
+	isPage       bool // A browser opens it. What follows ? in its address is for the script of the page.
 	run          func(*request) error
 }
 
@@ -32,7 +33,15 @@ var pageParameters = []string{"limit", "offset"}
 
 // routes is everything that the server answers. next/api.md describes it, and a test compares the two.
 var routes = []route{
-	{method: get, path: "/{$}", who: anyone, run: showStart},
+	page("/{$}"),
+	page("/notes/{id}"),
+	page("/notes/{id}/history"),
+	page("/notes/{id}/graph"),
+	page("/inbox"),
+	page("/trash"),
+	page("/settings"),
+	{method: get, path: "/assets/{name...}", who: anyone, run: sendAsset},
+	{method: get, path: "/static/{name...}", who: anyone, run: sendStatic},
 	{method: get, path: "/healthz", who: anyone, run: reply(func(*request) (any, error) { return map[string]bool{"ok": true}, nil })},
 	{method: get, path: "/login", who: anyone, query: []string{"code"}, run: logInByLink},
 	withBody(post, "/api/v1/login", anyone, small, logInByPassword),
@@ -42,6 +51,7 @@ var routes = []route{
 
 	{method: get, path: "/api/v1/notes", who: reader, query: append([]string{"title", "kind", "tag"}, pageParameters...), run: reply(listNotes)},
 	withBody(post, "/api/v1/notes", appender, large, createNote),
+	{method: get, path: "/api/v1/resolve", who: reader, query: []string{"title"}, run: reply(resolveTitle)},
 	{method: get, path: "/api/v1/notes/{id}", who: reader, run: reply(readNote)},
 	withBody(patch, "/api/v1/notes/{id}", writer, large, editNote),
 	{method: remove, path: "/api/v1/notes/{id}", who: writer, query: []string{"from"}, run: reply(deleteNote)},
@@ -51,17 +61,17 @@ var routes = []route{
 	withBody(post, "/api/v1/notes/{id}/hide", owner, small, hideNote(true)),
 	withBody(post, "/api/v1/notes/{id}/unhide", owner, small, hideNote(false)),
 	withBody(post, "/api/v1/notes/{id}/purge", owner, small, purgeNote),
-	{method: get, path: "/api/v1/notes/{id}/links", who: reader, query: pageParameters, run: reply(listLinks)},
-	{method: get, path: "/api/v1/notes/{id}/backlinks", who: reader, query: pageParameters, run: reply(listBacklinks)},
-	{method: get, path: "/api/v1/notes/{id}/graph", who: reader, query: []string{"depth", "direction"}, run: reply(showGraph)},
+	{method: get, path: "/api/v1/notes/{id}/links", who: reader, query: pageParameters, run: reply(inTurn(listLinks))},
+	{method: get, path: "/api/v1/notes/{id}/backlinks", who: reader, query: pageParameters, run: reply(inTurn(listBacklinks))},
+	{method: get, path: "/api/v1/notes/{id}/graph", who: reader, query: []string{"depth", "direction"}, run: reply(inTurn(showGraph))},
 	{method: get, path: "/api/v1/notes/{id}/revisions", who: reader, query: pageParameters, run: reply(listRevisions)},
 	{method: get, path: "/api/v1/revisions/{revision}", who: reader, run: reply(readRevision)},
 
-	{method: get, path: "/api/v1/search", who: reader, query: append([]string{"q", "kind", "tag"}, pageParameters...), run: reply(search)},
-	{method: get, path: "/api/v1/tags", who: reader, query: pageParameters, run: reply(listTags)},
+	{method: get, path: "/api/v1/search", who: reader, query: append([]string{"q", "kind", "tag"}, pageParameters...), run: reply(inTurn(search))},
+	{method: get, path: "/api/v1/tags", who: reader, query: pageParameters, run: reply(inTurn(listTags))},
 	{method: get, path: "/api/v1/kinds", who: reader, query: pageParameters, run: reply(listKinds)},
-	{method: get, path: "/api/v1/unresolved", who: reader, query: pageParameters, run: reply(listUnresolved)},
-	{method: get, path: "/api/v1/duplicates", who: reader, query: pageParameters, run: reply(listDuplicates)},
+	{method: get, path: "/api/v1/unresolved", who: reader, query: pageParameters, run: reply(inTurn(listUnresolved))},
+	{method: get, path: "/api/v1/duplicates", who: reader, query: pageParameters, run: reply(inTurn(listDuplicates))},
 	{method: get, path: "/api/v1/trash", who: reader, query: pageParameters, run: reply(listTrash)},
 
 	{method: get, path: "/api/v1/inbox", who: reader, query: pageParameters, run: reply(listInbox)},
@@ -80,6 +90,11 @@ var routes = []route{
 	withBody(post, "/api/v1/tokens/revoke", owner, small, revokeToken),
 	{method: get, path: "/api/v1/status", who: owner, run: reply(showStatus)},
 	{method: get, path: "/api/v1/check", who: owner, isLong: true, run: reply(checkNotes)},
+}
+
+// page returns the route of a page. The page itself holds nothing secret: its script asks for the notes, and for the login.
+func page(path string) route {
+	return route{method: get, path: path, who: anyone, isPage: true, run: showPages}
 }
 
 // reply sends what a call returns as JSON.

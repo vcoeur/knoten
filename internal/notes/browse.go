@@ -107,7 +107,7 @@ func (n *Notebook) ResolveTrashed(ctx context.Context, viewer Viewer, title stri
 }
 
 // CloseTitles returns up to five live notes whose title looks like this one, the closest first. It helps to correct a
-// title that Resolve does not find.
+// title that Resolve does not find. It can return ErrTooSlow.
 func (n *Notebook) CloseTitles(ctx context.Context, viewer Viewer, title string) (closest []Summary, err error) {
 	const most, least = 5, 0.4
 	type candidate struct {
@@ -115,7 +115,7 @@ func (n *Notebook) CloseTitles(ctx context.Context, viewer Viewer, title string)
 		likeness float64
 	}
 	wanted := fold(title[:min(len(title), MaxNameSize)])
-	err = n.read(ctx, viewer, func(s *session) error {
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		var candidates []candidate
 		_, err := queryAll(s, func(row scanner) (none struct{}, err error) {
 			note, err := scanSummary(row)
@@ -162,10 +162,11 @@ func likeness(a, b string) float64 {
 }
 
 // EqualTitles returns the live notes that share their title with another one, in groups. In each group, links with that
-// title lead to the first note. See Create for how this happens. An agent only sees the notes that are not hidden.
+// title lead to the first note. See Create for how this happens. An agent only sees the notes that are not hidden. It can
+// return ErrTooSlow.
 func (n *Notebook) EqualTitles(ctx context.Context, viewer Viewer) (groups [][]Summary, err error) {
 	groups = [][]Summary{}
-	err = n.read(ctx, viewer, func(s *session) error {
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		visible := ` FROM notes n WHERE n.deleted_at IS NULL AND ` + viewer.sees("n")
 		previous := ""
 		_, err := queryAll(s, func(row scanner) (none struct{}, err error) {
@@ -237,9 +238,9 @@ type Link struct {
 	Note *Summary
 }
 
-// Links returns the links in a note, in the order of its text.
+// Links returns the links in a note, in the order of its text. It can return ErrTooSlow.
 func (n *Notebook) Links(ctx context.Context, viewer Viewer, id string) (links []Link, err error) {
-	err = n.read(ctx, viewer, func(s *session) error {
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		number, err := s.locate(id)
 		if err != nil {
 			return err
@@ -266,19 +267,14 @@ func (n *Notebook) Links(ctx context.Context, viewer Viewer, id string) (links [
 	return links, err
 }
 
-// Backlinks returns the live notes with a link that leads to this note, by title.
+// Backlinks returns the live notes with a link that leads to this note, by title. It can return ErrTooSlow.
 func (n *Notebook) Backlinks(ctx context.Context, viewer Viewer, id string) (sources []Summary, err error) {
-	err = n.read(ctx, viewer, func(s *session) error {
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		number, err := s.locate(id)
 		if err != nil {
 			return err
 		}
-		sources, err = queryAll(s, readSummary, `SELECT DISTINCT `+summaryColumns+`
-			FROM note_links l JOIN notes n ON n.number = l.note
-			WHERE l.target_key IN (
-					SELECT title_key FROM notes WHERE number = ?1 UNION SELECT alias_key FROM note_aliases WHERE note = ?1)
-				AND n.deleted_at IS NULL AND `+viewer.sees("n")+` AND `+viewer.resolved("l.target_key")+` = ?1
-			ORDER BY n.title_key, n.id`, number)
+		sources, err = queryAll(s, readSummary, `SELECT `+summaryColumns+viewer.sources(), number)
 		return err
 	})
 	return sources, err
@@ -291,9 +287,9 @@ type UnresolvedLink struct {
 	From Summary
 }
 
-// UnresolvedLinks returns the links of live notes that lead nowhere, by target.
+// UnresolvedLinks returns the links of live notes that lead nowhere, by target. It can return ErrTooSlow.
 func (n *Notebook) UnresolvedLinks(ctx context.Context, viewer Viewer) (links []UnresolvedLink, err error) {
-	err = n.read(ctx, viewer, func(s *session) error {
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		links, err = queryAll(s, func(row scanner) (link UnresolvedLink, err error) {
 			link.From, err = scanSummary(row, &link.Target)
 			return link, err
@@ -312,9 +308,9 @@ type TagCount struct {
 	Notes int
 }
 
-// Tags returns every tag in use, in alphabetical order.
+// Tags returns every tag in use, in alphabetical order. It can return ErrTooSlow.
 func (n *Notebook) Tags(ctx context.Context, viewer Viewer) (tags []TagCount, err error) {
-	err = n.read(ctx, viewer, func(s *session) error {
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		tags, err = queryAll(s, func(row scanner) (tag TagCount, err error) {
 			err = row.Scan(&tag.Tag, &tag.Notes)
 			return tag, err

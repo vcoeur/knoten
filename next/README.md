@@ -1,6 +1,6 @@
 # knoten, Go version (in progress)
 
-This is the next version of knoten, written in Go. It can be used from the terminal, by agents, and over HTTP. Web pages and sync are missing, and nothing is released: you build it yourself with `make go-build`, which makes `bin/knoten`. The released version is the Python package described in the [main README](../README.md).
+This is the next version of knoten, written in Go. It can be used from the terminal, by agents, over HTTP, and in a browser, where some pages are still missing. Sync is missing too, and nothing is released: you build it yourself with `make web`, which needs Node, and then `make go-build`, which makes `bin/knoten`. Without `make web`, everything but the pages works. The released version is the Python package described in the [main README](../README.md).
 
 **[Commands](commands.md)** describes how to use it, **[Notes as Markdown files](markdown.md)** the export and the import, **[The server](server.md)** how to reach the notes over HTTP, and **[The HTTP API](api.md)** its calls. This page describes how it works.
 
@@ -94,7 +94,7 @@ Two notes can still share a title: an agent is not told about a hidden note with
 
 ### Changes and history
 
-Every change adds a revision that holds the note in full: title, body, kind, properties, aliases, hidden switch, and whether it is deleted. It also records its own date, the date when the note was created, and who made it: the owner, an agent by its name, or an import. Saving without a change adds none.
+Every change adds a revision that holds the note in full: title, body, kind, properties, aliases, hidden switch, and whether it is deleted. It also records its own date, the date when the note was created, and who made it: the owner, an agent by its name, or an import. Saving without a change adds none, unless an edit names the new revision (`Change.RevisionID`). It then has the same content as its parent. The web pages name each revision and each entry of the inbox (`CaptureAs`), so that they know after a lost answer whether it was saved. An earlier request that still arrives started from the revision before, so it is refused. Only the owner may give an id, because whether it is free can tell of hidden notes. It must have the form that knoten makes. The time in it means nothing: where an order uses ids, it is only between equal dates.
 
 - An edit names the revision it started from. If the note has another one by now, the edit is refused and the current note is returned with the error. Adding text at the end of a note is the exception, because it replaces nothing. The text starts on a new line, and that line end is always a plain LF.
 - Deleting moves a note to the trash and frees its title. Restoring is refused if another note has taken the title, unless a new title is given.
@@ -181,6 +181,8 @@ In each group, the note that was changed last comes first. How often a word occu
 
 One need for memory has no limit yet. If the last word of a query has one letter, or four and more, SQLite holds every place of the words that start with it, in all notes together, at up to 4 bytes for each. A search that would need more than 256 MB fails with an error. The complete word between quotes is still found.
 
+The part of a text that a result shows is its start if looking for the words in all these texts takes more than a second.
+
 Words are separated by spaces and punctuation, so in Chinese, Japanese or Thai only the start of a run of characters is found.
 
 ### Attachments
@@ -201,7 +203,7 @@ An agent is never told that a hidden note exists. This has these effects:
 - An agent is never told who made a revision, not even for its own. Otherwise it could learn the names of other agents.
 - An agent that uploaded a file loses sight of it when unused attachments are removed, if only hidden notes have it. It also gets back the name that it gave, not the owner's.
 
-Some traces remain. If you create a note hidden and show it later, its creation date and its id tell when it was made. If you put a file of a hidden note in a visible one too, agents can see the name of its first upload. Uploading a file that is already stored takes a few milliseconds longer.
+Some traces remain. How long it takes to follow links depends on all notes, also on hidden ones, and it is given up after 5 seconds. If you create a note hidden and show it later, its creation date and its id tell when it was made. If you put a file of a hidden note in a visible one too, agents can see the name of its first upload. Uploading a file that is already stored takes a few milliseconds longer.
 
 This is a rule that knoten applies, not encryption: a program that can open the database file with its key can read everything.
 
@@ -223,10 +225,20 @@ This is a rule that knoten applies, not encryption: a program that can open the 
 - Passwords are stored with Argon2id, and everything else that lets someone in as the SHA-256 of a random value of 260 bits.
 - Only one server at a time can use a database. It keeps a lock on `<name>.serving`, an empty file that stays there. Commands do not need this lock and go on working beside the server.
 - A database has at most 16 connections in one program, and its changes wait for each other before they take one.
+- **What follows links or reads many notes is limited by time, not by a count** (`readBriefly` in `internal/notes/`), because no count of notes, links or aliases tells how long it takes. On the server it also takes turns (`inTurn`), before it takes a connection. Agents have one turn together and the owner another one, so agents cannot keep the owner waiting.
+
+## Web pages
+
+The source is in `web/`: React and TypeScript, with CodeMirror as the editor. `make web` builds it into `internal/web/dist`, which is not in Git, and `internal/web/` puts these files into the program. `internal/server/pages.go` sends them, with a policy that allows scripts only from the server itself.
+
+- **A note is saved only through `web/src/notes/`.** It keeps the open notes outside of the pages, so leaving a page or an answer that comes late loses nothing. Every change names the revision that was loaded, and a conflict is never decided without the user.
+- Text that is not saved is kept in the IndexedDB of the browser, less than a second after it was typed. Each browser tab has its own. If a tab is closed, the others offer its text.
+- A property is sent as the JSON that the server gave, unless the user has changed it. So a number keeps its digits. What the form cannot show is edited as JSON.
+- The types of the answers are written by hand in `web/src/api/documents.ts`. `make web-test` compares them with the answers of the real program.
 
 ## Development
 
-You need Go 1.26 or later, and no C compiler.
+You need Go 1.26 or later, and no C compiler. The web pages also need Node 22.22 or later. The Go tests do not.
 
 | Command | What it does |
 |---|---|
@@ -235,6 +247,9 @@ You need Go 1.26 or later, and no C compiler.
 | `make go-gate` | The full data-safety gate, and longer random tests of the notes |
 | `make go-lint` | Format check and `go vet` |
 | `make go-cross` | Compiles for Windows and macOS |
+| `make web` | Builds the web pages. Run `make go-build` after it |
+| `make web-check` | Format, types and logic of the web pages |
+| `make web-test` | Compares the web pages with the real program, and uses them in a headless Chrome. `KNOTEN_BROWSER` can name another Chromium. Run `make web` before it |
 
 The data-safety gate stops and overlaps real processes that work on one database:
 

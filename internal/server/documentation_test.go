@@ -51,9 +51,15 @@ func callSections(t *testing.T) (sections map[string]string, all string) {
 }
 
 func TestEveryCallIsDocumented(t *testing.T) {
-	sections, _ := callSections(t)
+	sections, all := callSections(t)
 	for _, route := range routes {
 		name := strings.TrimSuffix(route.pattern(), "{$}")
+		if isForPages(route) {
+			if !strings.Contains(all, "| `"+strings.Replace(name, "...", "", 1)+"` |") {
+				t.Errorf("api.md does not have %s in its table of web pages", name)
+			}
+			continue
+		}
 		section, isDocumented := sections[name]
 		delete(sections, name)
 		if !isDocumented {
@@ -72,6 +78,11 @@ func TestEveryCallIsDocumented(t *testing.T) {
 	for name := range sections {
 		t.Errorf("api.md describes %s, which does not exist", name)
 	}
+}
+
+// isForPages tells the routes that only a browser uses. What they send depends on the build of the pages.
+func isForPages(route route) bool {
+	return route.isPage || strings.HasPrefix(route.path, "/assets/") || strings.HasPrefix(route.path, "/static/")
 }
 
 // Each example is sent to a server with the same few notes, and its answer is compared with the one in api.md.

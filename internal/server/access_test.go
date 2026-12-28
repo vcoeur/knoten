@@ -14,7 +14,7 @@ import (
 	"github.com/vcoeur/knoten/internal/store"
 )
 
-var placeholders = strings.NewReplacer("{$}", "", "{id}", noID, "{revision}", "AAAAAAAAAAAAAAAAAAAAAAAAAA", "{hash}", strings.Repeat("0", 64), "{session}", "nobody")
+var placeholders = strings.NewReplacer("{$}", "", "{id}", noID, "{revision}", "AAAAAAAAAAAAAAAAAAAAAAAAAA", "{hash}", strings.Repeat("0", 64), "{name...}", "nothing.js", "{session}", "nobody")
 
 // Every route is asked by every kind of visitor. One that may use it can still get another error, for a note that does not exist.
 func TestWhoMayUseEachRoute(t *testing.T) {
@@ -88,7 +88,7 @@ func TestARouteMustSayWhoMayUseIt(t *testing.T) {
 		}
 	}
 	for _, method := range []string{"GET", "HEAD", "PUT", "POST", "OPTIONS", "TRACE", "KNOTEN"} {
-		for _, path := range []string{"/api/v1/nothing", "/api/v2/notes", "/api", "/favicon.ico"} {
+		for _, path := range []string{"/api/v1/nothing", "/api/v2/notes", "/api", "/favicon.ico", "/notes", "/login/x", "/assets/", "/api/v1/notes/x/y/z"} {
 			r.ask(method, path, "").require(http.StatusNotFound)
 		}
 	}
@@ -117,7 +117,7 @@ func TestAgentsNeverLearnOfHiddenNotes(t *testing.T) {
 	other := serve(t, base.key, openStore(t, without, base.key, store.Open))
 
 	ids := []string{tree.ID, leaf.ID, hidden.ID, twin.ID, trashed.ID, holder.ID, noID}
-	paths := []string{"/api/v1/notes", "/api/v1/notes?limit=1", "/api/v1/notes?tag=classified", "/api/v1/notes?title=Secret", "/api/v1/notes?title=Secre", "/api/v1/notes?title=Buried",
+	paths := []string{"/api/v1/notes", "/api/v1/notes?limit=1", "/api/v1/notes?tag=classified", "/api/v1/notes?title=Secret", "/api/v1/notes?title=Secre", "/api/v1/notes?title=Buried", "/api/v1/resolve?title=Secret", "/api/v1/resolve?title=Buried", "/api/v1/resolve?title=Tree",
 		"/api/v1/search?q=sees", "/api/v1/search?q=secret", "/api/v1/tags", "/api/v1/kinds", "/api/v1/unresolved", "/api/v1/duplicates", "/api/v1/trash", "/api/v1/inbox",
 		"/api/v1/attachments/" + file.Hash, "/api/v1/attachments/" + file.Hash + "/content"}
 	for _, id := range ids {
@@ -166,7 +166,7 @@ func TestAgentsNeverLearnOfHiddenNotes(t *testing.T) {
 func TestSessionsAndLinks(t *testing.T) {
 	r := newServer(t)
 	link := strings.TrimPrefix(r.LoginLink, r.URL())
-	r.ask("GET", "/login", "").require(http.StatusOK, "knoten serve")
+	r.ask("GET", "/login", "").require(http.StatusOK, "make web")
 	r.ask("HEAD", link, "").require(http.StatusBadRequest) // A program that looks at links must not use it up.
 	first := r.ask("GET", link, "").require(http.StatusSeeOther)
 	if first.header.Get("Location") != "/" {

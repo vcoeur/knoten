@@ -19,6 +19,7 @@ import (
 	"github.com/vcoeur/knoten/internal/access"
 	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/web"
 )
 
 // UsualAddress is where the server listens unless something else is said.
@@ -32,6 +33,7 @@ type Options struct {
 	Store     *store.Store
 	Notes     *notes.Notebook
 	Access    *access.Access
+	Pages     web.Pages
 	Database  string // Its path, for the owner.
 	Encrypted bool
 
@@ -68,7 +70,9 @@ type Server struct {
 	checkingPassword   turns // Each check needs much memory.
 	largeNotes         turns
 	checkingNotes      turns
-	recordedUses       recordedUses
+	// Following links and searching can take seconds, and hold a connection to the database. Agents never keep the owner waiting.
+	ownSearches, agentSearches turns
+	recordedUses               recordedUses
 
 	untrustedProxy, missingPublicURL sync.Once // Warnings.
 
@@ -119,6 +123,7 @@ func start(ctx context.Context, options Options, limits limits) (started *Server
 		passwords:        newAttempts(allowance{10, time.Minute}, allowance{50, 10 * time.Second}),
 		secrets:          newAttempts(allowance{20, 10 * time.Second}, allowance{200, time.Second}),
 		checkingPassword: newTurns(), largeNotes: newTurns(), checkingNotes: newTurns(),
+		ownSearches: newTurns(), agentSearches: newTurns(),
 	}
 	if s.mux, err = s.newMux(routes); err != nil {
 		return nil, err

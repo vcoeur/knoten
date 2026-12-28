@@ -104,6 +104,9 @@ A rewrite in Go is being built beside the Python package, which stays the releas
 - **No SQL on the search tables may need memory for each place of a word**, as `bm25`, `highlight` and `snippet` do. One connection has 256 MB, and an agent chooses what notes contain.
 - **`internal/access/` decides who may use the server**: password, sessions, login links, tokens. It is the only package besides `internal/notes/` with SQL, and only on its own tables, `access_*`. A test checks that. Secrets are only stored as hashes.
 - **`internal/server/` answers HTTP.** Every call is in the table `routes` with who may use it, and needs a section with an example in `next/api.md`, which a test sends to a real server. No rule about notes and no SQL. The log never has a title, a search, a token, a cookie or an address of a visitor.
+- **`web/` has the source of the web pages, and `internal/web/` embeds what `make web` builds from it.** The Go tests need no Node. When the JSON of a call changes, change `web/src/api/documents.ts` too: `make web-test` compares it with real answers, and needs `make web` first.
+- **The web pages save a note only through `web/src/notes/`**, never with a call of their own to change it. Note text never goes through a `<textarea>` or an `<input>`, which change line ends. Both texts of the pages, `web/src/texts/en.ts` and `fr.ts`, change together.
+- **What a note contains is hostile input for the pages too**: no `dangerouslySetInnerHTML`, no script or image from another site, and a limit on what is drawn at once.
 - **`internal/exchange/` has the JSON of both the command line and the server**, and the table of error kinds, each with its exit code and HTTP status. Do not write JSON types for notes elsewhere.
 - **Never ask for a second connection while a transaction runs**: a database has at most 16 connections, so all of them could wait for each other.
 - **`internal/cli/` reads arguments, calls the other packages and prints.** No rule about notes and no SQL. A command returns a `result` with its JSON document and its text. Text goes through `printable`, so that no note can control the terminal. A new kind of error goes in `ErrorKinds` in `internal/exchange/errors.go`. A new field of an error goes in `errorFields`.
@@ -118,7 +121,7 @@ A rewrite in Go is being built beside the Python package, which stays the releas
 - **Reading a note must take time in step with its length, whatever the text**, and happens before the write lock is taken. `internal/notes/inline.go` reads the text of paragraphs for this reason. Add new patterns to `hostileTexts` in `markdown_test.go`.
 - **`internal/vault/` writes and reads folders of Markdown files.** It never changes a file that knoten did not write, nor a folder that it imports. Whatever an import cannot keep must be a `Finding` in its report, and a new kind of finding needs a line in `findingTitles` in `internal/cli/markdown.go`. `next/markdown.md` describes the format.
 - In a git worktree, `go build` can fail with "error obtaining VCS status". `make go-build` avoids it.
-- Checks: `make go-lint`, `make go-test`, and `make go-gate` after any change to `internal/store/`, to how `internal/notes/` saves, or to the version of the SQLite library.
+- Checks: `make go-lint`, `make go-test`, for the pages `make web-check` and `make web-test`, and `make go-gate` after any change to `internal/store/`, to how `internal/notes/` saves, or to the version of the SQLite library.
 
 ## Commands
 

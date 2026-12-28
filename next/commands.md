@@ -46,7 +46,7 @@ Put `--` before a title or a text that starts with a dash, and flags before that
 | `knoten search QUERY` | Notes with every word. [The README](README.md#search) describes the rules |
 | `knoten links NOTE` | The links in a note, and where they lead |
 | `knoten backlinks NOTE` | The notes that link to it |
-| `knoten graph NOTE` | The notes around it, and every link between them. `--depth` is 1, up to 5. `--direction` is `both`, `out` or `in` |
+| `knoten graph NOTE` | The notes around it, and the links between them. `--depth` is 1, up to 5. `--direction` is `both`, `out` or `in`. It shows the 300 nearest notes and 2,000 links at most, and says when there are more |
 | `knoten unresolved` | Links that lead to no note |
 | `knoten tags`, `knoten kinds` | What is in use, and how often |
 | `knoten duplicates` | Notes that share a title |
@@ -220,6 +220,7 @@ A shell shows another code if the program is killed by a signal, for example 141
 | `file` | 1 | A file or a folder cannot be read or written |
 | `newer_version` | 2 | A newer version of knoten has changed the database |
 | `restore_interrupted` | 2 | A restore was stopped halfway. The message says how to go on |
+| `too_slow` | 1 | Finding the answer takes more than 5 seconds, for example because many notes share their aliases. Ask for less, such as a smaller `--depth` |
 | `in_use` | 2 | Another program uses the database, another server serves it, or another program uses the folder of an export or the Python index. Try again in a moment |
 | `damaged` | 2 | The database or an attachment is damaged |
 | `stopped` | 2 | The command was stopped, for example with Ctrl+C |
