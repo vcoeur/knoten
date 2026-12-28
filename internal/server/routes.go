@@ -17,6 +17,7 @@ type route struct {
 	query        []string // The parameters that it takes.
 	takesBody    bool
 	isLong       bool // It may work for much longer than others.
+	movesFile    bool // It moves the content of a file for a device.
 	run          func(*request) error
 }
 
@@ -91,6 +92,9 @@ var routes = []route{
 	{method: get, path: "/api/v1/sync/changes", who: device, query: []string{"after", "proof", "limit"}, run: reply(listChanges)},
 	withRevisions("/api/v1/sync/read", medium, readRevisions),
 	withRevisions("/api/v1/sync/push", huge, pushNotes),
+	withBody(post, "/api/v1/sync/files/missing", device, medium, listMissingFiles),
+	{method: post, path: "/api/v1/sync/files", who: device, takesBody: true, isLong: true, movesFile: true, run: reply(receiveFile)},
+	{method: get, path: "/api/v1/sync/files/{hash}", who: device, isLong: true, movesFile: true, run: sendFile},
 }
 
 // reply sends what a call returns as JSON.

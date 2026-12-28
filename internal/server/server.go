@@ -73,7 +73,8 @@ type Server struct {
 	agentCalls         *turns.ByAgent
 	agentFiles         *turns.ByAgent // Apart from the other calls, because a slow line can take an hour.
 	deviceCalls        *turns.ByAgent
-	transfers          turns.Turns // Requests of all devices that move revisions. Each one can hold much memory for long.
+	deviceFiles        *turns.ByAgent // Apart from the other calls, so that notes never wait for a file.
+	transfers          turns.Turns    // Requests of all devices that move revisions. Each one can hold much memory for long.
 	usesOfTokens       recordedUses
 	usesOfDevices      recordedUses
 
@@ -102,6 +103,8 @@ type limits struct {
 	syncPage                int64  // For the revisions in one answer. One that is larger goes alone.
 	freeSpace               uint64 // With less on the disk, nothing is taken from devices, except for a short request that hides notes.
 	freeSpaceToHide         uint64 // For such a request.
+	freeSpaceForFiles       uint64 // What a file from a device must leave. It is more, so that files never take the place of notes.
+	spaceCheck              int64  // After so many bytes of a file, the free space is looked at again.
 	headerSize              int
 	largeNote               int64
 	multipartSize           int64 // For what is around the file in an upload.
@@ -117,7 +120,7 @@ var usualLimits = limits{
 	// JSON writes a control character with 6 bytes, so the largest note can need 66 MB.
 	transfer: 10 * time.Minute, mediumJSONSize: 1 << 20, hugeJSONSize: 68 << 20, syncPage: 4 << 20,
 	// Room for the largest step of one note, which is 200 MB, in the write-ahead log and in the file, and for the search.
-	freeSpace: 1 << 30, freeSpaceToHide: 100 << 20,
+	freeSpace: 1 << 30, freeSpaceToHide: 100 << 20, freeSpaceForFiles: 5 << 28, spaceCheck: 8 << 20,
 }
 
 // ownSearches is how many searches of the owner run at the same time, so that a slow one does not keep the others waiting.
@@ -147,7 +150,7 @@ func start(ctx context.Context, options Options, limits limits) (started *Server
 		secrets:          newAttempts(allowance{20, 10 * time.Second}, allowance{200, time.Second}),
 		checkingPassword: turns.New(1), checkingNotes: turns.New(1), largeNotes: turns.NewQueue(1), searches: turns.NewQueue(ownSearches),
 		agentCalls: turns.NewByAgent(agentRequests), agentFiles: turns.NewByAgent(agentRequests),
-		deviceCalls: turns.NewByAgent(deviceRequests), transfers: turns.New(revisionTransfers),
+		deviceCalls: turns.NewByAgent(deviceRequests), deviceFiles: turns.NewByAgent(deviceRequests), transfers: turns.New(revisionTransfers),
 	}
 	if s.mux, err = s.newMux(routes); err != nil {
 		return nil, err

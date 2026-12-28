@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"mime"
@@ -141,21 +140,29 @@ func sendAttachment(q *request) error {
 		return err
 	}
 	setFileHeaders(q.answer.Header(), file)
+	return q.sendContent(q.visitor.viewer, file.Hash, nil)
+}
+
+// sendContent answers with the content of a file, after what comes before it. The headers are set already.
+func (q *request) sendContent(viewer notes.Viewer, contentHash string, before []byte) error {
 	if q.Method == http.MethodHead {
 		// The request can have waited for its turn until the time to send was over.
 		http.NewResponseController(q.answer).SetWriteDeadline(time.Now().Add(q.server.limits.send))
 		q.answer.WriteHeader(http.StatusOK)
 		return nil
 	}
-	target := &heldBack{request: q}
-	if _, err := q.notes().ReadAttachment(q.Context(), q.visitor.viewer, file.Hash, target); err != nil {
+	target := &heldBack{request: q, before: before}
+	if _, err := q.notes().ReadAttachment(q.Context(), viewer, contentHash, target); err != nil {
 		if q.answer.status == 0 {
 			clear(q.answer.Header())
 			setSecurityHeaders(q.answer.Header())
 		}
 		return err
 	}
-	if len(target.piece) == 0 { // An empty file.
+	if target.piece == nil { // An empty file.
+		target.piece = before
+	}
+	if len(target.piece) == 0 {
 		q.answer.WriteHeader(http.StatusOK)
 	}
 	target.flush() // If the visitor has gone, nobody is left to tell.
@@ -181,6 +188,7 @@ func setFileHeaders(header http.Header, file notes.Attachment) {
 // hash, so a damaged file never arrives in full.
 type heldBack struct {
 	request *request
+	before  []byte // It goes with the first piece.
 	piece   []byte
 }
 
@@ -188,7 +196,8 @@ func (h *heldBack) Write(piece []byte) (int, error) {
 	if err := h.flush(); err != nil {
 		return 0, err
 	}
-	h.piece = bytes.Clone(piece)
+	h.piece = append(h.before, piece...)
+	h.before = nil
 	return len(piece), nil
 }
 

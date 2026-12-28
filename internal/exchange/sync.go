@@ -201,3 +201,35 @@ type SyncPushed struct {
 type SyncResults[T any] struct {
 	Data []T `json:"data"`
 }
+
+// SyncMissingRequest asks which files the server lacks.
+type SyncMissingRequest struct {
+	Hashes []string `json:"hashes"`
+}
+
+// SyncMissing are the files that the server lacks.
+type SyncMissing struct {
+	Data    []string `json:"data"`
+	MaxSize int64    `json:"max_size"` // The server takes no larger file.
+}
+
+// SyncFile describes a file. On its way in either direction it is one line of JSON, and the content follows directly after the line.
+type SyncFile struct {
+	Hash           string  `json:"hash"`
+	Size           int64   `json:"size"`
+	Name           string  `json:"name"`
+	MediaType      string  `json:"media_type"`
+	AgentName      *string `json:"agent_name"` // Both are nil if no agent ever uploaded it.
+	AgentMediaType *string `json:"agent_media_type"`
+}
+
+// NewSyncFile describes a file for the other side.
+func NewSyncFile(file notes.SharedFile) SyncFile {
+	return SyncFile{file.Hash, file.Size, file.Name, file.MediaType, NilIfEmpty(file.AgentName), NilIfEmpty(file.AgentMediaType)}
+}
+
+// Shared returns the file for Notebook.ReceiveFile, which checks it.
+func (f SyncFile) Shared() notes.SharedFile {
+	return notes.SharedFile{Attachment: notes.Attachment{Hash: f.Hash, Name: f.Name, MediaType: f.MediaType, Size: f.Size},
+		AgentName: textOrEmpty(f.AgentName), AgentMediaType: textOrEmpty(f.AgentMediaType)}
+}

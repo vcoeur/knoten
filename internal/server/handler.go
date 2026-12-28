@@ -221,6 +221,8 @@ func (q *request) takePlace() (done func(), err error) {
 	}
 	places, patience := q.server.agentCalls, limits.turn
 	switch {
+	case q.visitor.level == device && q.route.movesFile:
+		places, patience = q.server.deviceFiles, limits.fileTurn
 	case q.visitor.level == device:
 		places = q.server.deviceCalls
 	case q.route.isLong:

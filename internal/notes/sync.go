@@ -19,7 +19,15 @@ import (
 //	send what D Unsent returns for hiding, because a pull can take long or fail, and until then agents can read those notes on S
 //	D SyncState, then S Changes and D TakeChanges for each page
 //	for each of D Wanted: S RevisionsAfter and D Receive for each part, then D Merge, or D SetProblem
-//	send what D Unsent returns for hiding, then the rest
+//	send what D Unsent returns for hiding
+//	for each file of D FilesToSend that S MissingFiles returns: D SharedFile and D ReadAttachment, then S ReceiveFile
+//	send the rest of D Unsent
+//	for each of D WantedFiles that S has: S SharedFile and S ReadAttachment, then D ReceiveFile
+//
+// So a note comes to the server after its files, and to the device before them. Only a note that hides something comes before its files.
+// D FilesToSend still returns those, because it looks at what has changed and not only at what waits. For this the device goes on from
+// the newest change when it began to list the files, and only once every file of that round has arrived. A file that cannot be sent or
+// read stops no note.
 //
 // To send a note: D RevisionsAfter and S Receive for each part, S Accept, then D Confirm, or D SetSendProblem.
 //
@@ -404,19 +412,30 @@ func (n *Notebook) Wanted(ctx context.Context, viewer Viewer, after int64, limit
 //
 // proof is Newest of the answer that said ErrNotFound. Without it, a server restored since could have the note again, and the device
 // would never notice. So ErrNotFound without a valid one changes nothing and returns ErrBadChanges: the answer may not even be from the
-// server. For any other problem it does not count. Only the owner may use it.
+// server. The zero Position proves nothing either. It is no error if the note is not wanted any more, as after CompareAll: an empty
+// server has no other position. For any other problem the proof does not count. Only the owner may use it.
 func (n *Notebook) SetProblem(ctx context.Context, viewer Viewer, wanted WantedNote, problem error, proof Position) error {
 	if err := viewer.require(owner); err != nil {
 		return err
 	}
-	if errors.Is(problem, ErrNotFound) && (proof == Position{} || !proof.isValid()) {
-		return fmt.Errorf("%w: note %s is said to be gone, but without the newest change of the server", ErrBadChanges, wanted.NoteID)
+	errNoProof := fmt.Errorf("%w: note %s is said to be gone, but without the newest change of the server", ErrBadChanges, wanted.NoteID)
+	isGone := errors.Is(problem, ErrNotFound)
+	if isGone && !proof.isValid() {
+		return errNoProof
 	}
 	return n.write(ctx, viewer, owner, func(s *session) error {
+		if isGone && proof == (Position{}) {
+			var isWanted bool
+			err := s.queryRow(`SELECT EXISTS (SELECT 1 FROM sync_wanted WHERE note_id = ? AND change_number <= ?)`, wanted.NoteID, wanted.Number).Scan(&isWanted)
+			if err == nil && isWanted {
+				return errNoProof
+			}
+			return err
+		}
 		if err := s.execute(`DELETE FROM waiting_revisions WHERE sender = ? AND note_id = ?`, fromServer, wanted.NoteID); err != nil {
 			return err
 		}
-		if errors.Is(problem, ErrNotFound) {
+		if isGone {
 			if err := s.keepProof(proof); err != nil {
 				return err
 			}

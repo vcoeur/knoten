@@ -874,7 +874,7 @@ func TestHidingIsSentFirst(t *testing.T) {
 	}
 }
 
-// Whether purges reach the other devices is not decided. Until then, the others keep the note, and nothing gets stuck.
+// A purge stays where it is done. The others keep the note, and nothing gets stuck.
 func TestAPurgeLeavesSyncConsistent(t *testing.T) {
 	w := newSyncWorld(t, 2)
 	note := w.sharedNote(Content{Title: "Secret", Body: "the purged text"})
@@ -1713,6 +1713,40 @@ func TestTwoRestoresInOnePull(t *testing.T) {
 	}
 }
 
+// The server is restored to a backup without any change, so it can only say "not found" with the position before the first one.
+func TestARestoreToAnEmptyServer(t *testing.T) {
+	for _, isTwice := range []bool{false, true} { // Whether another round compares everything while this one still wants the note.
+		t.Run(fmt.Sprint(isTwice), func(t *testing.T) {
+			w := newSyncWorld(t, 1)
+			device := w.devices[0]
+			empty := w.backup(w.server)
+			note := w.sharedNote(Content{Title: "The only note", Body: "1"})
+			edit(t, w.server.Notebook, note.ID, Change{Body: pointer("2")})
+			full := w.backup(w.server)
+			w.beforeCall(map[int]func(){callForRevisions: func() {
+				w.replace(w.server, empty)
+				if isTwice {
+					w.disturb = nil
+					must(t, 0, w.compareAll(device))
+				}
+			}})
+			isDone, err := w.pull(device)
+			if must(t, isDone, err); isDone != isTwice {
+				t.Errorf("the pull ended with %t", isDone)
+			}
+			w.settle()
+			if got := getNote(t, w.server, note.ID).Body; got != "1" {
+				t.Errorf("the empty server got %q", got)
+			}
+			w.replace(w.server, full)
+			w.settle()
+			if got := getNote(t, device, note.ID).Body; got != "2" {
+				t.Errorf("the device stays at %q", got)
+			}
+		})
+	}
+}
+
 // A purge on the server is taken back with a backup. Nothing else changed there since, so only the number of the purge tells the device.
 func TestARestoreAfterAPurge(t *testing.T) {
 	for name, test := range map[string]struct {
@@ -1780,6 +1814,12 @@ func TestTheProofThatANoteIsGone(t *testing.T) {
 	}
 	if left := countIn(t, device.Notebook, `sync_wanted`); left != 1 {
 		t.Errorf("%d notes are wanted after an answer without a proof", left)
+	}
+	older := wanted[0]
+	older.Number--
+	must(t, 0, device.SetProblem(t.Context(), Owner(), older, ErrNotFound, Position{}))
+	if left := countIn(t, device.Notebook, `sync_wanted`); left != 1 {
+		t.Errorf("%d notes are wanted after an answer about an older change", left)
 	}
 	for _, step := range []struct {
 		name    string

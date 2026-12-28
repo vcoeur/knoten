@@ -9,7 +9,7 @@
 - **A device of the owner** sends its own token in the same way: `Authorization: Bearer knoten_device_…`. It gets the token once, for a pairing code: see [Devices](#devices).
 - If a request has a token and a cookie, only the token counts.
 - `Host` must be the name of the server. Changes that come from other web sites are refused. Reading is not, but browsers send no cookie with such a request, or do not show the answer to the other site.
-- A body is JSON with `Content-Type: application/json`, except for an uploaded file. An unknown field and an unknown parameter are errors.
+- A body is JSON with `Content-Type: application/json`, except for an uploaded file and a [file from a device](#post-apiv1syncfiles). An unknown field and an unknown parameter are errors.
 - **The shape of a JSON body is limited**, and a body that breaks one of these rules gets `over_limit` before it is read. Every note that keeps [the limits of a note](README.md) fits them, however its text is escaped:
   - It has at most 750,000 values and names, and 400,000 in the calls for sync. Lists and objects count too.
   - Each name, text and number has at most 6000 bytes, as it is written in the JSON. Only these fields can be longer: `body`, `properties`, `set_properties`, `unset_properties`, the `text` for the inbox, and `body` and `properties` of a revision. Write their names exactly like this: with an escape or a capital letter in the name, the limit stays 6000 bytes.
@@ -25,8 +25,8 @@ Each call says what it needs: **nobody** (no login), **read**, **append**, **wri
 - **Requests of agents take turns**, so that they cannot keep the owner waiting. This is for every call that reads more than one note or revision, such as lists, the search, links and the graph. One of them runs at a time for all agents together, and up to four for the owner. Each token waits with one request at a time, so many requests of one agent do not keep another one waiting. After 30 seconds without a turn, a request gets `in_use`.
 - **The work of these calls is given up with `too_slow`**, after 5 seconds for an agent and a minute for the owner. There is never a part of the answer.
 - **Each token has at most four requests at work**, and four uploads or downloads apart from these. You can send more at once: the others wait, and get `in_use` after 30 seconds. An upload or a download waits longer, up to 5 minutes. A token that is revoked meanwhile gets `unauthorized`.
-- **Each device has one request at work**, and all devices together have two that read or send revisions. The others wait, and get `in_use` after 30 seconds.
-- **A login, a token or a device that ends while the body of a request arrives, or while the request waits for its turn, gets `unauthorized`**, except for an uploaded file. A request that is already at work finishes.
+- **Each device has one request at work**, and all devices together have two that read or send revisions. The others wait, and get `in_use` after 30 seconds. Apart from these, each device can send or get one file at a time, and another one waits up to 5 minutes. So a large file on a slow line keeps no note waiting.
+- **A login, a token or a device that ends while the body of a request arrives, or while the request waits for its turn, gets `unauthorized`**, except for a file that an agent or the owner uploads. A request that is already at work finishes.
 - Notes over 1 MB, and bodies with more than about 10,000 values, are read and saved one at a time for all agents, and one at a time for the owner. Changes of agents wait for each other in the same way.
 
 An error has a status other than 2xx, and says more in `error`, `message` and sometimes other fields:
@@ -43,6 +43,7 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 | 401 | `unauthorized` | A login or a token is needed, or the one given is not accepted |
 | 403 | `forbidden` | The token does not allow that, or the request comes from another web site |
 | 404 | `not_found` | There is no such note, revision, attachment, session, token, device or call |
+| 404 | `content_missing` | A note that you can read names this attachment, but its content is not on the server. A device may still send it. Nothing is damaged |
 | 409 | `conflict` | The note has changed since `from` |
 | 409 | `title_taken` | Another note has this title: `taken_by` is its id |
 | 409 | `in_trash` | The note must be restored first |
@@ -61,7 +62,7 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 | 503 | `too_slow` | Finding the answer takes too long, for example because many notes share their aliases. Ask for less, such as a smaller `depth`. The same request will probably fail again |
 | 503 | `stopped` | The request took too long, or the server stops. A change may have been saved: look before you repeat it |
 | 503 | `newer_version` | A newer knoten has changed the database. Update the server |
-| 507 | `disk_full` | The disk of the server has less than 1 GB free, so it takes no notes from devices, except to [hide them](#post-apiv1syncpush). Reading goes on |
+| 507 | `disk_full` | The disk of the server has less than 1 GB free, so it takes no notes from devices, except to [hide them](#post-apiv1syncpush). Files need [more](#post-apiv1syncfiles). Reading goes on |
 
 A request with too large headers gets 431 without JSON.
 
@@ -471,7 +472,7 @@ POST /api/v1/notes/$NOTE/unhide
 
 Needs: **owner**
 
-Removes a note in the trash for good, with its history. `from` is as for deleting.
+Removes a note in the trash for good from this database, with its history. [Another device can still have it](README.md#sync). `from` is as for deleting.
 
 ```http
 POST /api/v1/notes/$TRASHED/purge
@@ -1176,7 +1177,14 @@ A device keeps its own copy of all notes. [The README](README.md#sync) tells how
 1. `sync/push` for the changes that hide a note, so that agents lose sight of it first.
 2. `sync/changes`, page by page, until `more` is false.
 3. `sync/read` for the notes that changed.
-4. `sync/push` for what the device has changed or merged.
+4. `sync/push` for changes that hide a note, once more.
+5. `sync/files/missing` for the files of the notes that changed on the device since it began to list the files of the last round in which every file arrived (see below), also of those that steps 1 and 4 have sent, then `sync/files` for each that is missing.
+6. `sync/push` for everything else that the device has changed or merged.
+7. `sync/files/missing` for the files that the device lacks, then `GET sync/files` for each that the server has.
+
+**So a note comes to the server after its files, and to a device before them.** Only a change that hides a note comes before its files. A file that cannot be sent or fetched stops no note, and nothing else.
+
+**A device never relies on the server having a file**, because a restored server can have lost it, and a clean-up can remove a file that no note there uses yet. So it asks about the files of all its notes when it starts, when it compares everything, and once a day. In between, it asks about the notes that still wait to be sent, and about those that changed after the **start** of the last round in which every file arrived. That is the newest change on the device at the moment when it began to list the files, not when the last one had arrived: a note that hides something can be created meanwhile, and the next round sends it before its files.
 
 **A position** is a place in the changes of the server, such as `"14-0123456789abcdef"`: a number, and a random mark that a restored server does not know. `"0"` is the place before the first change. A device keeps two: `after`, up to where it has read the changes, and `proof`, the newest one that an answer gave it as `newest`. **It sends the proof with every call.** If the server does not know a position, the whole request gets `unknown_position`, nothing is accepted, and the device compares everything from `"0"`.
 
@@ -1194,7 +1202,7 @@ A device keeps its own copy of all notes. [The README](README.md#sync) tells how
 | `outdated` | Gets the changes again, merges and sends the result |
 | `missing_parent` | Compares everything |
 | `changed_meanwhile` | Tries again in the next round |
-| `not_found` | Only from `sync/read`: the note was purged. `newest` is the proof |
+| `not_found` | Only from `sync/read`: the note was purged. `newest` is the proof. `"0"` proves nothing, so a note that is still wanted stays wanted |
 | `waiting_full` | Finishes the other notes that it has sent in part, then sends this one again from its start. If there are none, it tries again in later rounds, with longer and longer pauses |
 | `bad_revision`, `over_limit` | Leaves the note, and tells its owner. The server will never take this revision |
 | `damaged` | Leaves the note. The owner must look at the server |
@@ -1363,4 +1371,84 @@ Authorization: Bearer $DEVICE_TOKEN
     }
   ]
 }
+```
+
+### `POST /api/v1/sync/files/missing`
+
+Needs: **device**
+
+Which files the server lacks, of up to 1000 hashes. `max_size` is the size in bytes of the largest file that it takes. A device should not send a larger one: it leaves that file, tells its owner, and sends the note without it.
+
+Each hash comes back once at most, also if it was asked twice. A file that the server has stays there for at least 23 hours after this answer, even if no note uses it yet.
+
+```http
+POST /api/v1/sync/files/missing
+Authorization: Bearer $DEVICE_TOKEN
+
+{"hashes": ["$HASH", "18f285592896ec8ead1b69d90ee4080300ba8dc31665a6ad97550c8f81b15502"]}
+```
+
+```json
+{
+  "data": [
+    "18f285592896ec8ead1b69d90ee4080300ba8dc31665a6ad97550c8f81b15502"
+  ],
+  "max_size": 104857600
+}
+```
+
+### `POST /api/v1/sync/files`
+
+Needs: **device**
+
+Sends one file. The body is **one line of JSON, and the content directly after the end of that line**, byte for byte. The line has at most 32 KB. `Content-Type` does not matter.
+
+- `hash` is the SHA-256 of the content in small hexadecimal letters, and `size` its number of bytes. If one of them does not fit the content, the file is refused with `invalid`, and nothing of it is kept.
+- `name` and `media_type` are those that the owner sees.
+- `agent_name` and `agent_media_type` are what an agent gave with the same content on the device, or null. Agents see these, because the name that the owner gave can tell of a hidden note.
+
+**No agent sees the file until a note that it can read names it.** A file that the server has already is not stored again, and keeps its names there. A file that was cut or came too slowly leaves nothing behind: send it again from its start.
+
+| `error` | What the device does |
+|---|---|
+| `over_limit` | Leaves this file, and tells its owner. The server can be started with a higher `--max-upload` later, so ask for `max_size` in each round. The answer can come before the content is read, and then the connection ends |
+| `invalid` | Leaves this file, and tells its owner. The content on the device is damaged, or was changed on the way |
+| `disk_full` | Tries again in a later round. The server keeps 1.25 GB free, more than for notes, so files never take the room that notes and hiding need |
+| `usage` | If the body ended too early, or did not arrive in time: tries again in a later round. All of a file must arrive within an hour, and no pause may be longer than 30 seconds. So a large file can be too much for a slow line: wait longer after each try, and tell the owner |
+| `stopped` | The same. The server stopped, or the time was over |
+
+```http
+POST /api/v1/sync/files
+Authorization: Bearer $DEVICE_TOKEN
+
+{"hash": "18f285592896ec8ead1b69d90ee4080300ba8dc31665a6ad97550c8f81b15502", "size": 5, "name": "bark.txt", "media_type": "text/plain", "agent_name": null, "agent_media_type": null}
+Brown
+```
+
+```json
+{
+  "hash": "18f285592896ec8ead1b69d90ee4080300ba8dc31665a6ad97550c8f81b15502",
+  "name": "bark.txt",
+  "media_type": "text/plain",
+  "size": 5,
+  "link": "[bark.txt](attachment:18f285592896ec8ead1b69d90ee4080300ba8dc31665a6ad97550c8f81b15502)"
+}
+```
+
+### `GET /api/v1/sync/files/{hash}`
+
+Needs: **device**
+
+Gets one file, in the form in which it is sent: a line of JSON, then the content. `Content-Length` counts both. **Compare the content with the hash before you use it.** If the file on the server is damaged, the answer is `damaged`, or the connection ends before the last piece.
+
+A file that the server lacks too gets `content_missing` or `not_found`. A text can name a file that nobody has, so this can last for ever.
+
+```http
+GET /api/v1/sync/files/$HASH
+Authorization: Bearer $DEVICE_TOKEN
+```
+
+```html
+{"hash":"3346fc6a1ee910aa7326664785f916a981588580bbe314ffffecef74e2223816","size":6,"name":"leaf.txt","media_type":"text/plain","agent_name":null,"agent_media_type":null}
+Green
 ```

@@ -193,6 +193,8 @@ A note refers to an attachment by writing `attachment:<hash>` anywhere in its bo
 
 The same content is stored once, under the name of its first upload. Uploading it again repairs it if it was damaged. `RemoveUnusedAttachments` removes what no note and no revision mentions, even in code or HTML.
 
+A note can mention an attachment whose content is not there, for example because a device has not sent it yet. Then the error is `ErrContentMissing`, which is also an `ErrNotFound`. An agent gets it only if a revision that it can see mentions the attachment. `WantedFiles` lists what is missing.
+
 ### What agents can see
 
 An agent has a name, and read, append or write access. Append access allows new notes, new attachments and text added at the end of a note. Only the owner can hide or show a note, purge, remove attachments, check and repair.
@@ -205,13 +207,13 @@ An agent is never told that a hidden note exists. This has these effects:
 - An agent is never told who made a revision, not even for its own. Otherwise it could learn the names of other agents.
 - An agent that uploaded a file loses sight of it when unused attachments are removed, if only hidden notes have it. It also gets back the name that it gave, not the owner's.
 
-Some traces remain. How long it takes to follow links depends on all notes, also on hidden ones, and the server gives it up after 5 seconds. If you create a note hidden and show it later, its creation date and its id tell when it was made. If you put a file of a hidden note in a visible one too, agents can see the name of its first upload. Uploading a file that is already stored takes a few milliseconds longer.
+Some traces remain. How long it takes to follow links depends on all notes, also on hidden ones, and the server gives it up after 5 seconds. If you create a note hidden and show it later, its creation date and its id tell when it was made. If you put a file of a hidden note in a visible one too, agents can see the name of its first upload. A name only travels with the content, so the same happens if a server and a device each had the file before. **Then this is so even if an agent uploaded the file on one side**: once a visible note names it, agents on the other side see the name that the owner gave there, and so learn that the owner has the file. An agent needs the same content for that. Uploading a file that is already stored takes a few milliseconds longer.
 
 This is a rule that knoten applies, not encryption: a program that can open the database file with its key can read everything.
 
 ### Checking and repairing
 
-`Check` tests the database file, then compares every note with its latest revision, every revision and attachment with its hash, and search, links, tags and the numbers for sync with the notes. It names the note that each problem belongs to. `Repair` rebuilds search, links and tags in short steps, so other programs can work, but a search can miss notes until it is done. It never changes a note, a revision or an attachment, so it cannot bring back damaged content: that needs a backup.
+`Check` tests the database file, then compares every note with its latest revision, every revision and attachment with its hash, and search, links, tags and the numbers for sync with the notes. It names the note that each problem belongs to. `Repair` rebuilds search, links and tags in short steps, so other programs can work, but a search can miss notes until it is done. It never changes a note, a revision or an attachment, so it cannot bring back damaged content: that needs a backup. An attachment that a note mentions and that is not there is no problem for either: it can still come from another device, and a text can give any hash as an example.
 
 - If `Check` reports damage in `search_owner` or `search_agents`, run `Repair` and then `Check` again.
 - Search, links and tags are marked with the version of the rules that made them. When a new version of knoten has other rules, it rebuilds them as it opens the database.
@@ -222,7 +224,7 @@ This is a rule that knoten applies, not encryption: a program that can open the 
 
 One server keeps the notes that all devices of the owner share. A device takes over what is new there, merges it with its own changes, and sends the result. **The server never merges: it accepts a change only if it continues from the revision that it has.** So its history only moves forward, also when its own pages and agents change notes.
 
-The rules for both sides are in `internal/notes/`: the comment at the start of `sync.go` shows one round. The server offers them to paired devices with [three calls](api.md#sync). The side of the device has no network and no command yet, and files are not exchanged yet.
+The rules for both sides are in `internal/notes/`: the comment at the start of `sync.go` shows one round. The server offers them to paired devices with [a few calls](api.md#sync). The side of the device has no network and no command yet.
 
 ### What each side knows
 
@@ -234,6 +236,14 @@ The rules for both sides are in `internal/notes/`: the comment at the start of `
 - **The dates of aliases follow the history, which can need much memory.** A history is refused if its number of merges, times its aliases, is too high. The count depends only on the revisions, so it is the same on every side.
 - **Both sides check each received revision with the same function**: its hash, the limits, the rules for titles, its author and its dates, and that its parents belong to the same note. A note that fails does not stop the others. The device records why, both for notes that it wants and for those that it sends, and tries them again.
 - **A date in the future is accepted**, up to the year 9999. It comes from a clock that was wrong. Refusing it would keep the note away, or leave it visible although it is hidden. Such a note stays at the top of lists by date until that day, and its later changes have the same date.
+
+### Files
+
+- **The content of a file goes apart from the notes, and only if the other side lacks it.** Files go to the server before the notes that mention them, and to a device after them. So a note never waits for a file on a device, and a visible note on the server usually has its files. Changes that hide a note wait for no file.
+- **Nobody remembers that the other side has a file.** The device asks before it sends, because a restored server can have lost files. The server keeps each file that it says it has for at least 23 hours, so that a clean-up does not remove it before its note comes. If the note takes longer, the device finds out when it asks about all files, once a day.
+- **What hides a note is on the server before its files.** So a device asks for the files of all notes that changed since it began to list the files of the last round in which every file arrived, not only of those that still wait. It keeps the number of the newest change at that moment only in memory: a device that was stopped starts with the files of all notes.
+- The content is compared with its hash and its size as it arrives, in pieces of 256 KB, each in a transaction of its own. The attachment exists only after the last one. An upload that ends early is removed, and one that was killed goes with the next `RemoveUnusedAttachments`.
+- **A received file is only for the owner until a visible note mentions it**, even if an agent uploaded it on the other side. Both names go along, the one of the owner and the one of an agent, so that agents of the other side do not see the wrong one.
 
 ### Merging two versions
 
@@ -248,7 +258,7 @@ If the two contradict each other, or if the result would be over a limit, the se
 
 The server and the devices each hide conflict notes by themselves. The revision for that depends only on the one before it, so all make the same one, with the same id, and there is nothing to merge. The id starts with `HIDDENBY` and follows from the content. No other revision can have such an id, so nobody can take it first and keep the note visible.
 
-A purge removes a note only from the database where it is done, for now. It comes back from another device when it is changed there. No list of changes names the purge, but its number is the newest one, so a device that has synced since notices when the server is put back to a backup from before the purge.
+A purge removes a note only from the database where it is done. To remove it everywhere, purge it on each device and on the server. As long as the server or a device still has the note, it can come back: when it is changed there, and also unchanged when a device compares everything, for example after the server was restored. No list of changes names the purge, but its number is the newest one, so a device that has synced since notices when the server is put back to a backup from before the purge.
 
 ## Server
 
@@ -264,6 +274,7 @@ A purge removes a note only from the database where it is done, for now. It come
 - **Each token has at most four requests at work** (`takePlace` in `internal/server/`), and four uploads or downloads apart from these. The others wait before their body is read, so many at once need little memory.
 - **Agents cannot keep the owner waiting for long.** Three things take turns, all with `internal/turns/`: reading more than one note (`inTurn`), notes over 1 MB (`oneAtATime`), and the changes of agents (`writeReading` in `internal/notes/`). All agents have one turn together, before they take a connection, and each of them waits for it with one request at a time. The owner has turns apart from theirs. A change of the owner can still come after one change of an agent. Calls that read one note or one file take no turn, because each one is short. They share the 16 connections with the owner, and the limit for each token keeps them few.
 - **A device has one request at work, and no part of it takes the owner's turn.** All devices together have two requests that move revisions. They wait for that before their body is read, because it can have 68 MB. Then only one works at a time, with the turn for the large notes of agents. A change of the owner can still come after one change of a device.
+- **A file of a device has a place of its own** (`movesFile` in the table of routes), one for each device, and takes no turn. Only a piece of it is in memory, and the database is free between two pieces. It needs more free space than notes do, which is checked again as it arrives.
 - **The rights of a device are in one function**, `viewerForSync` in `internal/server/`. It gives those of the owner, because sync moves hidden notes and whole histories, and only the calls for sync use it.
 - Who asks is looked up again after a body has arrived, because a login, a token or a device can have ended since.
 - A save writes only the links and aliases that changed. The words for the search are written again when any text changed, and for the largest notes that takes most of the time.

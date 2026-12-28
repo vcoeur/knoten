@@ -192,6 +192,21 @@ var steps = []step{
 	{"CompareAll", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return nil, n.CompareAll(ctx, v)
 	}},
+	{"SharedFile", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.SharedFile(ctx, v, e.hiddenFile)
+	}},
+	{"MissingFiles", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.MissingFiles(ctx, v, []string{e.hiddenFile})
+	}},
+	{"WantedFiles", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.WantedFiles(ctx, v, "", MaxPageSize)
+	}},
+	{"FilesToSend", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.FilesToSend(ctx, v, 0, "", MaxPageSize)
+	}},
+	{"ReceiveFile", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.ReceiveFile(ctx, v, SharedFile{Attachment: Attachment{e.hiddenFile, "mine.txt", "text/plain", int64(len(hiddenContent))}}, strings.NewReader(hiddenContent))
+	}},
 
 	{"Edit", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Edit(ctx, v, e.hidden.ID, e.hidden.RevisionID, Change{Body: pointer("taken over")})
@@ -426,7 +441,7 @@ func TestOwnersSeeHiddenNotes(t *testing.T) {
 	}
 	// TestAgentTakesTheTitleOfAHiddenNote covers EqualTitles: the owner cannot make two notes with one title here.
 	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture",
-		"SyncState", "TakeChanges", "Wanted", "SetProblem", "SetSendProblem", "Receive", "Confirm", "CompareAll"}
+		"SyncState", "TakeChanges", "Wanted", "SetProblem", "SetSendProblem", "Receive", "Confirm", "CompareAll", "WantedFiles"}
 	for _, asked := range steps {
 		if !differs[asked.method] && !slices.Contains(same, asked.method) {
 			t.Errorf("%s: the owner's answers do not depend on the hidden notes, so the test for agents proves nothing", asked.method)
@@ -455,7 +470,8 @@ func TestAccessLevels(t *testing.T) {
 	needs := map[string]role{"Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
 		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
-		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner}
+		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner,
+		"SharedFile": owner, "MissingFiles": owner, "WantedFiles": owner, "FilesToSend": owner, "ReceiveFile": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {
 		viewer := Agent("robot", access)
 		for _, asked := range steps {

@@ -1068,17 +1068,27 @@ func (m *syncModel) requireLinesInOrder() {
 // bringFiles lets the files arrive after everything else. No place may take them for unused. A round that was stopped can leave
 // revisions waiting on the server, and those need their files too.
 func (m *syncModel) bringFiles() {
-	for _, place := range m.places() {
-		for _, content := range m.files {
-			file, err := place.AddAttachment(m.t.Context(), Owner(), "late.txt", "", strings.NewReader(content))
-			must(m.t, file, err)
+	for _, content := range m.files {
+		file, err := m.server.AddAttachment(m.t.Context(), Owner(), "late.txt", "", strings.NewReader(content))
+		must(m.t, file, err)
+	}
+	used := countIn(m.t, m.server.Notebook, `attachments WHERE hash IN (SELECT hash FROM revision_attachments
+		UNION SELECT f.value FROM waiting_revisions w JOIN json_each(w.attachments) f)`)
+	removed, err := m.server.RemoveUnusedAttachments(m.t.Context(), Owner(), m.time.Add(time.Hour))
+	if must(m.t, removed, err); used+removed != len(m.files) {
+		m.t.Errorf("%d of %d files are used, and %d were removed", used, len(m.files), removed)
+	}
+	requireHealthy(m.t, m.server.Notebook)
+	for _, device := range m.devices {
+		requireHealthy(m.t, device.Notebook) // Missing files are no damage.
+		wanted := wantedFiles(m.t, device.Notebook)
+		for _, contentHash := range wanted {
+			moveFile(m.t, m.server.Notebook, device.Notebook, contentHash)
 		}
-		used := countIn(m.t, place.Notebook, `attachments WHERE hash IN (SELECT hash FROM revision_attachments
-			UNION SELECT f.value FROM waiting_revisions w JOIN json_each(w.attachments) f)`)
-		removed, err := place.RemoveUnusedAttachments(m.t.Context(), Owner(), m.time.Add(time.Hour))
-		if must(m.t, removed, err); used+removed != len(m.files) {
-			m.t.Errorf("%s: %d of %d files are used, and %d were removed", place.name, used, len(m.files), removed)
+		removed, err := device.RemoveUnusedAttachments(m.t.Context(), Owner(), m.time.Add(time.Hour))
+		if must(m.t, removed, err); removed > 0 || len(wantedFiles(m.t, device.Notebook)) > 0 || !slices.Equal(filesToSend(m.t, device.Notebook, 0), wanted) {
+			m.t.Errorf("%s wanted the files %v. Now %d were removed, and it still wants %v", device.name, wanted, removed, wantedFiles(m.t, device.Notebook))
 		}
-		requireHealthy(m.t, place.Notebook)
+		requireHealthy(m.t, device.Notebook)
 	}
 }
