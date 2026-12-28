@@ -29,7 +29,7 @@ curl --header "Authorization: Bearer knoten_..." http://127.0.0.1:7979/api/v1/se
 
 ## Your own devices
 
-A device of yours, such as a laptop with its own knoten database, can be paired with the server. **For now, only the server's side of this exists**: it has the calls that exchange notes, but knoten has no command yet that uses them.
+A device of yours, such as a laptop with its own knoten database, can be paired with the server. **For now, only the server's side of this exists**: it has the calls that exchange notes and their files, but knoten has no command yet that uses them.
 
 ```bash
 knoten device add --public-url https://notes.example.org
@@ -40,6 +40,7 @@ knoten device add --public-url https://notes.example.org
 - If the name of your site has other letters than a to z, give it in its form that starts with `xn--`, also to `knoten serve`. Other letters can look like these, so a code with them is refused. A name with the sign `_` cannot be in a code at all.
 - `knoten device remove laptop` stops the access of a device at once: its next request is refused, and so is one whose text is still arriving. One that is already at work finishes. The id that `knoten device list` shows works too, and is safer if two names look alike. **The notes that are on it stay there.** Do this first if a device is lost.
 - **If the disk of the server has less than 1 GB free, it takes no notes from devices**, so that you can still save. A change that hides a note still passes while 100 MB are free, because agents can read the note until then. It has to wait too if the text is larger than about 1 MB, or if versions that are not hidden must be sent with it: then hide the note on the server itself.
+- **A file from a device needs more: 1.25 GB must stay free besides the file.** So files never take the room that notes need. A file larger than `--max-upload` stays on the device, and its note comes without it. Until a file has come, the server says that its content is missing. That is no damage.
 - A device token only opens the calls for sync. It cannot make tokens, codes or logins, and cannot remove other devices.
 - **This is not end-to-end encryption: the server can read the notes.** Each device has its own encryption key, which protects its file, and HTTPS protects the way between them.
 

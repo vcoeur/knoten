@@ -53,6 +53,8 @@ var ErrorKinds = []ErrorKind{
 	{KindUsage, 1, http.StatusBadRequest, "the command line or an environment variable is wrong", []error{ErrBadOptions}},
 	{KindUnauthorized, 0, http.StatusUnauthorized, "a login or a token is needed, or the one given is not accepted", []error{access.ErrDenied}},
 	{KindTooManyAttempts, 0, http.StatusTooManyRequests, "too many wrong passwords, tokens or codes: wait for the seconds in Retry-After", nil},
+	// Before not_found, which it is too.
+	{"content_missing", 1, http.StatusNotFound, "a note names the attachment, but its content is not here: another device may still send it", []error{notes.ErrContentMissing}},
 	{KindNotFound, 1, http.StatusNotFound, "there is no such note, revision or attachment", []error{notes.ErrNotFound}},
 	{KindAmbiguous, 1, http.StatusConflict, "several notes in the trash have this name: use an id", nil},
 	{"conflict", 1, http.StatusConflict, "the note has changed since the revision given with --from", []error{notes.ErrConflict}},

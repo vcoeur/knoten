@@ -33,6 +33,12 @@ type syncDevice struct {
 	partSize int64 // Of what it sends in one request.
 	// calls counts the requests, by the last part of their address.
 	calls map[string]int
+	// filesSentUntil is the change up to which every file is on the server, or 0 to ask about the files of all notes.
+	filesSentUntil int64
+	unsentFiles    map[string]string // Why, by hash.
+	filePage       int
+	// disturb is called between the steps of a round. An error ends the round there.
+	disturb func() error
 }
 
 func (r *running) syncDevice(name string) *syncDevice {
@@ -42,7 +48,7 @@ func (r *running) syncDevice(name string) *syncDevice {
 	if err != nil {
 		r.Fatal(err)
 	}
-	return &syncDevice{r.T, notebook, r, name, r.device(name), 1 << 20, map[string]int{}}
+	return &syncDevice{r.T, notebook, r, name, r.device(name), 1 << 20, map[string]int{}, 0, map[string]string{}, notes.MaxPageSize, func() error { return nil }}
 }
 
 func check[T any](t *testing.T, value T, err error) T {
@@ -114,6 +120,7 @@ func (d *syncDevice) sync() {
 func (d *syncDevice) round() (isDone bool, err error) {
 	compare := func(err error) (bool, error) {
 		if errors.Is(err, notes.ErrUnknownPosition) || errors.Is(err, notes.ErrMissingParent) {
+			d.filesSentUntil = 0
 			return false, d.CompareAll(d.Context(), notes.Owner())
 		}
 		return false, err
@@ -131,17 +138,25 @@ func (d *syncDevice) round() (isDone bool, err error) {
 	}
 	isDone = true
 	for _, hiding := range []bool{true, false} {
+		if !hiding { // What hides a note waits for no file.
+			if err := d.sendFiles(); err != nil {
+				return false, err
+			}
+		}
 		isSent, err := d.sendAll(hiding)
 		if err != nil {
 			return compare(err)
 		}
 		isDone = isDone && isSent
 	}
-	return isDone, nil
+	return isDone, d.fetchFiles()
 }
 
 func (d *syncDevice) takeAllChanges() error {
 	for {
+		if err := d.disturb(); err != nil {
+			return err
+		}
 		state := d.state()
 		query := url.Values{"after": {positionText(state.Read)}, "proof": {positionText(state.Proof)}, "limit": {"3"}}
 		var page exchange.SyncChanges
@@ -164,6 +179,9 @@ func (d *syncDevice) takeAllChanges() error {
 // pull asks for all wanted notes at once, and again for what was not in the answer.
 func (d *syncDevice) pull(wanted []notes.WantedNote) error {
 	for len(wanted) > 0 {
+		if err := d.disturb(); err != nil {
+			return err
+		}
 		request := exchange.SyncReadRequest{Proof: d.proof()}
 		for _, note := range wanted {
 			request.Notes = append(request.Notes, exchange.SyncReadNote{ID: note.NoteID, Have: note.Have, After: note.After})
@@ -227,6 +245,9 @@ func (d *syncDevice) sendAll(hiding bool) (isSent bool, err error) {
 // send sends a note in as many requests as it needs. The last one also asks to accept it.
 func (d *syncDevice) send(note notes.UnsentNote) error {
 	for after := ""; ; {
+		if err := d.disturb(); err != nil {
+			return err
+		}
 		part, err := d.RevisionsAfter(d.Context(), notes.Owner(), note.NoteID, []string{note.ConfirmedID}, after, notes.Position{}, d.partSize)
 		check(d.T, part, err)
 		request := exchange.SyncPushRequest{Proof: d.proof(), Revisions: exchange.ListOf(part.Revisions, exchange.NewSyncRevision).Data}
@@ -620,7 +641,7 @@ func TestOnlyDevicesSync(t *testing.T) {
 	laptop := r.syncDevice("laptop")
 	push := inJSON(laptop.pushOf(createIn(t, laptop.Notebook, "Note", "")))
 	for name, headers := range map[string][]header{"an agent": {r.token("helper", notes.WriteAccess)}, "the owner": {r.logIn(), r.origin()}} {
-		for path, body := range map[string]string{"changes?after=0&proof=0": "", "read": `{"proof":"0"}`, "push": push} {
+		for path, body := range map[string]string{"changes?after=0&proof=0": "", "files/" + strings.Repeat("0", 64): "", "files/missing": `{}`, "files": fileBody(sharedFile("a.txt", "content"), "content"), "read": `{"proof":"0"}`, "push": push} {
 			method := "POST"
 			if body == "" {
 				method = "GET"
@@ -633,6 +654,7 @@ func TestOnlyDevicesSync(t *testing.T) {
 	if len(revisionsOf(t, r.Notes)) != 0 {
 		t.Error("a note was saved")
 	}
+	r.requireNoAttachments()
 	if viewer := (&request{visitor: visitor{level: owner}}).viewerForSync(); viewer != (notes.Viewer{}) {
 		t.Errorf("someone else gets the rights of a device: %+v", viewer)
 	}
@@ -827,8 +849,9 @@ func TestANearlyFullDiskStillHidesNotes(t *testing.T) {
 	check(t, result, err)
 	hiding, visible := hide(secret), laptop.pushOf(writeIn(t, laptop.Notebook, other.ID, "changed"))
 	both := exchange.SyncPushRequest{Proof: hiding.Proof, Revisions: slices.Concat(hiding.Revisions, visible.Revisions), Accept: hiding.Accept}
+	visibleFirst := exchange.SyncPushRequest{Proof: hiding.Proof, Revisions: slices.Concat(visible.Revisions, hiding.Revisions), Accept: hiding.Accept}
 	r.limits.freeSpace = 1 << 63
-	for name, push := range map[string]exchange.SyncPushRequest{"a visible note": visible, "a visible note too": both, "a large note": hide(large),
+	for name, push := range map[string]exchange.SyncPushRequest{"a visible note": visible, "a visible note too": both, "a visible note first": visibleFirst, "a large note": hide(large),
 		"what waits":     {Proof: hiding.Proof, Accept: hiding.Accept},
 		"what waits too": {Proof: hiding.Proof, Revisions: hiding.Revisions, Accept: slices.Concat(hiding.Accept, waits.Accept)}} {
 		if got := r.ask("POST", "/api/v1/sync/push", inJSON(push), laptop.login); got.status != http.StatusInsufficientStorage {

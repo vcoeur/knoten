@@ -67,7 +67,7 @@ Text for people never contains control characters from notes: they are shown as 
 | `knoten delete NOTE` | Moves a note to the trash |
 | `knoten trash` | Lists the trash. With `--json`, each note has its `revision`, for `restore --from` |
 | `knoten restore NOTE` | Takes a note out of the trash. `--title` gives it another title |
-| `knoten purge NOTE` | Removes a note in the trash for good, with its history |
+| `knoten purge NOTE` | Removes a note in the trash for good from this database, with its history |
 | `knoten hide NOTE`, `knoten unhide NOTE` | Hides a note from agents, or lets them see it again. To read a note yourself, use `knoten read` |
 
 **Texts** come from `--body-file PATH`, from standard input with `--body-file -`, or from `--body TEXT`. They are kept byte for byte. A file is safer, because a shell changes some characters.
@@ -207,6 +207,7 @@ A shell shows another code if the program is killed by a signal, for example 141
 |---|---|---|
 | `usage` | 1 | The command line or an environment variable is wrong |
 | `not_found` | 1 | There is no such note, revision, attachment, token or device. `close_titles` can help, and `in_trash` lists notes with this name in the trash |
+| `content_missing` | 1 | A note names this attachment, but its content is not here. It can still come from another device. Nothing is damaged |
 | `ambiguous` | 1 | Several notes in the trash have this name: see `candidates` |
 | `conflict` | 1 | The note has changed since `--from`: see `current_revision` and `text_file` |
 | `title_taken` | 1 | Another note has this title: see `taken_by`, its id |

@@ -28,6 +28,9 @@ type Problem struct {
 // It checks the database file, then that every revision matches its hash and has its parents, that each note is
 // equal to its latest revision, that attachments match their hash, and that search, links, tags and the numbers for sync
 // match the notes.
+//
+// An attachment that a note refers to and that is not stored is no problem: it can still come from another device, and a text can
+// give any hash as an example. WantedFiles lists these.
 func (n *Notebook) Check(ctx context.Context, viewer Viewer) ([]Problem, error) {
 	if err := viewer.require(owner); err != nil {
 		return nil, err

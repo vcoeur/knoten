@@ -25,6 +25,10 @@ var ErrBadAttachment = errors.New("not a valid attachment")
 // ErrIncomplete means that the content of an attachment stopped before its end, so nothing was stored.
 var ErrIncomplete = errors.New("the attachment is not complete")
 
+// ErrContentMissing means that a note refers to an attachment whose content is not here: another device has not sent it yet, or
+// nobody ever stored it. It is also an ErrNotFound. Nothing is damaged.
+var ErrContentMissing = fmt.Errorf("%w: a note refers to this attachment, but its content is not here. It can still come from another device", ErrNotFound)
+
 // UsualUnusedAge is a good age for RemoveUnusedAttachments: it spares the file of a note that is still being written.
 const UsualUnusedAge = 24 * time.Hour
 
@@ -49,7 +53,7 @@ type Attachment struct {
 //
 // Other programs can work meanwhile, because the content is saved in several transactions. The attachment
 // exists only after the last one.
-func (n *Notebook) AddAttachment(ctx context.Context, viewer Viewer, name, mediaType string, content io.Reader) (added Attachment, err error) {
+func (n *Notebook) AddAttachment(ctx context.Context, viewer Viewer, name, mediaType string, content io.Reader) (Attachment, error) {
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
 	}
@@ -59,10 +63,16 @@ func (n *Notebook) AddAttachment(ctx context.Context, viewer Viewer, name, media
 	if err := checkFile(name, mediaType); err != nil {
 		return Attachment{}, err
 	}
+	return n.storeContent(ctx, viewer, SharedFile{Attachment: Attachment{Name: name, MediaType: mediaType}}, content)
+}
+
+// storeContent stores a file whose names are checked. If the file has a hash, the content must match it and the size.
+func (n *Notebook) storeContent(ctx context.Context, viewer Viewer, file SharedFile, content io.Reader) (stored Attachment, err error) {
 	var number int64
 	err = n.write(ctx, viewer, agentAppending, func(s *session) error {
-		return s.queryRow(`INSERT INTO attachments (size, uploaded_at, name, media_type) VALUES (0, ?, ?, ?) RETURNING number`,
-			s.now, name, mediaType).Scan(&number)
+		return s.queryRow(`INSERT INTO attachments (size, uploaded_at, name, media_type, agent_name, agent_media_type)
+			VALUES (0, ?, ?, ?, nullif(?, ''), nullif(?, '')) RETURNING number`,
+			s.now, file.Name, file.MediaType, file.AgentName, file.AgentMediaType).Scan(&number)
 	})
 	if err != nil {
 		return Attachment{}, err
@@ -79,11 +89,14 @@ func (n *Notebook) AddAttachment(ctx context.Context, viewer Viewer, name, media
 	if err != nil {
 		return Attachment{}, fmt.Errorf("save the attachment: %w", err)
 	}
+	if file.Hash != "" && (contentHash != file.Hash || size != file.Size) {
+		return Attachment{}, fmt.Errorf("%w: the content does not match its hash or its size", ErrBadAttachment)
+	}
 	err = n.write(ctx, viewer, agentAppending, func(s *session) error {
-		added, err = s.finishAttachment(number, contentHash, size)
+		stored, err = s.finishAttachment(number, contentHash, size)
 		return err
 	})
-	return added, err
+	return stored, err
 }
 
 func checkFile(name, mediaType string) error {
@@ -199,17 +212,26 @@ const usedVisibly = `EXISTS (SELECT 1 FROM revision_attachments u JOIN revisions
 	WHERE u.hash = attachments.hash AND r.hidden = 0 AND n.hidden = 0)`
 
 func (s *session) loadAttachment(contentHash string) (found Attachment, err error) {
-	columns, condition := `name, media_type`, `true`
+	columns, condition, isUsed := `name, media_type`, `true`, `EXISTS (SELECT 1 FROM revision_attachments WHERE hash = attachments.hash)`
 	if !s.viewer.isOwner() {
 		columns = `coalesce(agent_name, name), coalesce(agent_media_type, media_type)`
-		condition = visibleToAgents
+		condition, isUsed = visibleToAgents, usedVisibly
 	}
+	contentHash = strings.ToLower(contentHash)
 	err = s.queryRow(`SELECT hash, size, `+columns+` FROM attachments WHERE hash = ? AND `+condition,
-		strings.ToLower(contentHash)).Scan(&found.Hash, &found.Size, &found.Name, &found.MediaType)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Attachment{}, fmt.Errorf("attachment %s: %w", Shorten(contentHash), ErrNotFound)
+		contentHash).Scan(&found.Hash, &found.Size, &found.Name, &found.MediaType)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return found, err
 	}
-	return found, err
+	// The question is the same whether or not a hidden note has the file, so the answer tells an agent nothing.
+	var isNamed bool
+	if err := s.queryRow(`SELECT `+isUsed+` FROM (SELECT ? AS hash) attachments`, contentHash).Scan(&isNamed); err != nil {
+		return Attachment{}, err
+	}
+	if isNamed {
+		return Attachment{}, fmt.Errorf("attachment %s: %w", Shorten(contentHash), ErrContentMissing)
+	}
+	return Attachment{}, fmt.Errorf("attachment %s: %w", Shorten(contentHash), ErrNotFound)
 }
 
 // ReadAttachment writes the content of an attachment to destination. The hash can only be compared after the last
