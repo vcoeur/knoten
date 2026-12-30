@@ -19,7 +19,7 @@ import (
 	"github.com/vcoeur/knoten/internal/turns"
 )
 
-// contentPolicy lets a page use only files of this server, and nothing written inside the page. The web pages must fit it.
+// contentPolicy lets a page use only files of this server, and nothing written inside the page. pagePolicy is for the web pages.
 const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; " +
 	"form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
@@ -156,7 +156,7 @@ func (s *Server) newMux(routes []route) (*http.ServeMux, error) {
 			s.follow(a, r, route)
 		})
 	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { s.fail(w.(*answer), r, visitor{}, errNoSuchCall) })
+	mux.HandleFunc("/", s.answerUnknown)
 	return mux, nil
 }
 
@@ -179,8 +179,10 @@ func (q *request) follow() (err error) {
 			return err
 		}
 	}
-	if q.query, err = readQuery(q.URL.RawQuery, q.route.query); err != nil {
-		return err
+	if !q.route.isPage {
+		if q.query, err = readQuery(q.URL.RawQuery, q.route.query); err != nil {
+			return err
+		}
 	}
 	if !q.route.takesBody {
 		if q.ContentLength != 0 {

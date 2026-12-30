@@ -1,0 +1,14 @@
+{
+  "linter": {
+    "enabled": true,
+    "rules": { "preset": "recommended" }
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 120
+  },
+  "css": { "parser": { "tailwindDirectives": true } },
+  "files": { "includes": ["**", "!package-lock.json", "!public/static/*.svg"] }
+}

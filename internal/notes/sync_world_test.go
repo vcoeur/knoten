@@ -517,7 +517,8 @@ func TestRandomChangesOnDevices(t *testing.T) {
 	}
 	for _, event := range []string{"merges", "conflict notes", "hidden with their origin", "joined without a common revision", "full comparisons", "stops",
 		"stops inside a call", "repeated calls", "restores", "restores in a round", "copied devices", "wide notes", "equal titles", "wrong clocks", "missing files",
-		"writes in a round", "rounds in a round", "backups in a round", "several newest shared revisions", "lines switched"} {
+		"writes in a round", "rounds in a round", "backups in a round", "several newest shared revisions", "lines switched",
+		"revisions with an id", "inbox entries with an id"} {
 		if did[event] == 0 {
 			t.Errorf("it never came to this: %s", event)
 		}
@@ -803,6 +804,12 @@ func (m *syncModel) title() string {
 
 func (m *syncModel) create(place *syncPlace) {
 	body := fmt.Sprintf("%s\n\n- %s\n- %s\n\n[[%s]] #tag%d\n", m.word(), m.word(), m.word(), m.title(), m.random.IntN(3))
+	if m.chance(4) {
+		m.did["inbox entries with an id"]++
+		_, _, err := place.CaptureAs(m.t.Context(), Owner(), newNoteID(place.now().UnixMilli()), "entry", body)
+		m.wrote(body, err)
+		return
+	}
 	_, err := place.Create(m.t.Context(), Owner(), Content{Title: m.title(), Body: body}, false)
 	m.wrote(body, err)
 }
@@ -886,6 +893,10 @@ func (m *syncModel) change(place *syncPlace) {
 		change.Body = pointer(fmt.Sprintf("%s\nattachment:%x\n", note.Body, sha256.Sum256([]byte(m.files[len(m.files)-1]))))
 	default:
 		change.Body = pointer(m.changedBody(note.Body))
+	}
+	if m.chance(3) { // As a web page does, also when nothing differs.
+		m.did["revisions with an id"]++
+		change = newRevision(change)
 	}
 	_, err := place.Edit(ctx, Owner(), note.ID, note.RevisionID, change)
 	text := ""

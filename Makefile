@@ -35,6 +35,15 @@ format: ## Ruff auto-fix + format
 tool-install: ## Install `knoten` globally via `uv tool install`
 	uv tool install --force .
 
+web: ## Go version: build the web pages, which go-build then embeds. Needs Node
+	cd web && npm ci --ignore-scripts && npm run build
+
+web-check: ## Go version: check the format, the types and the logic of the web pages
+	cd web && npm run check
+
+web-test: go-build ## Go version: compare the web pages with the real program, also in a headless browser
+	cd web && npm run test:server
+
 go-build: ## Go version: build bin/knoten
 	CGO_ENABLED=0 go build -buildvcs=false -o bin/knoten \
 		-ldflags "-X github.com/vcoeur/knoten/internal/cli.builtVersion=$$(git describe --tags --always --dirty 2>/dev/null)" ./cmd/knoten
@@ -55,4 +64,4 @@ go-cross: ## Go version: compile for Windows and macOS
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false ./...
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...
 
-.PHONY: help install dev-install run sync sync-full test coverage lint format tool-install go-build go-test go-gate go-lint go-cross
+.PHONY: help install dev-install run sync sync-full test coverage lint format tool-install web web-check web-test go-build go-test go-gate go-lint go-cross

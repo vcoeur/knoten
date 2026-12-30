@@ -158,6 +158,11 @@ func NewLink(link notes.Link) Link {
 	return described
 }
 
+// Resolved tells where a title leads.
+type Resolved struct {
+	Note *Summary `json:"note"` // Nil if it leads nowhere.
+}
+
 // UnresolvedLink is a link that leads to no note.
 type UnresolvedLink struct {
 	Target string  `json:"target"`

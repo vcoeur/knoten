@@ -1,0 +1,85 @@
+/* The parts around the text. The text itself has its styles in theme.ts. */
+.note-editor {
+  position: relative;
+  min-width: 0;
+}
+
+.note-editor-message {
+  position: sticky;
+  bottom: 0.5rem;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.note-editor-message:empty {
+  display: none;
+}
+
+/*
+ * Mermaid measures its texts in this frame, so it must have a size. It is in the window but transparent, because Chrome slows
+ * down a frame that is outside or hidden. See also frame/main.ts.
+ */
+.note-picture-frame {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 1200px;
+  height: 800px;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.note-drawing-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  outline: none;
+}
+
+.note-drawing-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+
+.note-drawing-bar > span {
+  flex: 1;
+}
+
+.note-drawing-warning {
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--destructive);
+  font-size: 0.875rem;
+}
+
+.note-drawing-warning:empty {
+  display: none;
+}
+
+/* Web pages and Mermaid, which notes do not accept in a drawing. Excalidraw has no setting for them. */
+.note-drawing-canvas .App-toolbar__extra-tools-dropdown .dropdown-menu-item[data-testid="toolbar-embeddable"],
+.note-drawing-canvas .App-toolbar__extra-tools-dropdown [data-testid="toolbar-laser"] ~ div {
+  display: none;
+}
+
+.note-drawing-canvas {
+  flex: 1;
+  min-height: 0;
+}

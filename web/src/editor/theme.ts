@@ -1,0 +1,156 @@
+import { EditorView } from "@codemirror/view";
+
+const monospace = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+const box = { border: "1px solid var(--prose-pre-border)", borderRadius: "0.375rem" };
+
+/** The colours are those of `index.css`, which has them for both themes. */
+export const theme = EditorView.theme({
+  "&": { color: "var(--prose-body)", backgroundColor: "transparent" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.65", overflow: "visible" },
+  ".cm-content": { padding: "0.5rem 0 4rem", caretColor: "var(--foreground)", minWidth: "0" },
+  ".cm-line": { padding: "0 2px", overflowWrap: "anywhere" },
+  ".cm-specialChar": { color: "var(--destructive)", fontSize: "0.8em" },
+
+  ".cm-h1, .cm-h2, .cm-h3, .cm-h4, .cm-h5, .cm-h6": { fontWeight: "650", lineHeight: "1.3" },
+  ".cm-h1": { fontSize: "1.6em", color: "var(--prose-heading-1)", paddingTop: "0.5em", paddingBottom: "0.2em" },
+  ".cm-h2": { fontSize: "1.35em", color: "var(--prose-heading-2)", paddingTop: "0.5em", paddingBottom: "0.15em" },
+  ".cm-h3": { fontSize: "1.15em", color: "var(--prose-heading-3)", paddingTop: "0.4em" },
+  ".cm-h4, .cm-h5, .cm-h6": { color: "var(--prose-heading-4)", paddingTop: "0.3em" },
+
+  ".cm-emphasis": { fontStyle: "italic" },
+  ".cm-strong": { fontWeight: "650" },
+  ".cm-strike": { textDecoration: "line-through", color: "var(--prose-del)" },
+  ".cm-code": { fontFamily: monospace, fontSize: "0.9em" },
+  "span.cm-code, code.cm-code": {
+    color: "var(--prose-code-text)",
+    backgroundColor: "var(--prose-code-bg)",
+    borderRadius: "0.25rem",
+    padding: "0.1em 0.25em",
+  },
+  ".cm-line.cm-code": { backgroundColor: "var(--prose-pre-bg)", padding: "0 0.75rem" },
+  ".cm-html, .cm-html-block, .cm-table-source": { fontFamily: monospace, fontSize: "0.9em" },
+  ".cm-html, .cm-html-block, .cm-dim": { color: "var(--muted-foreground)" },
+  ".cm-tag": {
+    color: "var(--wikilink-suggestion-text)",
+    backgroundColor: "var(--wikilink-suggestion-bg)",
+    borderRadius: "0.25rem",
+    padding: "0 0.2em",
+  },
+
+  ".cm-link": {
+    color: "var(--prose-link)",
+    cursor: "pointer",
+    textDecoration: "underline",
+    textUnderlineOffset: "2px",
+  },
+  ".cm-link:hover": { color: "var(--prose-link-hover)" },
+  ".cm-link-note": {
+    color: "var(--wikilink-text)",
+    backgroundColor: "var(--wikilink-bg)",
+    borderRadius: "0.25rem",
+    padding: "0 0.15em",
+    textDecoration: "none",
+  },
+  ".cm-link-note:hover": { backgroundColor: "var(--wikilink-hover-bg)" },
+  ".cm-link-missing": {
+    color: "var(--wikilink-broken-text)",
+    backgroundColor: "var(--wikilink-broken-bg)",
+    textDecoration: "underline dashed var(--wikilink-broken-underline)",
+  },
+  ".cm-link-missing:hover": { backgroundColor: "var(--wikilink-broken-hover-bg)" },
+
+  ".cm-quote": {
+    borderInlineStart: "3px solid var(--prose-quote-border)",
+    paddingInlineStart: "calc(var(--quotes) * 0.9rem)",
+    color: "var(--prose-quote-text)",
+  },
+  ".cm-item": { paddingInlineStart: "calc(var(--quotes, 0) * 0.9rem + var(--lists) * 1.5rem)" },
+  ".cm-item-start": { textIndent: "-1.1em" },
+  ".cm-item-start > *": { textIndent: "0" },
+  ".cm-bullet": { display: "inline-block", width: "0.85em", color: "var(--muted-foreground)" },
+  ".cm-task": {
+    width: "1em",
+    height: "1em",
+    verticalAlign: "-0.12em",
+    cursor: "pointer",
+    accentColor: "var(--prose-link)",
+  },
+  ".cm-task-done": { color: "var(--muted-foreground)", textDecoration: "line-through" },
+  ".cm-rule": {
+    display: "inline-block",
+    width: "100%",
+    height: "1px",
+    verticalAlign: "middle",
+    backgroundColor: "var(--prose-hr)",
+  },
+
+  ".cm-picture": { maxWidth: "100%", maxHeight: "70vh", borderRadius: "0.375rem", verticalAlign: "bottom" },
+  ".cm-table": { overflowX: "auto", padding: "0.4rem 0" },
+  ".cm-table table": { borderCollapse: "collapse", fontSize: "0.95em" },
+  ".cm-table th, .cm-table td": {
+    border: "1px solid var(--prose-table-border)",
+    padding: "0.25rem 0.6rem",
+    textAlign: "start",
+    verticalAlign: "top",
+  },
+  ".cm-table th": { backgroundColor: "var(--prose-table-header)", fontWeight: "600" },
+  ".cm-table tr:nth-child(odd) td": { backgroundColor: "var(--prose-table-alt)" },
+  ".cm-diagram": { ...box, padding: "0.75rem", overflowX: "auto", cursor: "pointer" },
+  ".cm-diagram img": { display: "block", margin: "0 auto", maxWidth: "100%", height: "auto" },
+  ".cm-diagram pre, .cm-drawing-place pre": {
+    fontFamily: monospace,
+    fontSize: "0.85em",
+    whiteSpace: "pre-wrap",
+    maxHeight: "20rem",
+    overflowY: "auto",
+  },
+  ".cm-diagram small, .cm-drawing-place small": {
+    display: "block",
+    margin: "0.4rem 0",
+    color: "var(--destructive)",
+    whiteSpace: "pre-wrap",
+  },
+  ".cm-drawing-place": { color: "var(--muted-foreground)" },
+  ".cm-drawing": {
+    ...box,
+    display: "block",
+    width: "100%",
+    minHeight: "4rem",
+    padding: "0",
+    overflow: "hidden",
+    color: "var(--muted-foreground)",
+    backgroundColor: "transparent",
+    cursor: "pointer",
+  },
+  ".cm-drawing:disabled": { cursor: "default" },
+  ".cm-drawing img": {
+    display: "block",
+    margin: "0 auto",
+    maxWidth: "100%",
+    height: "auto",
+    maxHeight: "70vh",
+    objectFit: "contain",
+  },
+  ".cm-upload": { color: "var(--muted-foreground)", fontStyle: "italic" },
+
+  ".cm-tooltip": {
+    color: "var(--popover-foreground)",
+    backgroundColor: "var(--popover)",
+    border: "1px solid var(--border)",
+    borderRadius: "0.375rem",
+    boxShadow: "0 4px 12px rgb(0 0 0 / 0.15)",
+    zIndex: "40",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": {
+    fontFamily: "inherit",
+    maxHeight: "16rem",
+    maxWidth: "min(36rem, 95vw)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "0.3rem 0.6rem" },
+  ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    color: "var(--accent-foreground)",
+    backgroundColor: "var(--accent)",
+  },
+  ".cm-completionDetail": { color: "var(--muted-foreground)", fontStyle: "normal", marginLeft: "0.75em" },
+});

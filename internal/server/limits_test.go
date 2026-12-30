@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -107,12 +108,13 @@ func TestBadUploads(t *testing.T) {
 			t.Errorf("%q: status %d", name, got.status)
 		}
 	}
+	const tooLargeFile = "a file can have at most 1048576 bytes here" // The pages know these words.
 	body, mediaType := form("other", "a.txt", "", "x")
 	try(http.StatusBadRequest, body, mediaType)
 	body, mediaType = form("file", "a.txt", "", strings.Repeat("x", 1<<20+1))
-	try(http.StatusRequestEntityTooLarge, body, mediaType)
+	try(http.StatusRequestEntityTooLarge, body, mediaType).require(http.StatusRequestEntityTooLarge, tooLargeFile)
 	body, mediaType = form("file", "a.txt", "", strings.Repeat("x", 2<<20))
-	try(http.StatusRequestEntityTooLarge, body, mediaType)
+	try(http.StatusRequestEntityTooLarge, body, mediaType).require(http.StatusRequestEntityTooLarge, tooLargeFile)
 	body, mediaType = form("file", "a.txt", "", strings.Repeat("x", 1000))
 	try(http.StatusBadRequest, body[:500], mediaType)
 	try(http.StatusBadRequest, "x", mediaType)
@@ -298,10 +300,12 @@ func TestLongTextsOfVisitors(t *testing.T) {
 	}
 	const longestAnswer = 12_000
 	inPath := strings.NewReplacer("{id}", strings.Repeat("%7F", 9000), "{revision}", strings.Repeat("%7F", 9000), "{hash}", strings.Repeat("%7F", 9000),
-		"{session}", strings.Repeat("%7F", 9000), "{device}", strings.Repeat("%7F", 9000), "{$}", "")
+		"{session}", strings.Repeat("%7F", 9000), "{device}", strings.Repeat("%7F", 9000), "{name...}", strings.Repeat("%7F", 9000), "{$}", "")
 	long := strings.Repeat("\x7f", 7000)
 	for _, route := range routes {
 		path, login := inPath.Replace(route.path), loginFor(route.who)
+		// A page is the same whatever its address says, and only its script reads that.
+		isWrong := func(got response) bool { return got.status < 400 && !route.isPage || len(got.body) > longestAnswer }
 		if route.takesBody && route.path != "/api/v1/attachments" {
 			for _, body := range []string{`{"` + long + `":0}`, `{"title":"` + long + `"}`, `{"title":` + strings.Repeat("1", 7000) + `}`, strings.Repeat("[", 100) + strings.Repeat("]", 100)} {
 				got := r.ask(route.method, strings.ReplaceAll(path, strings.Repeat("%7F", 9000), "x"), body, login...)
@@ -311,11 +315,11 @@ func TestLongTextsOfVisitors(t *testing.T) {
 			}
 		}
 		if path != route.path && route.path != "/{$}" {
-			if got := r.ask(route.method, path, "", login...); got.status < 400 || len(got.body) > longestAnswer {
+			if got := r.ask(route.method, path, "", login...); isWrong(got) {
 				t.Errorf("%s with a long name: status %d and %d bytes", route.pattern(), got.status, len(got.body))
 			}
 		}
-		if got := r.ask(route.method, strings.ReplaceAll(path, strings.Repeat("%7F", 9000), "x")+"?"+strings.Repeat("%7F", 9000)+"=1", "", login...); got.status < 400 || len(got.body) > longestAnswer {
+		if got := r.ask(route.method, strings.ReplaceAll(path, strings.Repeat("%7F", 9000), "x")+"?"+strings.Repeat("%7F", 9000)+"=1", "", login...); isWrong(got) {
 			t.Errorf("%s with a long parameter: status %d and %d bytes", route.pattern(), got.status, len(got.body))
 		}
 	}
@@ -654,7 +658,7 @@ func TestPathTricks(t *testing.T) {
 
 func TestSecurityHeaders(t *testing.T) {
 	r := newServer(t)
-	for _, path := range []string{"/", "/healthz", "/login", "/login?code=x", "/nothing", "/api/v1/notes", "/api/v1/notes?token=x"} {
+	for _, path := range []string{"/", "/healthz", "/login", "/login?code=x", "/notes/x", "/assets/nothing.js", "/static/nothing.js", "/nothing", "/api/v1/notes", "/api/v1/notes?token=x"} {
 		got := r.ask("GET", path, "")
 		for name, want := range map[string]string{"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
 			"Content-Security-Policy": contentPolicy} {
@@ -698,6 +702,71 @@ func TestTwoEditorsLoseNothing(t *testing.T) {
 		}
 		r.ask("GET", at, "", helper).require(http.StatusOK, inJSON(saved))
 	}
+}
+
+// The page names each new revision, so it can find out whether a request without an answer has arrived, and will not arrive any more.
+func TestALateRequestAfterANewRevision(t *testing.T) {
+	r := newServer(t)
+	note := r.create("Secret", "x", true)
+	at := "/api/v1/notes/" + note.ID
+	lateID, newID := rand.Text(), rand.Text()
+	late := inJSON(map[string]any{"from": note.RevisionID, "hidden": false, "new_revision": lateID})
+	r.asOwner("PATCH", at, inJSON(map[string]any{"from": note.RevisionID, "hidden": true})).require(http.StatusOK, `"changed":false`, note.RevisionID)
+	now := inJSON(map[string]any{"from": note.RevisionID, "hidden": true, "new_revision": newID})
+	r.asOwner("PATCH", at, now).require(http.StatusOK, `"changed":true`, `"revision":"`+newID+`"`)
+	r.asOwner("PATCH", at, late).require(http.StatusConflict, `"error":"conflict"`, newID)
+	r.asOwner("PATCH", at, now).require(http.StatusOK, `"revision":"`+newID+`"`) // The same request once more.
+	r.asOwner("GET", at, "").require(http.StatusOK, `"hidden":true`, newID)
+	r.asOwner("GET", "/api/v1/revisions/"+newID, "").require(http.StatusOK)
+	r.asOwner("GET", "/api/v1/revisions/"+lateID, "").require(http.StatusNotFound)
+
+	r.asOwner("DELETE", at, "").require(http.StatusOK)
+	r.asOwner("PATCH", at, late).require(http.StatusConflict)
+	r.asOwner("POST", at+"/purge", "{}").require(http.StatusOK)
+	r.asOwner("PATCH", at, late).require(http.StatusNotFound)
+	r.asOwner("GET", at, "").require(http.StatusNotFound)
+
+	open := r.create("Tree", "x", false)
+	hidden := r.create("Hidden", "x", true)
+	again := inJSON(map[string]any{"from": open.RevisionID, "new_revision": rand.Text()})
+	for _, access := range []notes.Access{notes.AppendAccess, notes.WriteAccess} {
+		agent := r.token("agent "+access.String(), access)
+		for _, id := range []string{rand.Text(), hidden.RevisionID, open.RevisionID, "x"} {
+			asked := inJSON(map[string]any{"from": open.RevisionID, "new_revision": id})
+			r.ask("PATCH", "/api/v1/notes/"+open.ID, asked, agent).require(http.StatusForbidden)
+		}
+	}
+	r.ask("PATCH", "/api/v1/notes/"+hidden.ID, again, r.token("helper", notes.WriteAccess)).require(http.StatusForbidden)
+	for _, id := range []any{hidden.RevisionID, open.RevisionID, strings.ToLower(lateID), ""} {
+		asked := inJSON(map[string]any{"from": open.RevisionID, "body": "y", "new_revision": id})
+		r.asOwner("PATCH", "/api/v1/notes/"+open.ID, asked).require(http.StatusBadRequest, `"error":"invalid"`)
+	}
+}
+
+// The page names the note that a text for the inbox becomes, so it can send the text again.
+func TestALateTextForTheInbox(t *testing.T) {
+	r := newServer(t)
+	const id = "01a2b0dd-8990-705f-a009-c99be7d7950f"
+	total := func(want string) {
+		t.Helper()
+		r.asOwner("GET", "/api/v1/inbox", "").require(http.StatusOK, `"total":`+want)
+	}
+	text := inJSON(map[string]string{"text": "Look at the oak", "id": id})
+	first := r.asOwner("POST", "/api/v1/inbox", text).require(http.StatusOK, `"id":"`+id+`"`, `"changed":true`)
+	r.asOwner("POST", "/api/v1/inbox", text).require(http.StatusOK, `"id":"`+id+`"`, `"changed":false`, first.text("revision"))
+	r.asOwner("POST", "/api/v1/inbox", inJSON(map[string]string{"text": "Look at it", "id": id})).require(http.StatusBadRequest, `"error":"invalid"`)
+	total("1")
+	r.asOwner("DELETE", "/api/v1/notes/"+id, "").require(http.StatusOK)
+	r.asOwner("POST", "/api/v1/inbox", text).require(http.StatusOK, `"changed":false`)
+	total("0")
+
+	hidden := r.create("Secret", "x", true)
+	agent := r.token("helper", notes.WriteAccess)
+	for _, taken := range []string{id, hidden.ID, "01a2b0dd-8990-705f-a009-c99be7d79500", "x", ""} {
+		r.ask("POST", "/api/v1/inbox", inJSON(map[string]string{"text": "x", "id": taken}), agent).require(http.StatusForbidden)
+	}
+	r.asOwner("POST", "/api/v1/inbox", inJSON(map[string]string{"text": "x", "id": hidden.ID})).require(http.StatusBadRequest, `"error":"invalid"`)
+	r.asOwner("GET", "/api/v1/notes/"+hidden.ID, "").require(http.StatusOK, `"body":"x"`, `"hidden":true`)
 }
 
 func TestLockedDatabase(t *testing.T) {

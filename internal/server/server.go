@@ -20,6 +20,7 @@ import (
 	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
 	"github.com/vcoeur/knoten/internal/turns"
+	"github.com/vcoeur/knoten/internal/web"
 )
 
 // UsualAddress is where the server listens unless something else is said.
@@ -33,6 +34,7 @@ type Options struct {
 	Store     *store.Store
 	Notes     *notes.Notebook
 	Access    *access.Access
+	Pages     web.Pages
 	Database  string // Its path, for the owner.
 	Encrypted bool
 

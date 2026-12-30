@@ -295,6 +295,19 @@ var steps = []step{
 	{"Links", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Links(ctx, v, e.linking.ID)
 	}},
+
+	// Last, because for the owner they can make what has the id of the hidden note or of its revision. Is this id taken?
+	{"Edit", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		note, err := n.Get(ctx, v, e.linking.ID)
+		if err != nil {
+			return nil, err
+		}
+		return n.Edit(ctx, v, note.ID, note.RevisionID, Change{RevisionID: &e.hidden.RevisionID})
+	}},
+	{"CaptureAs", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		note, isNew, err := n.CaptureAs(ctx, v, e.hidden.ID, "alpha", "alpha")
+		return []any{note, isNew}, err
+	}},
 }
 
 // Functions and methods that need no viewer, because they give access to no notes by themselves.
@@ -469,7 +482,7 @@ func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
 	needs := map[string]role{"Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
-		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
+		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
 		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner,
 		"SharedFile": owner, "MissingFiles": owner, "WantedFiles": owner, "FilesToSend": owner, "ReceiveFile": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {

@@ -246,6 +246,9 @@ func TestNothingChanged(t *testing.T) {
 	found := h.json("edit", "--batch", batch)
 	found.require("data.0.changed", "false")
 	found.require("data.1.changed", "true")
+	// Only the API has this field.
+	batch = h.write("batch.json", `[{"note":"Tree","from":"R","new_revision":true}]`)
+	h.run("edit", "--batch", batch, "--json").document().require("data.0.error", "invalid")
 }
 
 func TestEditor(t *testing.T) {

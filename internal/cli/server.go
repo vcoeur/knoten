@@ -15,6 +15,7 @@ import (
 	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/server"
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/web"
 )
 
 func (v *vault) entrance() *access.Access { return access.New(v.store, access.RecommendedCost) }
@@ -41,6 +42,7 @@ func (p *program) serveCommand() *cobra.Command {
 				return result{}, err
 			}
 			options.Store, options.Notes, options.Access = v.store, v.notes, v.entrance()
+			options.Pages = web.Embedded()
 			options.Database, options.Encrypted = v.path, isEncrypted
 			options.MaxUpload, options.Log = int64(maxUpload)*megabyte, p.errors
 			return v.serve(ctx, options)

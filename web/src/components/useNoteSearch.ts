@@ -1,0 +1,58 @@
+import { useEffect, useState } from "react";
+import { api } from "../api/client";
+import type { NoteSummary, Page } from "../api/documents";
+import { readSearchInput } from "../search";
+
+const pauseInTyping = 150;
+
+export interface NoteSearch {
+  input: string;
+  kind: string;
+  tag: string;
+  offset: number;
+  limit: number;
+}
+
+export interface FoundNotes extends Page<NoteSummary & { excerpt?: string }> {
+  /** The words that were searched, without the tag. */
+  query: string;
+  input: string;
+}
+
+/** Lists or searches notes. The answer to an earlier question never replaces that to a later one. */
+export function useNoteSearch({ input, kind, tag, offset, limit }: NoteSearch) {
+  const [found, setFound] = useState<FoundNotes | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [isAsking, setIsAsking] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt asks the same question again
+  useEffect(() => {
+    const abort = new AbortController();
+    const typed = readSearchInput(input);
+    const choice = { kind, tag: tag || typed.tag, limit, offset };
+    setIsAsking(true);
+    const timer = setTimeout(
+      async () => {
+        try {
+          const page = await (typed.query
+            ? api.search(typed.query, choice, abort.signal)
+            : api.list(choice, abort.signal));
+          setFound({ ...page, query: typed.query, input });
+          setError(null);
+        } catch (failure) {
+          if (abort.signal.aborted) return;
+          setError(failure);
+        }
+        if (!abort.signal.aborted) setIsAsking(false);
+      },
+      input ? pauseInTyping : 0,
+    );
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [input, kind, tag, offset, limit, attempt]);
+
+  return { found, error, isAsking, askAgain: () => setAttempt((count) => count + 1) };
+}

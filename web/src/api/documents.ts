@@ -1,0 +1,167 @@
+// The JSON of the server, written by hand. `npm run test:server` compares these types with real answers.
+
+export interface NoteSummary {
+  id: string;
+  title: string;
+  kind: string;
+  hidden: boolean;
+  created: string;
+  updated: string;
+  deleted: string | null;
+}
+
+export interface TrashedSummary extends NoteSummary {
+  revision: string;
+}
+
+export interface SavedNote extends NoteSummary {
+  revision: string;
+  changed: boolean;
+}
+
+export interface NoteDocument extends NoteSummary {
+  revision: string;
+  body: string;
+  aliases: string[];
+  properties: Record<string, unknown>;
+}
+
+export interface Page<Item> {
+  data: Item[];
+  total: number;
+}
+
+export interface SearchResult extends NoteSummary {
+  excerpt: string;
+}
+
+export interface NoteLink {
+  target: string;
+  heading: string;
+  text: string;
+  note: NoteSummary | null;
+}
+
+export interface ResolvedTitle {
+  note: NoteSummary | null;
+}
+
+export interface KindCount {
+  kind: string;
+  notes: number;
+}
+
+export interface TagCount {
+  tag: string;
+  notes: number;
+}
+
+export interface GraphNode extends NoteSummary {
+  distance: number;
+}
+
+export interface Graph {
+  nodes: GraphNode[];
+  edges: { from: string; to: string }[];
+  /** They tell that a limit of the server has kept notes out, or links between these notes. */
+  more_nodes: boolean;
+  more_edges: boolean;
+}
+
+export interface RevisionSummary {
+  id: string;
+  revision: string;
+  parent: string | null;
+  created: string;
+  author: string | null;
+  title: string;
+  hidden: boolean;
+  deleted: boolean;
+}
+
+export interface RevisionDocument extends RevisionSummary {
+  kind: string;
+  body: string;
+  aliases: string[];
+  properties: Record<string, unknown>;
+}
+
+export interface PurgedNote {
+  purged_id: string;
+}
+
+export interface Attachment {
+  hash: string;
+  name: string;
+  media_type: string;
+  size: number;
+  link: string;
+}
+
+export interface Caller {
+  agent: string | null;
+  access: string;
+  expires: string | null;
+}
+
+export interface Session {
+  id: string;
+  login: string;
+  created: string;
+  expires: string;
+  current: boolean;
+}
+
+export interface Ended {
+  ended: boolean;
+}
+
+export interface Token {
+  name: string;
+  access: string;
+  created: string;
+  expires: string | null;
+  revoked: string | null;
+  last_used: string | null;
+}
+
+export interface NewToken extends Token {
+  token: string;
+}
+
+export interface Limits {
+  body_bytes: number;
+  body_different_words: number;
+  body_lines: number;
+  body_words: number;
+  json_bytes: number;
+  links_tags_aliases_attachments: number;
+  name_bytes: number;
+  page_results: number;
+  title_aliases_properties_bytes: number;
+  upload_bytes: number;
+}
+
+export interface Status {
+  database: string;
+  encrypted: boolean;
+  notes: number;
+  trash: number;
+  inbox: number;
+  agent: string | null;
+  access: string;
+}
+
+export interface Health {
+  ok: boolean;
+  data: { note_id: string | null; detail: string; repairable: boolean }[];
+  total: number;
+}
+
+export interface ErrorDocument {
+  error: string;
+  message: string;
+  id?: string;
+  current_revision?: string;
+  taken_by?: string;
+}

@@ -39,7 +39,7 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 |---|---|---|
 | 400 | `usage` | The request is wrong: an address, a parameter, a header or a missing field |
 | 400 | `bad_revision` | A revision from a device breaks a rule or does not fit its hash. Sending it again does not help |
-| 400 | `invalid` | A title, a kind, a text, properties, a file name, a token or the name of a device cannot be used |
+| 400 | `invalid` | A title, a kind, a text, properties, a file name, an id, a token or the name of a device cannot be used |
 | 401 | `unauthorized` | A login or a token is needed, or the one given is not accepted |
 | 403 | `forbidden` | The token does not allow that, or the request comes from another web site |
 | 404 | `not_found` | There is no such note, revision, attachment, session, token, device or call |
@@ -72,25 +72,23 @@ In the examples, `$NOTE` stands for the id of a note, `$REVISION` for its revisi
 
 ## Without a login
 
-### `GET /`
+### The web pages
 
-Needs: **nobody**
+These addresses are for browsers. A page holds no notes: its script asks for them with the calls below. If the program was built without the pages, the answer says so. What follows `?` in the address of a page is only for its script.
 
-Says that knoten is running. The web pages will be here.
+`GET` for any other address gives the same page with the status `404`, and the page says that there is nothing. Below `/api/`, `/assets/`, `/static/` and `/healthz`, and for every other method, an unknown address gives the error `not_found`.
 
-```http
-GET /
-```
-
-```html
-<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<title>knoten is running</title>
-<h1>knoten is running</h1>
-<p>The web pages are not in this version yet.</p>
-</html>
-```
+| Address | What it is |
+|---|---|
+| `GET /` | The list of notes and the search |
+| `GET /notes/{id}` | A note |
+| `GET /notes/{id}/history` | The history of a note |
+| `GET /notes/{id}/graph` | The notes around a note |
+| `GET /inbox` | The inbox |
+| `GET /trash` | The trash |
+| `GET /settings` | The settings |
+| `GET /assets/{name}` | A file of the pages with a hash in its name. Browsers keep it for good |
+| `GET /static/{name}` | Another file of the pages |
 
 ### `GET /healthz`
 
@@ -110,7 +108,7 @@ GET /healthz
 
 Needs: **nobody**
 
-The link that `knoten serve` prints. `code` works once and for 10 minutes. Answers `303` to `/` with the session cookie, or a page that says what is wrong. Without `code`, it explains how to log in.
+The link that `knoten serve` prints. `code` works once and for 10 minutes. Answers `303` to `/` with the session cookie, or `401` with a page that says what is wrong. Without `code`, it is the web page for the login.
 
 ```http
 GET /login?code=$CODE
@@ -260,6 +258,30 @@ Content-Type: application/json
 }
 ```
 
+### `GET /api/v1/resolve`
+
+Needs: **read**
+
+Where a link with this `title` leads: to the note with this title or alias. `note` is null if that is nowhere, also for a title that no note can have. This is quicker than the list with `title`, and looks for no similar titles.
+
+```http
+GET /api/v1/resolve?title=trees
+```
+
+```json
+{
+  "note": {
+    "id": "01a2b0dd-88cd-720a-887e-0e38af9330d6",
+    "title": "Tree",
+    "kind": "topic",
+    "hidden": false,
+    "created": "2026-12-26T05:40:38.221Z",
+    "updated": "2026-12-26T05:40:38.227Z",
+    "deleted": null
+  }
+}
+```
+
 ### `GET /api/v1/notes/{id}`
 
 Needs: **read**
@@ -293,6 +315,15 @@ GET /api/v1/notes/$NOTE
 Needs: **write**
 
 Changes a note. `from` is needed: the revision that you read. If the note has changed since, nothing is saved, and the error `conflict` has the `current_revision`. The other fields are `title`, `kind`, `body`, `aliases`, `properties`, `set_properties`, `unset_properties` and, for the owner, `hidden`. What you leave out stays as it is.
+
+If nothing differs, the note keeps its revision, and `changed` is false.
+
+**`new_revision` is for a program that must know whether a change without an answer was saved.** Only the owner can send it. It holds the id that the new revision gets: 26 characters from `A` to `Z` and `2` to `7`, made with a safe random generator.
+
+- The change then always makes a revision, even if nothing differs. `changed` is true, and the history shows a version without differences.
+- If the answer is lost, read the note, then ask for the revision with this id. If it is there, the change was saved. If it is not there, and the note has another revision than `from`, the change can never be saved any more.
+- After any new revision, an earlier request that is still on its way no longer fits its `from`, and gets `conflict`. The same request sent twice is answered with the note, or with `conflict` if the note is not like that any more.
+- An id that a revision of any note has, one in another form, or one that starts with `HIDDENBY` is `invalid`.
 
 ```http
 PATCH /api/v1/notes/$NOTE
@@ -822,6 +853,8 @@ GET /api/v1/inbox
 Needs: **append**
 
 Keeps a text or a web address as a note to sort later, with a title made of the date and its first words.
+
+**With `id`, the same request can be sent again when its answer was lost.** Only the owner can send it. It is the id that the note gets: a UUID of version 7 in lowercase, made with a safe random generator. If the note is there already and was made from the same text, the answer is the note as it is now, and `changed` is false. If another note has the id, also in the trash, or if the id has another form, the error is `invalid`. A note that was removed for good leaves nothing behind, so the request makes it again.
 
 ```http
 POST /api/v1/inbox

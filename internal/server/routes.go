@@ -17,6 +17,7 @@ type route struct {
 	query        []string // The parameters that it takes.
 	takesBody    bool
 	isLong       bool // It may work for much longer than others.
+	isPage       bool // A browser opens it. What follows ? in its address is for the script of the page.
 	movesFile    bool // It moves the content of a file for a device.
 	run          func(*request) error
 }
@@ -34,7 +35,15 @@ var pageParameters = []string{"limit", "offset"}
 
 // routes is everything that the server answers. next/api.md describes it, and a test compares the two.
 var routes = []route{
-	{method: get, path: "/{$}", who: anyone, run: showStart},
+	page("/{$}"),
+	page("/notes/{id}"),
+	page("/notes/{id}/history"),
+	page("/notes/{id}/graph"),
+	page("/inbox"),
+	page("/trash"),
+	page("/settings"),
+	{method: get, path: "/assets/{name...}", who: anyone, run: sendAsset},
+	{method: get, path: "/static/{name...}", who: anyone, run: sendStatic},
 	{method: get, path: "/healthz", who: anyone, run: reply(func(*request) (any, error) { return map[string]bool{"ok": true}, nil })},
 	{method: get, path: "/login", who: anyone, query: []string{"code"}, run: logInByLink},
 	withBody(post, "/api/v1/login", anyone, small, logInByPassword),
@@ -46,6 +55,7 @@ var routes = []route{
 
 	{method: get, path: "/api/v1/notes", who: reader, query: append([]string{"title", "kind", "tag"}, pageParameters...), run: reply(inTurn(listNotes))},
 	withBody(post, "/api/v1/notes", appender, large, createNote),
+	{method: get, path: "/api/v1/resolve", who: reader, query: []string{"title"}, run: reply(inTurn(resolveTitle))},
 	{method: get, path: "/api/v1/notes/{id}", who: reader, run: reply(readNote)},
 	withBody(patch, "/api/v1/notes/{id}", writer, large, editNote),
 	{method: remove, path: "/api/v1/notes/{id}", who: writer, query: []string{"from"}, run: reply(deleteNote)},
@@ -95,6 +105,11 @@ var routes = []route{
 	withBody(post, "/api/v1/sync/files/missing", device, medium, listMissingFiles),
 	{method: post, path: "/api/v1/sync/files", who: device, takesBody: true, isLong: true, movesFile: true, run: reply(receiveFile)},
 	{method: get, path: "/api/v1/sync/files/{hash}", who: device, isLong: true, movesFile: true, run: sendFile},
+}
+
+// page returns the route of a page. The page itself holds nothing secret: its script asks for the notes, and for the login.
+func page(path string) route {
+	return route{method: get, path: path, who: anyone, isPage: true, run: showPages}
 }
 
 // reply sends what a call returns as JSON.

@@ -33,6 +33,8 @@ var (
 	ErrNotInTrash = errors.New("the note is not in the trash")
 	// ErrTooSlow means that finding the answer was given up. It says nothing about why: that could tell an agent of hidden notes.
 	ErrTooSlow = errors.New("finding this takes too long, so it was given up")
+	// ErrBadID means that an id that the caller has made is taken, or has another form than the ids of this package.
+	ErrBadID = errors.New("this id cannot be used")
 	// ErrBadImport means that the id or the dates of an imported note cannot be used.
 	ErrBadImport = errors.New("not a valid note to import")
 )
