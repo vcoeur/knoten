@@ -13,8 +13,17 @@ export interface RunningKnoten {
   stop(): Promise<void>;
 }
 
-/** Starts `knoten serve` on a new database in a temporary folder. Nothing outside of it is read or written. */
-export async function startKnoten({ isEncrypted }: { isEncrypted: boolean }): Promise<RunningKnoten> {
+/**
+ * Starts `knoten serve` on a new database in a temporary folder. Nothing outside of it is read or written. `publicUrl` is the address
+ * that the server takes for its own: the tests still reach it where it listens.
+ */
+export async function startKnoten({
+  isEncrypted,
+  publicUrl,
+}: {
+  isEncrypted: boolean;
+  publicUrl?: string;
+}): Promise<RunningKnoten> {
   const folder = mkdtempSync(join(tmpdir(), "knoten-web-test-"));
   const env = {
     PATH: process.env.PATH,
@@ -35,12 +44,13 @@ export async function startKnoten({ isEncrypted }: { isEncrypted: boolean }): Pr
   try {
     run(isEncrypted ? ["init"] : ["init", "--plain"]);
     run(["password", "set"], password);
-    server = spawn(program, ["serve", "--listen", "127.0.0.1:0", "--json"], {
+    const address = publicUrl === undefined ? [] : ["--public-url", publicUrl];
+    server = spawn(program, ["serve", "--listen", "127.0.0.1:0", "--json", ...address], {
       env,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const { url, login_link } = await firstDocument(server);
-    return { url, loginLink: login_link, run, stop };
+    const { listen, login_link } = await firstDocument(server);
+    return { url: `http://${listen}`, loginLink: login_link, run, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -66,7 +76,7 @@ export const statusOfDevice = async (url: string, token: string): Promise<number
   (await send(`${url}/api/v1/sync`, { headers: { Authorization: `Bearer ${token}` } })).status;
 
 /** Reads what the server prints as soon as it listens. */
-function firstDocument(server: ChildProcess): Promise<{ url: string; login_link: string }> {
+function firstDocument(server: ChildProcess): Promise<{ listen: string; login_link: string }> {
   return new Promise((resolve, reject) => {
     let output = "";
     server.once("exit", (code) => reject(new Error(`knoten serve has ended with ${code}: ${output}`)));

@@ -1,4 +1,5 @@
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api, everyPage } from "../api/client";
 import type { Device, NewToken, PairingCode, Token } from "../api/documents";
 import { endOfDay, fullDate, lastMoment, today } from "../dates";
@@ -265,6 +266,9 @@ function TokenForm({
   );
 }
 
+/** How long the server takes a pairing code, as the text beside the code says. */
+const pairingCodeLifetime = 10 * 60_000;
+
 export function Devices() {
   const texts = useTexts();
   const { language } = usePreferences();
@@ -276,10 +280,17 @@ export function Devices() {
   const addButton = useRef<HTMLButtonElement>(null);
   const giveFocusBack = useFocusBack();
   useEffect(() => {
-    // A browser can keep a page that was left, and show it again as it was.
-    const forget = () => setCode(null);
+    // A browser can keep a page that was left, and show it again as it was: the code is gone before the page is put aside.
+    const forget = () => flushSync(() => setCode(null));
+    const forgetIfKept = (event: PageTransitionEvent) => {
+      if (event.persisted) forget();
+    };
     window.addEventListener("pagehide", forget);
-    return () => window.removeEventListener("pagehide", forget);
+    window.addEventListener("pageshow", forgetIfKept);
+    return () => {
+      window.removeEventListener("pagehide", forget);
+      window.removeEventListener("pageshow", forgetIfKept);
+    };
   }, []);
   const add = async () => {
     setIsBusy(true);
@@ -290,11 +301,17 @@ export function Devices() {
     setIsBusy(false);
     giveFocusBack(addButton);
   };
-  const close = () => {
+  const close = useCallback(() => {
     setCode(null);
     askAgain(); // The device may be paired by now.
     giveFocusBack(addButton);
-  };
+  }, [askAgain, giveFocusBack]);
+  useEffect(() => {
+    if (code === null) return;
+    // The server no longer takes the code then. The end that it gave is not used: the clock of the browser can be wrong.
+    const timer = setTimeout(close, pairingCodeLifetime);
+    return () => clearTimeout(timer);
+  }, [code, close]);
   return (
     <>
       <p className="mb-2 text-sm text-muted-foreground">
@@ -332,7 +349,8 @@ function DeviceEntry({ device, onRemove }: { device: Device; onRemove: () => Pro
   const { id, name, created, removed, last_used } = device;
   return (
     <li className={`${entry} ${removed ? "text-muted-foreground" : ""}`}>
-      <Name name={name} className="min-w-0 overflow-hidden font-medium wrap-anywhere" />
+      {/* In a box of its own, so that a name cannot pass for the state of its entry. */}
+      <Name name={name} className="min-w-0 overflow-hidden rounded bg-foreground/10 px-1 font-medium wrap-anywhere" />
       <span className="font-mono text-xs text-muted-foreground">{id}</span>
       <span className="text-muted-foreground">{texts.settings.paired(fullDate(created, language))}</span>
       <span className="text-muted-foreground">

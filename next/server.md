@@ -179,7 +179,7 @@ The login link is on standard output. If a service manager keeps that, it keeps 
 | A pause in an upload | 30 seconds, and one hour for all of it |
 | A pause while a device sends or receives notes | 30 seconds to send, a minute to receive, and 10 minutes for all of it |
 | Notes over 1 MB | Read and saved one at a time for all agents, and one at a time for you. With the largest notes on both sides, the server used about 400 MB of memory |
-| Lists, the search, links and the graph | One at a time for all agents, each for at most 5 seconds. Four at a time for you, each for at most a minute |
+| Lists, the search, links, the graph and the lookup of a title | One at a time for all agents, each for at most 5 seconds. Four at a time for you, each for at most a minute |
 | Requests of one token | Four at a time, and four uploads or downloads. The others wait. There is no such limit for you |
 | Requests of one device | One at a time. All devices together have two that move notes, and only one of these works at a time, in turn with the notes over 1 MB of agents. The largest note used about 240 MB of memory, and the worst request that a broken or stolen device can send about 630 MB |
 | Waiting for a turn | 30 seconds. An upload or a download can wait up to 5 minutes for others of its token |
