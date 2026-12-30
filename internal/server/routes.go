@@ -99,6 +99,7 @@ var routes = []route{
 	withBody(post, "/api/v1/devices/code", owner, small, makePairingCode),
 	{method: remove, path: "/api/v1/devices/{device}", who: owner, run: reply(removeDevice)},
 	{method: get, path: "/api/v1/status", who: owner, run: reply(showStatus)},
+	{method: get, path: "/api/v1/connection", who: owner, run: reply(inTurn(showConnection))},
 	{method: get, path: "/api/v1/check", who: owner, isLong: true, run: reply(checkNotes)},
 
 	{method: get, path: "/api/v1/sync", who: device, run: reply(describeSync)},

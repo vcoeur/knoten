@@ -67,7 +67,8 @@ knoten sync
 - A file that cannot be sent or fetched does not slow the notes. Only that file is tried again later: after a minute, then after longer each time, up to an hour. The same holds for a file that the server takes and still lacks at the next sync, or says that it has and does not give. A file that one side refuses for good is tried again after a day.
 - It stops trying if the server does not know the device any more, if another server or another version answers, or if the two databases are copies. After you have connected the database again, it goes on without a new start. After an update of the server, start it again.
 - A sync is stopped after 12 hours, and the next one goes on from there.
-- Its log says when sync works, fails or stops, once for each change. It never has a title, an id, the address of the server or the name of the device. If notes or files need you, or wait for a later try, it only says how many: `knoten sync` lists them. While a sync has no time for all files, it does not count them: it says at most that some wait, or keeps to what it said before.
+- Its log says when sync works, fails or stops, once for each change. It never has a title, an id, the address of the server or the name of the device. If notes or files need you, or wait for a later try, it only says how many: `knoten sync` lists them. While a sync has no time for all files, it does not count them: it says at most that some wait, or keeps to what it said before. If a sync makes conflict notes, the log says how many.
+- The settings in the web pages of the device show the same, and which notes and files wait. Only you see that, never an agent.
 - Your pages and agents on the device go on working whatever happens to the sync.
 
 **Not supported yet: a device that is itself a server for other devices.** Pair every device with the same server.
@@ -205,7 +206,7 @@ It must not replace `Content-Security-Policy` or `X-Frame-Options` either.
 
 One line for each request, on standard error: the time, the method, the pattern of the address such as `/api/v1/notes/{id}`, the status, how long it took and the kind of error. If a device asks for a damaged note, the line has the status 200 and `error=damaged`, because the other notes in the answer are good: `knoten check` finds out more. Never a title, a search, an id, a token, a pairing code, the name of a device, a cookie or the address of a visitor. If a request fails inside knoten, the log has the place in the program.
 
-If the database itself [syncs with a server](#your-own-devices), a line tells each time that this starts to work, fails, stops or ends. It can name the folder of the database, if the file with the connection cannot be used.
+If the database itself [syncs with a server](#your-own-devices), a line tells each time that this starts to work, fails, stops or ends, or makes conflict notes. It can name the folder of the database, if the file with the connection cannot be used.
 
 The login link is on standard output. If a service manager keeps that, it keeps the link too, which is useless after 10 minutes. `knoten open` prints no link and logs none: it gives the link to the browser.
 

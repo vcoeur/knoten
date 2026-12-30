@@ -204,10 +204,13 @@ Ctrl+C stops `knoten sync` at any moment. The next one goes on from there. A fir
 
 The exit code of `knoten sync` is 1 if something waits that needs you, for example a file that is too large for the server, also if the list is too long to show it. The rest was exchanged. What waits only for a later sync gives 0, however much it is. If the sync itself failed, there is an error, and its message says what was exchanged before.
 
+If a note was changed here and on the server in ways that contradict each other, the sync makes a [conflict note](README.md#merging-two-versions) with the version of this device, and says how many it made. `knoten search conflict` finds them, and the [web pages](server.md) compare the two versions, under "Conflicts". That alone gives the exit code 0.
+
 With `--json`:
 
 - `sync` has `notes_sent`, `notes_received`, `files_sent`, `files_received`, `waiting`, `more_waiting` and `again`, which is `true` if another sync at once can do more. Then `waiting` can lack files that had no turn yet. It also lacks a file that the server said it has and then did not give, until the server does so again: `files_to_receive` of `sync status` counts that one. `files_sent` counts the files that the server took. Whether it kept them is asked later: in the same sync if that one goes on for long enough, otherwise in the next one. A file that it lost is then sent and counted once more, so one `files_sent` can count a file twice. A note that was merged counts as sent and as received. Each entry of `waiting` has the `id` of a note or the hash of a `file`, `to_server`, `error`, `message` and `needs_owner`. `error` can be one that only [the API](api.md) lists, or `null`. `compared_all` is `true` if the server did not know what this device had read, as after a restore.
 - `sync status` has `connection`, which is `null` without a server, `has_synced`, `notes_to_send`, `notes_to_hide`, `notes_to_receive`, `files_to_receive`, `problems` and `more_problems`. `notes_to_hide` counts those of `notes_to_send` that are hidden here, but not on the server yet. **Problems with sending a file are not there**: only `sync` finds them.
+- `sync` also has `conflicts`, the number of conflict notes that it made on this device.
 - `connect` answers with `address`, `name` and `device_id`. The token of the device is never shown.
 
 ## Output for programs

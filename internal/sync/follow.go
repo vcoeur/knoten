@@ -49,6 +49,45 @@ func newFault(cause any) *fault {
 	return &fault{what, string(debug.Stack())}
 }
 
+// State is how the sync of Follow is.
+type State string
+
+const (
+	Starting   State = "starting" // No sync has ended since Follow began, or since the database was connected.
+	Works      State = "works"
+	Waits      State = "waits"       // Sync works, but some notes or files wait for a later one.
+	NeedsOwner State = "needs_owner" // Sync works, but some notes or files need the owner.
+	Failed     State = "failed"      // The next sync can work.
+	Stopped    State = "stopped"     // No later sync can work with this connection.
+)
+
+// Following is what Follow knows at one moment. Nothing in it is changed later. It is for the owner: Err and Waiting can hold more than a
+// log may have.
+type Following struct {
+	State State
+	// Message has the words of the log for the state. It is empty while Starting.
+	Message string
+	// Err is why a sync failed or no other one follows, or nil.
+	Err error
+	// LastSuccess is when the last sync that worked ended, or zero.
+	LastSuccess time.Time
+	// Waiting, MoreWaiting and NeedOwner are those of the Result of that sync.
+	Waiting                []Waiting
+	MoreWaiting, NeedOwner int
+
+	pairing pairing
+}
+
+// Following tells how the sync with a connection is, if Follow runs on this Device. It never waits for a round. A connection that cannot
+// be used is no state of its own: Connection tells that.
+func (d *Device) Following(connection Connection) Following {
+	known := d.following.Load()
+	if known == nil || known.pairing != (pairing{connection.DeviceID, connection.ServerID}) { // Follow has not seen this connection yet.
+		return Following{State: Starting}
+	}
+	return *known
+}
+
 // worksInPart starts the states in which notes or files wait.
 const worksInPart = "sync works, but some notes or files "
 
@@ -59,11 +98,14 @@ const worksInPart = "sync works, but some notes or files "
 // It sees when another program connects or disconnects the database. Without a connection it only looks for one, and after an error
 // that no later round can mend it waits for another connection.
 //
-// The log gets a line when the state of the sync changes, and never anything about a note or the server.
+// The log gets a line when the state of the sync changes, and one each time that conflict notes were made. It never has anything about a
+// note or the server. Following tells the same at any moment.
 func (d *Device) Follow(ctx context.Context, pace Pace, log *slog.Logger) {
 	f := &follower{Device: d, pace: pace, log: log}
 	for ctx.Err() == nil {
 		f.lookSafely(ctx)
+		known := f.known // A copy, because the next look changes f.known while others read this.
+		d.following.Store(&known)
 		select {
 		case <-ctx.Done():
 		case <-time.After(pace.Look):
@@ -84,6 +126,7 @@ type follower struct {
 	// covered is the newest change of this database when the last round that ended well began.
 	covered notes.Position
 	told    string // The state that the log has.
+	known   Following
 }
 
 // lookSafely is look, but a fault in knoten does not end the program, which has other work.
@@ -106,7 +149,7 @@ func (f *follower) logFault(found *fault) {
 // stop ends the work for this connection.
 func (f *follower) stop(reason error) {
 	f.isOver = true
-	f.tell(slog.LevelError, "sync has stopped until this database is connected again or knoten starts again", "error", reason)
+	f.become(Stopped, reason, slog.LevelError, "sync has stopped until this database is connected again or knoten starts again", "error", reason)
 }
 
 func (f *follower) look(ctx context.Context) {
@@ -133,6 +176,7 @@ func (f *follower) look(ctx context.Context) {
 // start forgets everything about the connection before this one.
 func (f *follower) start(connection Connection) {
 	f.connection, f.isOver, f.next, f.isPausing, f.covered, f.told = connection, false, time.Time{}, false, notes.Position{}, ""
+	f.known = Following{State: Starting, pairing: pairing{connection.DeviceID, connection.ServerID}}
 }
 
 func (f *follower) isDue(ctx context.Context) bool {
@@ -161,6 +205,10 @@ func (f *follower) sync(ctx context.Context) {
 	if result.fault != nil {
 		f.logFault(result.fault)
 	}
+	if result.Conflicts > 0 { // Also after an error: they are there.
+		f.log.Warn("sync has made conflict notes, because notes were changed in two places. `knoten search conflict` finds them, and the web pages compare them",
+			"count", result.Conflicts)
+	}
 	f.next, f.isPausing = time.Now().Add(max(f.pace.Rest, result.RetryAfter)), result.RetryAfter > 0
 	switch {
 	case ctx.Err() != nil:
@@ -173,28 +221,42 @@ func (f *follower) sync(ctx context.Context) {
 	case errors.Is(err, ErrRoundRunning), errors.Is(err, ErrNotConnected), errors.Is(err, ErrBadConnection):
 		f.next = time.Time{} // Another program is at work. The next look tries again, or tells what is wrong with the connection.
 	case limited.Err() != nil:
-		f.tell(slog.LevelWarn, "a sync took too long and was stopped. The next one goes on from there", "limit", f.pace.Longest)
+		f.become(Failed, nil, slog.LevelWarn, "a sync took too long and was stopped. The next one goes on from there", "limit", f.pace.Longest)
 	case slices.ContainsFunc(final, func(reason error) bool { return errors.Is(err, reason) }):
 		f.stop(err)
 	default:
-		f.tell(slog.LevelWarn, "sync failed, and is tried again later", "error", err)
+		f.become(Failed, err, slog.LevelWarn, "sync failed, and is tried again later", "error", err)
 	}
 }
 
 func (f *follower) tellSuccess(result Result) {
 	const waits = worksInPart + "wait and are tried again later. `knoten sync` lists them"
 	waiting := len(result.Waiting) + result.MoreWaiting
-	switch {
-	case result.filesLeft && strings.HasPrefix(f.told, worksInPart): // It says enough until the last file had its turn.
-	case result.filesLeft && waiting > 0: // Without a count, which would change each time: not every file had its turn.
-		f.tell(slog.LevelWarn, waits)
-	case result.NeedOwner > 0:
-		f.tell(slog.LevelWarn, worksInPart+"need the owner. `knoten sync` lists them", "count", result.NeedOwner)
-	case waiting > 0:
-		f.tell(slog.LevelWarn, waits, "count", waiting)
-	default:
-		f.tell(slog.LevelInfo, "sync works")
+	f.known.LastSuccess = time.Now()
+	if result.filesLeft && strings.HasPrefix(f.told, worksInPart) { // It says enough until the last file had its turn.
+		return
 	}
+	f.known.Waiting, f.known.MoreWaiting, f.known.NeedOwner = result.Waiting, result.MoreWaiting, result.NeedOwner
+	state := Waits
+	if result.NeedOwner > 0 {
+		state = NeedsOwner
+	}
+	switch {
+	case result.filesLeft && waiting > 0: // Without a count, which would change each time: not every file had its turn.
+		f.become(state, nil, slog.LevelWarn, waits)
+	case result.NeedOwner > 0:
+		f.become(state, nil, slog.LevelWarn, worksInPart+"need the owner. `knoten sync` lists them", "count", result.NeedOwner)
+	case waiting > 0:
+		f.become(state, nil, slog.LevelWarn, waits, "count", waiting)
+	default:
+		f.become(Works, nil, slog.LevelInfo, "sync works")
+	}
+}
+
+// become changes the state for Following and for the log.
+func (f *follower) become(state State, reason error, level slog.Level, message string, attributes ...any) {
+	f.known.State, f.known.Err, f.known.Message = state, reason, message
+	f.tell(level, message, attributes...)
 }
 
 // tell writes a state to the log, unless it is there already.

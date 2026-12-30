@@ -203,6 +203,20 @@ describe("a request without an answer that can still arrive", () => {
     });
   }
 
+  it("is remembered before it leaves, because a page can be reloaded while it is on its way", async () => {
+    const shown = await show();
+    first.before = [
+      () => {
+        openTab();
+        return lose();
+      },
+    ];
+    await expect(conflicts.takeOther(shown)).rejects.toThrow("cut");
+    await conflicts.keepCurrent(await show());
+    expect(() => first.arrivals[0]?.()).toThrow("conflict");
+    expect([first.content.body, other.deleted]).toEqual(["one", true]);
+  });
+
   it("goes on if only the answer to its end was lost", async () => {
     await loseUseOfOther();
     first.after = [lose];

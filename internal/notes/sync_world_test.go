@@ -244,7 +244,8 @@ func (w *syncWorld) pullNote(device *syncPlace, note WantedNote) (newest Positio
 	}
 	w.received++
 	return last.Newest, w.call(func(ctx context.Context) error {
-		return device.Merge(ctx, Owner(), note, last.Head, device.name, last.Newest)
+		_, err := device.Merge(ctx, Owner(), note, last.Head, device.name, last.Newest)
+		return err
 	})
 }
 

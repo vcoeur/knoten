@@ -58,7 +58,7 @@ A key is 32 random bytes, written as 64 hexadecimal digits. It comes from an ord
 
 ## Notes
 
-The code is in `internal/notes/`. It holds every rule about notes. The command line in `internal/cli/` and the server in `internal/server/` call it and add no rules of their own. [Sync](#sync) will do the same.
+The code is in `internal/notes/`. It holds every rule about notes. The command line in `internal/cli/` and the server in `internal/server/` call it and add no rules of their own. [Sync](#sync) does the same.
 
 ### What a note is
 

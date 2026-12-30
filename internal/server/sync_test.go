@@ -218,7 +218,7 @@ func (d *syncDevice) pull(wanted []notes.WantedNote) error {
 				left = append(left, note)
 				continue
 			}
-			if err := d.Merge(d.Context(), notes.Owner(), note, *part.Head, d.name, newest); err != nil {
+			if _, err := d.Merge(d.Context(), notes.Owner(), note, *part.Head, d.name, newest); err != nil {
 				return err
 			}
 		}

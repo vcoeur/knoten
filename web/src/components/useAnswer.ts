@@ -32,6 +32,27 @@ export function useAnswer<Answer>(key: string, ask: (signal: AbortSignal) => Pro
   return { answer: found.answer, error: found.error, isCurrent: found.key === key, askAgain };
 }
 
+/** Asks again some time after each answer, but only while the user can see the page, and at once when it is seen again. */
+export function useRenewal({ answer, error, askAgain }: ReturnType<typeof useAnswer>, pause: number): void {
+  useEffect(() => {
+    if (answer === null && error === null) return; // The first answer is still to come.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const plan = () => {
+      if (!document.hidden) timer = setTimeout(askAgain, pause);
+    };
+    const onChange = () => {
+      clearTimeout(timer);
+      if (!document.hidden) askAgain();
+    };
+    plan();
+    document.addEventListener("visibilitychange", onChange);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onChange);
+    };
+  }, [answer, error, askAgain, pause]);
+}
+
 const pageSize = 50;
 
 /** Shows one page of a list. Its number is in the address. */

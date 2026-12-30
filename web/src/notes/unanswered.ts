@@ -1,10 +1,15 @@
 const storageKey = "knoten-unanswered";
 
-function read(): [string, string][] {
+const isEntry = (entry: unknown): entry is [string, string] =>
+  Array.isArray(entry) && entry.length === 2 && entry.every((part) => typeof part === "string");
+
+/** What cannot be read is left out: a damaged storage must not stop the pages. */
+function read(): Map<string, string> {
   try {
-    return JSON.parse(sessionStorage.getItem(storageKey) ?? "[]") as [string, string][];
+    const kept: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? "[]");
+    return new Map(Array.isArray(kept) ? kept.filter(isEntry) : []);
   } catch {
-    return [];
+    return new Map();
   }
 }
 
@@ -13,7 +18,7 @@ function read(): [string, string][] {
  * this revision, the server can still accept the request. It is written before a request leaves, so that it lasts through a reload.
  */
 export class Unanswered {
-  private readonly revisions = new Map(read());
+  private readonly revisions = read();
 
   has(id: string, revision: string): boolean {
     return this.revisions.get(id) === revision;

@@ -56,6 +56,7 @@ describe.each([
     await recorded("Caller", api.me());
     await recorded("Limits", api.limits());
     await recorded("Status", api.status());
+    expect(await recorded("SyncState", api.connection())).toMatchObject({ state: "not_connected", connection: null });
 
     const file = await recorded("Attachment", api.upload(new File(["Green\n"], "leaf.txt", { type: "text/plain" })));
     await recorded("Attachment", api.attachment(file.hash));

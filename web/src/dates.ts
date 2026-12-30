@@ -27,6 +27,12 @@ export function relativeDate(date: string, language: Language, now = Date.now())
 export const fullDate = (date: string | number, language: Language) =>
   new Date(date).toLocaleString(language, { dateStyle: "medium", timeStyle: "short" });
 
+/** Only the time if it is today, such as "14:05". */
+export const timeOrDate = (date: string, language: Language, now = new Date()) =>
+  new Date(date).toDateString() === now.toDateString()
+    ? new Date(date).toLocaleTimeString(language, { timeStyle: "short" })
+    : fullDate(date, language);
+
 /** The end of a day such as "2027-01-31" where the user is, as the first moment that is no longer part of it. */
 export function endOfDay(day: string): string {
   const [year, month, date] = day.split("-").map(Number);

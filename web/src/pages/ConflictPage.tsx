@@ -11,6 +11,7 @@ import { Choices, useWaiting } from "../components/Waiting";
 import { fullDate } from "../dates";
 import { type ShownConflict, titleBeforeConflict, titleToAdd, UnsavedText, withOtherVersion } from "../notes/conflicts";
 import { changesBetween, isUnchanged } from "../notes/content";
+import { isUncertain } from "../notes/editing";
 import { usePreferences, useTexts } from "../preferences";
 import { forgetRecent } from "../recentNotes";
 import { conflicts } from "../session";
@@ -31,7 +32,7 @@ function Conflict({ id }: { id: string }) {
   const texts = useTexts();
   const heading = useRef<HTMLHeadingElement>(null);
   const [settled, setSettled] = useState<Settled | null>(null);
-  const [failure, setFailure] = useState<unknown>(null);
+  const [failed, setFailed] = useState<{ failure: unknown; before: unknown } | null>(null);
   const { answer, error, askAgain } = useAnswer(id, async () => ({ shown: await conflicts.read(id) }));
   const shown = answer?.shown;
   const shownName = useShownName();
@@ -40,14 +41,14 @@ function Conflict({ id }: { id: string }) {
 
   /** After a failure the page reads both again: they can have changed, or only the answer was lost. */
   const attempt = async (action: () => Promise<Settled | null>) => {
-    setFailure(null);
+    setFailed(null);
     keepFocus();
     try {
       const done = await action();
       if (done) setSettled(done);
       else askAgain();
     } catch (failure) {
-      setFailure(failure);
+      setFailed({ failure, before: answer });
       askAgain();
     }
   };
@@ -64,7 +65,10 @@ function Conflict({ id }: { id: string }) {
           {error !== null && <Failure error={error} onRetry={askAgain} />}
           {!answer && error === null && <Loading />}
           {answer && !shown && <Outcome noteId={undefined}>{texts.conflicts.settled}</Outcome>}
-          {shown && failure !== null && <FailedChoice failure={failure} />}
+          {shown && failed && (
+            // Without an answer, only what the page reads after it tells what the server has done.
+            <FailedChoice failure={failed.failure} isKnown={!isUncertain(failed.failure) || answer !== failed.before} />
+          )}
           {shown && <Versions shown={shown} attempt={attempt} />}
         </>
       )}
@@ -93,12 +97,12 @@ function Outcome({ noteId, children }: { noteId: string | undefined; children: R
   );
 }
 
-function FailedChoice({ failure }: { failure: unknown }) {
+function FailedChoice({ failure, isKnown }: { failure: unknown; isKnown: boolean }) {
   const texts = useTexts();
   const holder = failure instanceof ApiError ? failure.document.taken_by : undefined;
   return (
     <>
-      <p className="mb-1 text-sm">{texts.conflicts.failed}</p>
+      <p className="mb-1 text-sm">{isKnown ? texts.conflicts.failed : texts.conflicts.unknown}</p>
       {failure instanceof UnsavedText ? (
         <p role="alert" className="notice-bad">
           {texts.conflicts.unsaved}

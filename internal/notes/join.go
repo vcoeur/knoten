@@ -102,16 +102,17 @@ func (s *session) adopt(current currentRevision, set receivedSet) error {
 // the device would never notice.
 //
 // It returns ErrMissingParent and ErrBadRevision like Accept, and ErrChangedMeanwhile if the note is changed all the time. A merge is
-// never refused because the result is over a limit. Only the owner may use it.
-func (n *Notebook) Merge(ctx context.Context, viewer Viewer, wanted WantedNote, revisionID, device string, proof Position) error {
+// never refused because the result is over a limit. madeConflict tells that a separate note was made. Only the owner may use it.
+func (n *Notebook) Merge(ctx context.Context, viewer Viewer, wanted WantedNote, revisionID, device string, proof Position) (madeConflict bool, err error) {
 	if err := viewer.require(owner); err != nil {
-		return err
+		return false, err
 	}
-	return retryIfChanged(func() error {
+	err = retryIfChanged(func() error {
 		plan, err := n.planMerge(ctx, viewer, wanted.NoteID, revisionID, device)
 		if err != nil {
 			return err
 		}
+		madeConflict = plan.separate != nil
 		return n.writeReading(ctx, viewer, owner, plan.reading, func(s *session) error {
 			if err := s.finishMerge(plan); err != nil {
 				return err
@@ -129,6 +130,7 @@ func (n *Notebook) Merge(ctx context.Context, viewer Viewer, wanted WantedNote, 
 			return s.dropWaiting(fromServer, wanted.NoteID)
 		})
 	})
+	return madeConflict && err == nil, err
 }
 
 // mergePlan is what a merge will save, computed before the write lock is taken.

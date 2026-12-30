@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vcoeur/knoten/internal/access"
@@ -103,6 +104,8 @@ type Device struct {
 
 	// working is held together with the lock of the file. Go does not count that one as an order between two goroutines.
 	working sync.Mutex
+	// following is what Follow last said of itself. No lock guards it, so reading it never waits for a round.
+	following atomic.Pointer[Following]
 
 	// What follows is only read and changed by the round that holds the lock.
 
