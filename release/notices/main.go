@@ -1,18 +1,21 @@
 // Command notices writes the license of everything that is in the program knoten into one text, which internal/licenses embeds.
 // It reads the installed Go modules, and what `make web` found in the built pages. It fails if a library has no license text, or a
-// license that nobody has looked at. Run it with `make go-notices`.
+// license that nobody has looked at, and also if nobody has looked at this version of a library. Run it with `make go-notices`.
 package main
 
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"go/version"
 	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -21,6 +24,7 @@ const (
 	pagesList = "web/build/libraries.json"
 	ownText   = "LICENSE"
 	addedText = "release/licenses"
+	lookedAt  = "release/looked-at.txt"
 	target    = "internal/licenses/notices/licenses.txt"
 )
 
@@ -44,7 +48,9 @@ func (l library) String() string {
 }
 
 func main() {
-	text, summary, err := write()
+	accept := flag.Bool("looked", false, "write the versions of all libraries to "+lookedAt+", after looking at the new ones")
+	flag.Parse()
+	text, summary, err := write(*accept)
 	if err == nil {
 		err = os.WriteFile(target, []byte(text), 0o644)
 	}
@@ -55,7 +61,7 @@ func main() {
 	fmt.Printf("%sWrote %s, %d bytes\n", summary, target, len(text))
 }
 
-func write() (text, summary string, err error) {
+func write(accept bool) (text, summary string, err error) {
 	linked, err := linkedModules()
 	if err != nil {
 		return "", "", err
@@ -68,7 +74,62 @@ func write() (text, summary string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	return compose(string(own), slices.Concat(linked, inPages))
+	found := slices.Concat(linked, inPages)
+	if accept {
+		if err := os.WriteFile(lookedAt, []byte(listOf(found)), 0o644); err != nil {
+			return "", "", err
+		}
+	}
+	list, err := os.ReadFile(lookedAt)
+	if err != nil {
+		return "", "", err
+	}
+	text, summary, err = compose(string(own), found)
+	return text, summary, errors.Join(checkLookedAt(found, string(list)), err)
+}
+
+const listHeader = `# The versions of the libraries in knoten in which somebody has looked for code, icons and fonts that were copied from others.
+# "go run ./release/notices -looked" writes this list. Use it only after looking at what is new: the build stops to ask for that.
+`
+
+// listOf returns the libraries with their versions, one in each line. Their parts by others come with them.
+func listOf(found []library) string {
+	lines := []string{}
+	for _, one := range found {
+		if one.Holder == "" && one.Version != "" {
+			lines = append(lines, one.String())
+		}
+	}
+	slices.Sort(lines)
+	return listHeader + strings.Join(slices.Compact(lines), "\n") + "\n"
+}
+
+// checkLookedAt returns an error with all libraries that are new, or have another version than in the list.
+func checkLookedAt(found []library, list string) error {
+	known := strings.Split(strings.TrimSpace(list), "\n")
+	unknown := []string{}
+	for line := range strings.Lines(strings.TrimPrefix(listOf(found), listHeader)) {
+		line = strings.TrimSpace(line)
+		if line == "" || slices.Contains(known, line) {
+			continue
+		}
+		earlier := []string{}
+		for _, other := range known {
+			if number, isSame := strings.CutPrefix(other, line[:strings.LastIndex(line, " ")+1]); isSame {
+				earlier = append(earlier, number)
+			}
+		}
+		if len(earlier) > 0 {
+			line += " (looked at: " + strings.Join(earlier, " and ") + ")"
+		}
+		unknown = append(unknown, line)
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	return fmt.Errorf("nobody has looked yet at what these libraries copied from others:\n  %s\n"+
+		"Search the source of each for \"license\", \"copyright\" and addresses, and change partsByOthers or webPieces in release/notices/tables.go "+
+		"if something came, went or has another version. Then accept these versions with `go run ./release/notices -looked`", strings.Join(unknown, "\n  "))
 }
 
 // linkedModules returns the Go modules that are in the program on any platform, and what they hold of others.
@@ -111,15 +172,21 @@ func linkedModules() ([]library, error) {
 		}
 		found = append(found, one)
 	}
-	return complete(append(found, library{Name: standardLibrary}))
+	// Without the last number: a version such as 1.26.12 only corrects faults, and comes almost every month.
+	language := strings.TrimPrefix(version.Lang(runtime.Version()), "go")
+	return complete(append(found, library{Name: standardLibrary, Version: language})), nil
 }
 
-var licenseFile = regexp.MustCompile(`(?i)^(licen[sc]e|copying|notice|patents)(-[a-z0-9]+)?(\.(md|txt))?$`)
+// licenseFile finds names such as LICENSE-MIT, COPYRIGHT and THIRD-PARTY-LICENSES.txt, but no code. web/libraries.ts has the same two patterns.
+var (
+	licenseFile = regexp.MustCompile(`(?i)licen[sc]e|copying|copyright|notice|patents|third.?party`)
+	codeFile    = regexp.MustCompile(`(?i)\.(c|css|go|h|jsx?|cjs|mjs|map|py|s|sh|svg|tsx?|cts|mts)$`)
+)
 
 func licenseTexts(folder string) (texts []string, err error) {
 	files, err := os.ReadDir(folder)
 	for _, file := range files {
-		if err == nil && file.Type().IsRegular() && licenseFile.MatchString(file.Name()) {
+		if err == nil && file.Type().IsRegular() && licenseFile.MatchString(file.Name()) && !codeFile.MatchString(file.Name()) {
 			var content []byte
 			content, err = os.ReadFile(filepath.Join(folder, file.Name()))
 			texts = append(texts, string(content))
@@ -172,28 +239,26 @@ func librariesInPages() ([]library, error) {
 	if err := errors.Join(missing...); err != nil {
 		return nil, err
 	}
-	return complete(found)
+	return complete(found), nil
 }
 
 // complete adds what the tables know about these libraries: the texts that are missing, and the parts by others.
-func complete(found []library) ([]library, error) {
-	all := []library{}
+func complete(found []library) []library {
+	all, hasParts := []library{}, map[string]bool{}
 	for _, one := range found {
 		if known, isKnown := missingTexts[scopeOf(one.Name)]; isKnown && (len(one.Texts) == 0 || known.isMore) {
 			one.Texts = append(one.Texts, known.text())
 		}
 		all = append(all, one)
-		versions, hasParts := partsByOthers[one.Name]
-		parts, isKnown := versions[one.Version]
-		if hasParts && !isKnown {
-			return nil, fmt.Errorf("%s holds work by others, which was last looked at in version %s. Look at %q, and change partsByOthers in release/notices",
-				one.Name, strings.Join(slices.Sorted(maps.Keys(versions)), " and "), one.Version)
+		if hasParts[one.Name] {
+			continue // Another version of it is there too.
 		}
-		for _, part := range parts {
+		hasParts[one.Name] = true
+		for _, part := range partsByOthers[one.Name] {
 			all = append(all, part.as(part.name, one.Name))
 		}
 	}
-	return all, nil
+	return all
 }
 
 func scopeOf(name string) string {
@@ -218,7 +283,10 @@ var signs = []struct {
 	{"blessing", []string{"May you do good and not evil"}, nil},
 	{"MIT-Modern-Variant", []string{"without written agreement and without license or royalty fees"}, nil},
 	{"BSD-3-Clause", []string{"Redistribution and use in source and binary forms", "endorse or promote products"}, nil},
-	{"BSD-2-Clause", []string{"Redistribution and use in source and binary forms"}, []string{"BSD-3-Clause"}},
+	{"BSD-2-Clause", []string{"Redistribution and use in source and binary forms", "Redistributions in binary form must"}, []string{"BSD-3-Clause"}},
+	{"BSD-1-Clause", []string{"Redistribution and use in source and binary forms", "Redistributions of source code must"}, []string{"BSD-2-Clause", "BSD-3-Clause"}},
+	{"SunPro", []string{"Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice is preserved"}, nil},
+	{cephes, []string{"Cephes Math Library", "What you see here may be used freely but it comes with no support or guarantee"}, nil},
 	{"Zlib", []string{"The origin of this software must not be misrepresented"}, nil},
 	{"ISC", []string{"Permission to use, copy, modify, and/or distribute this software", "copyright notice and this permission notice appear in all copies"}, nil},
 	{"ISC", []string{"Permission to use, copy, modify, and distribute this software", "copyright notice and this permission notice appear in all copies"}, nil},
@@ -347,7 +415,7 @@ func compose(own string, found []library) (text, summary string, err error) {
 	licenses := slices.Sorted(maps.Keys(count))
 	var all, short strings.Builder
 	fmt.Fprintf(&all, "The licenses of knoten and of everything in it\n\nLicense expression: %s\n\nknoten itself:\n\n%s\n\n", strings.Join(licenses, " AND "), strings.TrimSpace(own))
-	fmt.Fprintf(&all, "knoten holds these libraries, fonts and data by others, in the program or in its web pages:\n\n%s", table.String())
+	fmt.Fprintf(&all, "knoten holds these libraries, fonts and data by others, in the program or in its web pages:\n\n%s%s", table.String(), describePieces(found))
 	for _, text := range order {
 		fmt.Fprintf(&all, "\n%s\n%s\n\n%s\n", strings.Repeat("=", 80), strings.Join(users[text], "\n"), text)
 	}
@@ -355,4 +423,22 @@ func compose(own string, found []library) (text, summary string, err error) {
 		fmt.Fprintf(&short, "%-20s %d\n", license, count[license])
 	}
 	return all.String(), short.String(), nil
+}
+
+// describePieces names the pieces from web sites that the libraries hold, or returns nothing if they hold none.
+func describePieces(found []library) string {
+	var lines strings.Builder
+	for _, piece := range webPieces {
+		holders := slices.DeleteFunc(slices.Clone(piece.in), func(name string) bool {
+			return !slices.ContainsFunc(found, func(one library) bool { return one.Name == name && one.Holder == "" })
+		})
+		if len(holders) > 0 {
+			fmt.Fprintf(&lines, "- %s, in %s: %s\n", piece.what, strings.Join(holders, " and "), piece.address)
+		}
+	}
+	if lines.Len() == 0 {
+		return ""
+	}
+	return "\nA few pieces of some lines each come from answers and articles on web sites. The libraries that hold them name these addresses. " +
+		"Answers on Stack Overflow and Stack Exchange are under CC BY-SA. For the others, no license is known.\n\n" + lines.String()
 }

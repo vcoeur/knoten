@@ -14,7 +14,7 @@ knoten is one program file. It needs no other program to run, no database server
 
 ### From source
 
-You need Git, `make`, [Go](https://go.dev/dl/) 1.26 or later, and [Node](https://nodejs.org/en/download) 22.22 or later for the web pages. The packages of your system can be older: `go version` and `node --version` tell. A C compiler is not needed.
+You need Git, `make`, [Go](https://go.dev/dl/) 1.26 or later, and [Node](https://nodejs.org/en/download) 22.22 or later for the web pages. The packages of your system can be older: `go version` and `node --version` tell. A Go older than 1.26.12 downloads that version by itself; without network, `GOTOOLCHAIN=local make go-build` uses the one that you have. A C compiler is not needed.
 
 ```bash
 git clone https://github.com/vcoeur/knoten.git
@@ -162,14 +162,23 @@ docker compose cp knoten:/key/knoten.key ~
 - **The health check asks the server whether it answers.** `docker compose ps` shows the result.
 - **To update**, get the new source, then `docker compose build` and `docker compose up --detach`. The volumes stay. `docker compose down --volumes` deletes them, with all notes.
 
-A backup is made in the volume, and then copied out of it:
+A backup is made in the volume, and then copied out of it. Its name has the date and the time, because a backup never replaces a file:
 
 ```bash
-docker compose exec knoten knoten backup /data/copy.db
-docker compose cp knoten:/data/copy.db .
+copy=knoten-$(date +%Y-%m-%d-%H%M%S).db
+docker compose exec knoten knoten backup "/data/$copy"
+docker compose cp "knoten:/data/$copy" .
 ```
 
-To restore it, stop the server first. `--archive` gives the file to the user of knoten:
+The copy in the volume is not needed any more. The image of knoten has no command to delete it, so another small image does that:
+
+```bash
+docker run --rm --volumes-from "$(docker compose ps --quiet knoten)" alpine:3 rm "/data/$copy"
+```
+
+With `ls /data` instead of `rm …`, it shows what is there. **Do not delete `knoten.db` or a file whose name begins with `knoten.db-`.**
+
+To restore a backup, here `copy.db`, stop the server first. `--archive` gives the file to the user of knoten:
 
 ```bash
 docker compose stop

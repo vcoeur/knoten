@@ -95,8 +95,12 @@ func readProxy(text string) (netip.Prefix, error) {
 	if text == "" {
 		return netip.Prefix{}, nil
 	}
+	if strings.Contains(text, "%") {
+		return netip.Prefix{}, fmt.Errorf("%w: --trusted-proxy cannot be limited to one network, as the %% in %q asks. Without that part, the address is trusted on every network",
+			exchange.ErrBadOptions, text)
+	}
 	if address, err := netip.ParseAddr(text); err == nil {
-		address = address.Unmap().WithZone("")
+		address = address.Unmap()
 		return netip.PrefixFrom(address, address.BitLen()), nil
 	}
 	if addresses, err := netip.ParsePrefix(text); err == nil {

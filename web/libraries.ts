@@ -5,6 +5,10 @@ import type { Plugin } from "vite";
 /** The bundler adds a few lines of these to every build, or to the styles, and does not name them as modules. */
 const helpers = ["vite", "rolldown", "tailwindcss"];
 
+/** Finds names such as LICENSE-MIT, COPYRIGHT and THIRD-PARTY-LICENSES.txt, but no code. release/notices has the same two patterns. */
+const licenseFile = /licen[sc]e|copying|copyright|notice|patents|third.?party/i;
+const codeFile = /\.(c|css|go|h|jsx?|cjs|mjs|map|py|s|sh|svg|tsx?|cts|mts)$/i;
+
 /**
  * Packages that others name as needed, but whose code is not in the pages: types, tools for a command line or a build, and what
  * vite.config.ts leaves out. Every other package that was never loaded counts as copied into the one that needs it.
@@ -43,10 +47,13 @@ function findPackage(name: string, from: string): string | undefined {
   }
 }
 
-function describe(folder: string) {
+/** Returns the name and the version of a package, and the texts of its files about licenses. */
+export function describe(folder: string) {
   const about = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
+  // Rolldown lists the licenses of what is in its program, which is not in the pages.
+  const wanted = helpers.includes(about.name) ? /^licen[sc]e/i : licenseFile;
   const texts = readdirSync(folder, { withFileTypes: true })
-    .filter((file) => file.isFile() && /^(licen[sc]e|copying|notice)(-[a-z0-9]+)?(\.(md|txt))?$/i.test(file.name))
+    .filter((file) => file.isFile() && wanted.test(file.name) && !codeFile.test(file.name))
     .map((file) => file.name)
     .sort()
     .map((file) => readFileSync(join(folder, file), "utf8"));

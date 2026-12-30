@@ -142,14 +142,26 @@ func (p *program) open(ctx context.Context, caller caller) (*vault, error) {
 
 // hasPythonVersion tells whether the index or the settings of the Python version are where it keeps them.
 func hasPythonVersion() bool {
-	settings := os.Getenv("KNOTEN_CONFIG_DIR")
-	if folder, err := os.UserConfigDir(); settings == "" && err == nil {
-		settings = filepath.Join(folder, "knoten")
-	}
-	return slices.ContainsFunc([]string{usualIndexPlace(), filepath.Join(settings, ".env")}, func(path string) bool {
+	return slices.ContainsFunc([]string{usualIndexPlace(), pythonSettingsPlace()}, func(path string) bool {
 		info, err := os.Stat(path)
 		return err == nil && info.Mode().IsRegular()
 	})
+}
+
+// pythonSettingsPlace is where the Python version keeps its settings, or "" if that is unknown.
+func pythonSettingsPlace() string {
+	const name = ".env"
+	if folder := os.Getenv("KNOTEN_CONFIG_DIR"); folder != "" {
+		return filepath.Join(folder, name)
+	}
+	folder, err := os.UserConfigDir()
+	if runtime.GOOS == "windows" {
+		folder, err = os.UserCacheDir() // It uses the local folder for everything, and Go the one that moves with the user.
+	}
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(folder, "knoten", name)
 }
 
 func (p *program) databasePath() (string, error) {

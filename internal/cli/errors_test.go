@@ -302,6 +302,29 @@ func TestAMissingDatabaseBesideThePythonVersion(t *testing.T) {
 			t.Errorf("another database was meant: %s", message)
 		}
 	}
+
+	h := newHome(t)
+	settings := "config/knoten"
+	switch runtime.GOOS {
+	case "windows":
+		settings = "data/knoten" // The local folder, not the one of the key.
+	case "darwin":
+		settings = "home/Library/Application Support/knoten"
+	}
+	if err := os.MkdirAll(h.path(settings), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.write(settings+"/.env", "")
+	if message := h.requireFailure("no_database", "list").text("message"); !strings.Contains(message, hint) {
+		t.Errorf("the settings are at their usual place: %s", message)
+	}
+	// A file in the current folder says nothing, also if the usual place is not known.
+	h = newHome(t)
+	h.write("work/.env", "")
+	homeless := h.with("HOME=", "USERPROFILE=", "APPDATA=", "LOCALAPPDATA=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "XDG_CACHE_HOME=")
+	if message := homeless.requireFailure("no_database", "list").text("message"); strings.Contains(message, hint) {
+		t.Errorf("nothing of the Python version is known: %s", message)
+	}
 }
 
 func TestInit(t *testing.T) {
