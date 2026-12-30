@@ -176,7 +176,7 @@ The copy in the volume is not needed any more. The image of knoten has no comman
 docker run --rm --volumes-from "$(docker compose ps --quiet knoten)" alpine:3 rm "/data/$copy"
 ```
 
-With `ls /data` instead of `rm …`, it shows what is there. **Do not delete `knoten.db` or a file whose name begins with `knoten.db-`.**
+With `ls /data` instead of `rm …`, it shows what is there. **Do not delete `knoten.db` or a file whose name begins with `knoten.db`**, except `knoten.db.replaced-…`: that is the database from before a restore. When all is well after a restore, delete it, and `back.db` too.
 
 To restore a backup, here `copy.db`, stop the server first. `--archive` gives the file to the user of knoten:
 
