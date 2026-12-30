@@ -1,4 +1,4 @@
-# CLAUDE.md — knoten
+# AGENTS.md — knoten
 
 Standalone zettelkasten CLI. Primary consumer is Claude itself (via a `knoten` skill); humans are a secondary audience.
 

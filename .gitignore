@@ -46,5 +46,8 @@ htmlcov/
 .idea/
 .vscode/
 
+# Views of AGENTS.md that agent tools generate
+/CLAUDE.md
+
 # Claude scratch (per global convention)
 .claude/*.local.*
