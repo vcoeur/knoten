@@ -1,5 +1,5 @@
-// Package access decides who may use the server: the password and the sessions of the owner, one-time login links, and the
-// tokens of agents. It knows nothing about HTTP, and it is the only code that reads or changes the tables access_*.
+// Package access decides who may use the server: the password and the sessions of the owner, one-time login links, the
+// tokens of agents, and the devices of the owner with their pairing codes. It knows nothing about HTTP, and it is the only code that reads or changes the tables access_*.
 //
 // Every secret is random or a password, is shown once, and is only stored as a hash.
 package access
@@ -16,7 +16,7 @@ import (
 	"github.com/vcoeur/knoten/internal/store"
 )
 
-// ErrDenied means that a password, a session, a link or a token is not accepted. It never says why: whoever tries does not
+// ErrDenied means that a password, a session, a link, a token or a pairing code is not accepted. It never says why: whoever tries does not
 // need to know.
 var ErrDenied = errors.New("not accepted")
 
@@ -45,10 +45,10 @@ func hashSecret(secret string) []byte {
 
 const tokenPrefix = "knoten_"
 
-var tokenPattern = regexp.MustCompile(tokenPrefix + `[A-Z2-7]{52}`)
+var secretPattern = regexp.MustCompile(`(?:` + tokenPrefix + `|` + devicePrefix + `|` + pairingPrefix + `)[A-Z2-7]{52}`)
 
-// ContainsToken tells whether a text has something in it that looks like a token of an agent.
-func ContainsToken(text string) bool { return tokenPattern.MatchString(text) }
+// ContainsSecret tells whether a text has something in it that looks like a token of an agent or a device, or like a pairing code.
+func ContainsSecret(text string) bool { return secretPattern.MatchString(text) }
 
 func timeFrom(milliseconds int64) time.Time { return time.UnixMilli(milliseconds).UTC() }
 

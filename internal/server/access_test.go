@@ -14,7 +14,7 @@ import (
 	"github.com/vcoeur/knoten/internal/store"
 )
 
-var placeholders = strings.NewReplacer("{$}", "", "{id}", noID, "{revision}", "AAAAAAAAAAAAAAAAAAAAAAAAAA", "{hash}", strings.Repeat("0", 64), "{name...}", "nothing.js", "{session}", "nobody")
+var placeholders = strings.NewReplacer("{$}", "", "{id}", noID, "{revision}", "AAAAAAAAAAAAAAAAAAAAAAAAAA", "{hash}", strings.Repeat("0", 64), "{name...}", "nothing.js", "{session}", "nobody", "{device}", "nobody")
 
 // Every route is asked by every kind of visitor. One that may use it can still get another error, for a note that does not exist.
 func TestWhoMayUseEachRoute(t *testing.T) {
@@ -31,6 +31,13 @@ func TestWhoMayUseEachRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(110 * time.Millisecond)
+	removed := r.device("removed")
+	for _, found := range r.devices() {
+		if _, err := r.Access.RemoveDevice(t.Context(), notes.Owner(), found.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := r.device("other")
 	ended := r.logIn()
 	r.ask("DELETE", "/api/v1/sessions", "", ended, r.origin()).require(http.StatusOK)
 	r.secrets.perAddress.atOnce, r.secrets.inTotal.atOnce = 1e6, 1e6 // This test is not about guessing.
@@ -50,6 +57,10 @@ func TestWhoMayUseEachRoute(t *testing.T) {
 		"reader":                    fixed(reader, r.token("reader", notes.ReadAccess)),
 		"appender":                  fixed(appender, r.token("appender", notes.AppendAccess)),
 		"writer":                    fixed(writer, r.token("writer", notes.WriteAccess)),
+		"device":                    fixed(device, r.device("laptop")),
+		"removed device":            fixed(anyone, removed),
+		"wrong device":              fixed(anyone, bearer("knoten_device_"+strings.Repeat("A", 52))),
+		"device and a session":      func() (level, []header) { return device, []header{r.logIn(), r.origin(), other} },
 		"owner":                     func() (level, []header) { return owner, []header{r.logIn(), r.origin()} },
 		"wrong token and a session": func() (level, []header) { return anyone, []header{r.logIn(), r.origin(), bearer("x")} },
 	}
@@ -71,7 +82,7 @@ func TestWhoMayUseEachRoute(t *testing.T) {
 				if got.header.Get("WWW-Authenticate") != "Bearer" {
 					t.Errorf("%s as %s: no WWW-Authenticate", route.pattern(), name)
 				}
-			case has < route.who:
+			case (has == device || route.who == device) && has != route.who, has < route.who:
 				got.require(http.StatusForbidden, `"error":"forbidden"`)
 			case got.status == http.StatusUnauthorized || got.status == http.StatusForbidden || got.status >= 500:
 				t.Errorf("%s as %s: status %d: %s", route.pattern(), name, got.status, got.body)
@@ -82,7 +93,7 @@ func TestWhoMayUseEachRoute(t *testing.T) {
 
 func TestARouteMustSayWhoMayUseIt(t *testing.T) {
 	r := newServer(t)
-	for _, who := range []level{undecided, owner + 1, -1} {
+	for _, who := range []level{undecided, device + 1, -1} {
 		if _, err := r.newMux([]route{{method: get, path: "/x", who: who}}); err == nil {
 			t.Errorf("a route for level %d starts", who)
 		}

@@ -22,6 +22,8 @@ const agentPrefix = "agent:";
 function describeAuthor(author: string | null, texts: Texts, shownName: (name: string) => string): string {
   if (author === "owner") return texts.history.owner;
   if (author === "import") return texts.history.import;
+  if (author === "sync") return texts.history.sync;
+  if (author?.startsWith("conflict:")) return texts.history.conflict;
   if (author?.startsWith(agentPrefix)) return texts.history.agent(shownName(author.slice(agentPrefix.length)));
   return texts.history.unknownAuthor;
 }

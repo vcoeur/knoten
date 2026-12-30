@@ -38,6 +38,7 @@ it("has an own sentence for each error of the server that a person can cause", a
     ["notes", { title: "a\nb" }, errors.titleLineBreak],
     ["notes", { title: "a\\" }, errors.titleEnd],
     ["notes", { title: "x".repeat(1001) }, errors.atMost(limitNames.name_bytes, "1 kB")],
+    ["notes", { title: "x".repeat(7000) }, errors.over_limit],
     ["notes", { title: "a", aliases: ["a|b"] }, errors.titleSigns("|")],
     ["notes", { title: "a", aliases: ["x".repeat(1001)] }, errors.atMost(limitNames.name_bytes, "1 kB")],
     ["notes", { title: "a", kind: "Not one" }, errors.kind],

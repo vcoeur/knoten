@@ -52,6 +52,15 @@ const (
 	MaxTotalWords = 1_000_000
 )
 
+// Shorten cuts a text for a message. Every text that a visitor of the server chose goes through it before a message repeats it. A name
+// that is allowed is never cut.
+func Shorten(text string) string {
+	if len(text) <= MaxNameSize {
+		return text
+	}
+	return strings.ToValidUTF8(text[:MaxNameSize], "") + "…"
+}
+
 // cleanTitle removes the spaces around a title and refuses one that a link could not name.
 func cleanTitle(title string) (string, error) {
 	title = strings.TrimSpace(title)
@@ -98,7 +107,7 @@ func checkKind(kind string) error {
 		return fmt.Errorf("%w: its kind has %d bytes, and the most is %d", ErrTooLong, len(kind), MaxNameSize)
 	}
 	if !kindPattern.MatchString(kind) {
-		return fmt.Errorf("%w: %q", ErrBadKind, kind)
+		return fmt.Errorf("%w: %q", ErrBadKind, Shorten(kind))
 	}
 	return nil
 }

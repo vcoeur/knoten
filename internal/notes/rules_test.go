@@ -223,9 +223,9 @@ func TestNameLimit(t *testing.T) {
 	if must(t, links, err); len(links) != 1 || links[0].Note == nil || links[0].Note.ID != target.ID {
 		t.Errorf("%d links are recorded, want 1", len(links))
 	}
-	tags, err := notebook.Tags(t.Context(), Owner())
-	if must(t, tags, err); len(tags) != 1 || tags[0].Tag != longest {
-		t.Errorf("%d tags are recorded, want 1", len(tags))
+	tags, err := notebook.Tags(t.Context(), Owner(), WholeList)
+	if must(t, tags, err); len(tags.Items) != 1 || tags.Items[0].Tag != longest {
+		t.Errorf("%d tags are recorded, want 1", tags.Total)
 	}
 	if note.Body != body {
 		t.Error("the text was changed")

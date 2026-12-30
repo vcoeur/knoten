@@ -35,6 +35,8 @@ func TestEveryKindOfError(t *testing.T) {
 	fails(h, "not_found", "history", "show", "ABC")
 	fails(h, "not_found", "revert", "Tree", h.revision("Leaf"))
 	fails(h, "not_found", "download", strings.Repeat("0", 64))
+	h.succeed("create", "Names a file", "--body", "attachment:"+strings.Repeat("1", 64))
+	fails(h, "content_missing", "download", strings.Repeat("1", 64))
 	if found = fails(h, "ambiguous", "restore", "old"); found.text("candidates.0.id") == found.text("candidates.1.id") {
 		t.Errorf("the candidates are the same: %v", found.value)
 	}

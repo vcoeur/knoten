@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
@@ -33,7 +34,13 @@ const (
 	MaxPageSize = 500
 )
 
+// WholeList is the Page for a program that prints a complete list. It needs memory for all of it, so the server never uses it.
+var WholeList = Page{Limit: math.MaxInt}
+
 func (p Page) limitAndOffset() (limit, offset int) {
+	if p == WholeList {
+		return p.Limit, 0
+	}
 	if p.Limit <= 0 {
 		p.Limit = UsualPageSize
 	}
@@ -45,6 +52,30 @@ type NoteList struct {
 	Notes []Summary
 	// Total counts every note that matches, on all pages.
 	Total int
+}
+
+// PageOf is a page of a list of something other than notes.
+type PageOf[T any] struct {
+	Items []T
+	// Total counts every result, on all pages.
+	Total int
+}
+
+// queryPage is queryAll for one page. It keeps only the rows of that page and counts the others: agents choose how many there
+// are and how long, so all of them could fill the memory.
+func queryPage[T any](s *session, page Page, read func(scanner) (T, error), query string, arguments ...any) (PageOf[T], error) {
+	limit, offset := page.limitAndOffset()
+	found := PageOf[T]{Items: []T{}}
+	_, err := queryAll(s, func(row scanner) (none struct{}, err error) {
+		found.Total++
+		if found.Total > offset && len(found.Items) < limit {
+			item, err := read(row)
+			found.Items = append(found.Items, item)
+			return none, err
+		}
+		return none, nil
+	}, query, arguments...)
+	return found, err
 }
 
 // Get returns a note, in the trash or not.
@@ -79,7 +110,7 @@ func (n *Notebook) Resolve(ctx context.Context, viewer Viewer, title string) (fo
 		found, err = scanSummary(s.queryRow(`SELECT `+summaryColumns+` FROM notes n WHERE n.number = `+viewer.resolved("?1"),
 			titleKey(title)))
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("a note named %q: %w", title, ErrNotFound)
+			return fmt.Errorf("a note named %q: %w", Shorten(title), ErrNotFound)
 		}
 		return err
 	})
@@ -121,12 +152,13 @@ func (n *Notebook) CloseTitles(ctx context.Context, viewer Viewer, title string)
 			note, err := scanSummary(row)
 			if likeness := likeness(wanted, fold(note.Title)); likeness >= least {
 				candidates = append(candidates, candidate{note, likeness})
+				slices.SortStableFunc(candidates, func(a, b candidate) int { return cmp.Compare(b.likeness, a.likeness) })
+				candidates = candidates[:min(len(candidates), most)] // At once: thousands of long titles can be alike.
 			}
 			return none, err
 		}, `SELECT `+summaryColumns+` FROM notes n WHERE n.deleted_at IS NULL AND `+viewer.sees("n")+` ORDER BY n.title_key, n.id`)
-		slices.SortStableFunc(candidates, func(a, b candidate) int { return cmp.Compare(b.likeness, a.likeness) })
 		closest = []Summary{}
-		for _, candidate := range candidates[:min(len(candidates), most)] {
+		for _, candidate := range candidates {
 			closest = append(closest, candidate.note)
 		}
 		return err
@@ -186,29 +218,51 @@ func (n *Notebook) EqualTitles(ctx context.Context, viewer Viewer) (groups [][]S
 	return groups, err
 }
 
-// List returns live notes, last changed first.
+// List returns live notes, last changed first. It can return ErrTooSlow.
 func (n *Notebook) List(ctx context.Context, viewer Viewer, filter Filter, page Page) (NoteList, error) {
-	return n.list(ctx, viewer, `n.deleted_at IS NULL`, filter, page)
+	found, total, err := listNotes(ctx, n, viewer, `n.deleted_at IS NULL`, filter, page, ``, readSummary)
+	return NoteList{found, total}, err
 }
 
-// Trash returns the notes in the trash, last deleted first.
-func (n *Notebook) Trash(ctx context.Context, viewer Viewer, page Page) (NoteList, error) {
-	return n.list(ctx, viewer, `n.deleted_at IS NOT NULL`, Filter{}, page)
+// RevisedSummary is a note in a list, with its current revision.
+type RevisedSummary struct {
+	Summary
+	RevisionID string
 }
 
-func (n *Notebook) list(ctx context.Context, viewer Viewer, condition string, filter Filter, page Page) (list NoteList, err error) {
+// TrashList is a page of the trash.
+type TrashList struct {
+	Notes []RevisedSummary
+	// Total counts every note in the trash, on all pages.
+	Total int
+}
+
+// Trash returns the notes in the trash, last deleted first. Purge refuses a note that has changed since, if it gets this revision.
+// It can return ErrTooSlow.
+func (n *Notebook) Trash(ctx context.Context, viewer Viewer, page Page) (list TrashList, err error) {
+	list.Notes, list.Total, err = listNotes(ctx, n, viewer, `n.deleted_at IS NOT NULL`, Filter{}, page, `, n.revision_id`,
+		func(row scanner) (note RevisedSummary, err error) {
+			note.Summary, err = scanSummary(row, &note.RevisionID)
+			return note, err
+		})
+	return list, err
+}
+
+// listNotes reads more columns after those of a summary.
+func listNotes[T any](ctx context.Context, n *Notebook, viewer Viewer, condition string, filter Filter, page Page, more string,
+	read func(scanner) (T, error)) (found []T, total int, err error) {
 	filterCondition, arguments := filter.condition()
 	from := ` FROM notes n WHERE ` + condition + ` AND ` + viewer.sees("n") + filterCondition
 	limit, offset := page.limitAndOffset()
-	err = n.read(ctx, viewer, func(s *session) error {
-		if err := s.queryRow(`SELECT count(*)`+from, arguments...).Scan(&list.Total); err != nil {
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
+		if err := s.queryRow(`SELECT count(*)`+from, arguments...).Scan(&total); err != nil {
 			return err
 		}
-		list.Notes, err = queryAll(s, readSummary, `SELECT `+summaryColumns+from+`
+		found, err = queryAll(s, read, `SELECT `+summaryColumns+more+from+`
 			ORDER BY n.updated_at DESC, n.id DESC LIMIT ? OFFSET ?`, append(arguments, limit, offset)...)
 		return err
 	})
-	return list, err
+	return found, total, err
 }
 
 func readSummary(row scanner) (Summary, error) { return scanSummary(row) }
@@ -268,13 +322,22 @@ func (n *Notebook) Links(ctx context.Context, viewer Viewer, id string) (links [
 }
 
 // Backlinks returns the live notes with a link that leads to this note, by title. It can return ErrTooSlow.
-func (n *Notebook) Backlinks(ctx context.Context, viewer Viewer, id string) (sources []Summary, err error) {
+func (n *Notebook) Backlinks(ctx context.Context, viewer Viewer, id string, page Page) (sources NoteList, err error) {
+	limit, offset := page.limitAndOffset()
 	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		number, err := s.locate(id)
 		if err != nil {
 			return err
 		}
-		sources, err = queryAll(s, readSummary, `SELECT `+summaryColumns+viewer.sources(), number)
+		if err := s.queryRow(`SELECT count(*) FROM notes n WHERE `+viewer.isSource(), number).Scan(&sources.Total); err != nil {
+			return err
+		}
+		from := ` FROM notes n`
+		if sources.Total > MaxPageSize { // To sort many long titles, SQLite would need more memory than a connection can use.
+			from += ` INDEXED BY notes_live_title`
+		}
+		sources.Notes, err = queryAll(s, readSummary, `SELECT `+summaryColumns+from+`
+			WHERE `+viewer.isSource()+` ORDER BY n.title_key, n.id LIMIT ?2 OFFSET ?3`, number, limit, offset)
 		return err
 	})
 	return sources, err
@@ -287,19 +350,83 @@ type UnresolvedLink struct {
 	From Summary
 }
 
-// UnresolvedLinks returns the links of live notes that lead nowhere, by target. It can return ErrTooSlow.
-func (n *Notebook) UnresolvedLinks(ctx context.Context, viewer Viewer) (links []UnresolvedLink, err error) {
+// UnresolvedLinks returns the links of live notes that lead nowhere, by target, then by the title of the note. It can return
+// ErrTooSlow.
+//
+// It keeps the titles and targets of one page only. Of the rest, it keeps a few numbers for each note, and nothing for each link.
+func (n *Notebook) UnresolvedLinks(ctx context.Context, viewer Viewer, page Page) (links PageOf[UnresolvedLink], err error) {
+	type place struct {
+		key  string
+		note int64
+	}
+	limit, offset := page.limitAndOffset()
+	links.Items = []UnresolvedLink{}
 	err = n.readBriefly(ctx, viewer, func(s *session) error {
-		links, err = queryAll(s, func(row scanner) (link UnresolvedLink, err error) {
-			link.From, err = scanSummary(row, &link.Target)
-			return link, err
-		}, `SELECT `+summaryColumns+`, min(l.target)
-			FROM note_links l JOIN notes n ON n.number = l.note
+		order, err := s.titleOrder()
+		if err != nil {
+			return err
+		}
+		var places []place // Of this page.
+		var key string
+		var sources []int64 // The notes with a link to this key.
+		endKey := func() {
+			slices.SortFunc(sources, func(a, b int64) int { return cmp.Compare(order[a], order[b]) })
+			for _, note := range sources {
+				if links.Total >= offset && len(places) < limit {
+					places = append(places, place{key, note})
+				}
+				links.Total++
+			}
+			sources = sources[:0]
+		}
+		_, err = queryAll(s, func(row scanner) (none struct{}, err error) {
+			var found place
+			err = row.Scan(&found.key, &found.note)
+			if found.key != key {
+				endKey()
+				key = found.key
+			}
+			if len(sources) == 0 || sources[len(sources)-1] != found.note {
+				sources = append(sources, found.note)
+			}
+			return none, err
+		}, `SELECT l.target_key, l.note FROM note_links l INDEXED BY note_links_target CROSS JOIN notes n ON n.number = l.note
 			WHERE n.deleted_at IS NULL AND `+viewer.sees("n")+` AND `+viewer.resolved("l.target_key")+` IS NULL
-			GROUP BY l.target_key, n.number ORDER BY l.target_key, n.title_key, n.id`)
-		return err
+			ORDER BY l.target_key, l.note`)
+		if err != nil {
+			return err
+		}
+		endKey()
+		// A note can write one target in several ways. The first one in the alphabet is shown.
+		load, err := s.transaction.PrepareContext(s.ctx, `SELECT `+summaryColumns+`,
+			(SELECT min(target) FROM note_links WHERE target_key = ?1 AND note = ?2) FROM notes n WHERE n.number = ?2`)
+		if err != nil {
+			return err
+		}
+		defer load.Close()
+		for _, found := range places {
+			var link UnresolvedLink
+			link.From, err = scanSummary(load.QueryRowContext(s.ctx, found.key, found.note), &link.Target)
+			if err != nil {
+				return err
+			}
+			links.Items = append(links.Items, link)
+		}
+		return nil
 	})
 	return links, err
+}
+
+// titleOrder returns the place of each live note in the order of titles, by the number of the note.
+func (s *session) titleOrder() (map[int64]int, error) {
+	order := map[int64]int{}
+	_, err := queryAll(s, func(row scanner) (none struct{}, err error) {
+		number, err := scanNumber(row)
+		order[number] = len(order)
+		return none, err
+	}, `SELECT n.number FROM notes n INDEXED BY notes_live_title WHERE n.deleted_at IS NULL AND `+s.viewer.sees("n")+`
+		ORDER BY n.title_key, n.id`)
+	return order, err
 }
 
 // TagCount tells how many live notes have a tag.
@@ -308,13 +435,13 @@ type TagCount struct {
 	Notes int
 }
 
-// Tags returns every tag in use, in alphabetical order. It can return ErrTooSlow.
-func (n *Notebook) Tags(ctx context.Context, viewer Viewer) (tags []TagCount, err error) {
+// Tags returns the tags in use, in alphabetical order. It can return ErrTooSlow.
+func (n *Notebook) Tags(ctx context.Context, viewer Viewer, page Page) (tags PageOf[TagCount], err error) {
 	err = n.readBriefly(ctx, viewer, func(s *session) error {
-		tags, err = queryAll(s, func(row scanner) (tag TagCount, err error) {
+		tags, err = queryPage(s, page, func(row scanner) (tag TagCount, err error) {
 			err = row.Scan(&tag.Tag, &tag.Notes)
 			return tag, err
-		}, `SELECT tag, count(*) FROM note_tags
+		}, `SELECT tag, count(*) FROM note_tags INDEXED BY note_tags_tag -- In its order, SQLite keeps one tag at a time.
 			WHERE note IN (SELECT n.number FROM notes n WHERE n.deleted_at IS NULL AND `+viewer.sees("n")+`)
 			GROUP BY tag ORDER BY tag`)
 		return err
@@ -328,10 +455,10 @@ type KindCount struct {
 	Notes int
 }
 
-// Kinds returns every kind in use, in alphabetical order.
-func (n *Notebook) Kinds(ctx context.Context, viewer Viewer) (kinds []KindCount, err error) {
-	err = n.read(ctx, viewer, func(s *session) error {
-		kinds, err = queryAll(s, func(row scanner) (kind KindCount, err error) {
+// Kinds returns the kinds in use, in alphabetical order. It can return ErrTooSlow.
+func (n *Notebook) Kinds(ctx context.Context, viewer Viewer, page Page) (kinds PageOf[KindCount], err error) {
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
+		kinds, err = queryPage(s, page, func(row scanner) (kind KindCount, err error) {
 			err = row.Scan(&kind.Kind, &kind.Notes)
 			return kind, err
 		}, `SELECT n.kind, count(*) FROM notes n WHERE n.deleted_at IS NULL AND `+viewer.sees("n")+` GROUP BY n.kind ORDER BY n.kind`)

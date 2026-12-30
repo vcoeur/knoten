@@ -160,7 +160,8 @@ func (w *twin) act(ctx context.Context, agent Viewer, action int, title, body st
 	case 7, 8:
 		return w.AddAttachment(ctx, agent, "mine "+title, "", strings.NewReader(content))
 	case 9:
-		history, _ := w.Revisions(ctx, agent, id)
+		found, _ := w.Revisions(ctx, agent, id, Page{})
+		history := found.Revisions
 		if len(history) == 0 {
 			return nil, nil
 		}
@@ -179,12 +180,12 @@ func compareEverything(t *testing.T, agent Viewer, number int, compare func(stri
 	compare("list", func(w *twin) (any, error) { return w.List(ctx, agent, Filter{}, Page{Offset: 1}) })
 	compare("trash", func(w *twin) (any, error) { return w.Trash(ctx, agent, Page{}) })
 	compare("equal titles", func(w *twin) (any, error) { return w.EqualTitles(ctx, agent) })
-	compare("kinds", func(w *twin) (any, error) { return w.Kinds(ctx, agent) })
-	compare("tags", func(w *twin) (any, error) { return w.Tags(ctx, agent) })
-	compare("unresolved links", func(w *twin) (any, error) { return w.UnresolvedLinks(ctx, agent) })
+	compare("kinds", func(w *twin) (any, error) { return w.Kinds(ctx, agent, WholeList) })
+	compare("tags", func(w *twin) (any, error) { return w.Tags(ctx, agent, WholeList) })
+	compare("unresolved links", func(w *twin) (any, error) { return w.UnresolvedLinks(ctx, agent, WholeList) })
 	compare("links", func(w *twin) (any, error) { return w.Links(ctx, agent, w.note(number)) })
-	compare("backlinks", func(w *twin) (any, error) { return w.Backlinks(ctx, agent, w.note(number)) })
-	compare("history", func(w *twin) (any, error) { return w.Revisions(ctx, agent, w.note(number)) })
+	compare("backlinks", func(w *twin) (any, error) { return w.Backlinks(ctx, agent, w.note(number), WholeList) })
+	compare("history", func(w *twin) (any, error) { return w.Revisions(ctx, agent, w.note(number), Page{Offset: 1, Limit: 3}) })
 	for _, query := range []string{"alpha", "beta ga", "sec", "budget"} {
 		compare("search", func(w *twin) (any, error) { return w.Search(ctx, agent, query, Filter{}, Page{Limit: 5}) })
 	}

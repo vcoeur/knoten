@@ -127,6 +127,23 @@ describe("a change of a note", () => {
   });
 });
 
+describe("a file that a note names", () => {
+  it("is missing also while a device has not sent its content", async () => {
+    const answers = [
+      ["not_found", 404],
+      ["content_missing", 404],
+      ["damaged", 500],
+    ] as const;
+    const found: unknown[] = [];
+    for (const [error, status] of answers) {
+      vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error, message: "" }), { status }));
+      found.push(await api.attachment("0".repeat(64)).catch((failure: ApiError) => failure.kind));
+    }
+    vi.unstubAllGlobals();
+    expect(found).toEqual([null, null, "damaged"]);
+  });
+});
+
 describe("differences", () => {
   it("shows the changed lines with their surroundings", () => {
     const lines = Array.from({ length: 20 }, (_, position) => `line ${position}\n`);

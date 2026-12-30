@@ -98,6 +98,11 @@ const (
 	agentPrefix  = "agent:"
 	// authorWithheld is for a device that may not learn who made a revision.
 	authorWithheld = "withheld"
+	// authorSync is for what no person or agent did: a merge, and the hiding of a conflict note with its origin.
+	authorSync = "sync"
+	// conflictPrefix comes before the id of a note, in the first revision of a note that keeps a version of it. No agent can
+	// change or learn that.
+	conflictPrefix = "conflict:"
 )
 
 // author is what a revision made by this viewer says about who made it.
@@ -110,7 +115,9 @@ func (v Viewer) author() string {
 
 func isAuthor(author string) bool {
 	name, isAgent := strings.CutPrefix(author, agentPrefix)
-	return author == authorOwner || author == authorImport || author == authorWithheld || isAgent && IsAgentName(name)
+	origin, isConflict := strings.CutPrefix(author, conflictPrefix)
+	return author == authorOwner || author == authorImport || author == authorWithheld || author == authorSync ||
+		isAgent && IsAgentName(name) || isConflict && idPattern.MatchString(origin)
 }
 
 func (v Viewer) require(needed role) error {

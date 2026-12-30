@@ -22,10 +22,27 @@ curl --header "Authorization: Bearer knoten_..." http://127.0.0.1:7979/api/v1/se
 ```
 
 - `read` allows reading, `append` also new notes, texts at the end of a note, and files, and `write` also changing and deleting. The history of a note names the agent.
-- A token is shown once. If it is lost, or if someone else may have seen it, use `knoten token revoke helper` and make another one with another name. A request that is already running with a revoked token still finishes, and an upload can take an hour. To end those too, stop the server.
+- A token is shown once. If it is lost, or if someone else may have seen it, use `knoten token revoke helper` and make another one with another name. A request that is already at work with a revoked token still finishes, and an upload can take an hour. One that waits for others of its token, or whose text is still arriving, is refused. To end those too, stop the server.
 - An agent gets 404 for a file that only you uploaded, until a note that it can read has the link to it.
 - No token gives the rights of the owner: hidden notes, purging, tokens and sessions stay out of reach. Unlike with the command line, this is real protection, if the agent cannot read your files.
 - Do not put a token in an address. The server refuses that.
+
+## Your own devices
+
+A device of yours, such as a laptop with its own knoten database, can be paired with the server. **For now, only the server's side of this exists**: it has the calls that exchange notes and their files, but knoten has no command yet that uses them.
+
+```bash
+knoten device add --public-url https://notes.example.org
+```
+
+- This prints a pairing code, which holds the address of the server. It works once and for 10 minutes, and a new code ends the one before. Starting the server, changing or removing the password, or ending every login ends it too, so start the server first. The device gets a lasting token of its own for it, so that no lasting secret passes through the clipboard.
+- **Do not send a code to anyone.** Whoever uses it first is a device of yours, which can read and change every note, also hidden ones. If a code does not work although it is new, look at `knoten device list`.
+- If the name of your site has other letters than a to z, give it in its form that starts with `xn--`, also to `knoten serve`. Other letters can look like these, so a code with them is refused. A name with the sign `_` cannot be in a code at all.
+- `knoten device remove laptop` stops the access of a device at once: its next request is refused, and so is one whose text is still arriving. One that is already at work finishes. The id that `knoten device list` shows works too, and is safer if two names look alike. **The notes that are on it stay there.** Do this first if a device is lost.
+- **If the disk of the server has less than 1 GB free, it takes no notes from devices**, so that you can still save. A change that hides a note still passes while 100 MB are free, because agents can read the note until then. It has to wait too if the text is larger than about 1 MB, or if versions that are not hidden must be sent with it: then hide the note on the server itself.
+- **A file from a device needs more: 1.25 GB must stay free besides the file.** So files never take the room that notes need. A file larger than `--max-upload` stays on the device, and its note comes without it. Until a file has come, the server says that its content is missing. That is no damage.
+- A device token only opens the calls for sync. It cannot make tokens, codes or logins, and cannot remove other devices.
+- **This is not end-to-end encryption: the server can read the notes.** Each device has its own encryption key, which protects its file, and HTTPS protects the way between them.
 
 ## On the internet
 
@@ -105,15 +122,15 @@ curl --cookie knoten-login --header "Origin: https://notes.example.org" --json '
 
 | Command or call | What it does |
 |---|---|
-| `knoten password set` | Sets or changes the password, and ends every login. A login link that was not used yet stops working too |
-| `knoten password remove` | Removes it, and ends every login and login link. Tokens go on working |
-| `DELETE /api/v1/sessions` | Ends every login |
+| `knoten password set` | Sets or changes the password, and ends every login. A login link or a pairing code that was not used yet stops working too |
+| `knoten password remove` | Removes it, and ends every login, login link and pairing code. Tokens and devices go on working |
+| `DELETE /api/v1/sessions` | Ends every login, login link and pairing code. Tokens and devices go on working |
 
-The settings of the web pages can end one login or all of them, and make and revoke tokens.
+The settings of the web pages can end one login or all of them, and make and revoke tokens. They do not show devices: use `knoten device`.
 
 If you forget the password, set another one on the computer of the server.
 
-**If someone else was logged in as you**, set another password, and also look at `knoten token list`. A login can make tokens, and these go on working. Revoke the ones that you do not know.
+**If someone else was logged in as you**, set another password, and also look at `knoten token list` and `knoten device list`. A login can make tokens and pair devices, and these go on working. Revoke or remove the ones that you do not know.
 
 After 10 wrong passwords from one address, that address can try once a minute. All addresses together can try 50 times, and then once in 10 seconds. An address from which you have logged in since the server started does not share the second limit. So others cannot keep you out there, unless they share that address with you, or `--trusted-proxy` is missing or wrong.
 
@@ -141,13 +158,13 @@ It must not replace `Content-Security-Policy` or `X-Frame-Options` either.
 
 ## Backups
 
-`knoten backup PATH` also works while the server runs. A backup has the hash of the password and of the tokens, never the password or a token.
+`knoten backup PATH` also works while the server runs. A backup has the hash of the password and of the tokens, also those of devices, never the password or a token.
 
-**A restored backup brings back its old state of access**: the old password, logins that had not ended by then, and tokens that you have revoked since. After restoring one, use `knoten password set`, which also ends every login, and look at `knoten token list`. Stop the server before you restore.
+**A restored backup brings back its old state of access**: the old password, logins that had not ended by then, tokens that you have revoked since, and **devices that you have removed since**. A device that was paired after the backup is unknown then, and must be paired again. After restoring one, use `knoten password set`, which also ends every login, and look at `knoten token list` and `knoten device list`. Stop the server before you restore.
 
 ## What is logged
 
-One line for each request, on standard error: the time, the method, the pattern of the address such as `/api/v1/notes/{id}`, the status, how long it took and the kind of error. Never a title, a search, an id, a token, a cookie or the address of a visitor. If a request fails inside knoten, the log has the place in the program.
+One line for each request, on standard error: the time, the method, the pattern of the address such as `/api/v1/notes/{id}`, the status, how long it took and the kind of error. If a device asks for a damaged note, the line has the status 200 and `error=damaged`, because the other notes in the answer are good: `knoten check` finds out more. Never a title, a search, an id, a token, a pairing code, the name of a device, a cookie or the address of a visitor. If a request fails inside knoten, the log has the place in the program.
 
 The login link is on standard output. If a service manager keeps that, it keeps the link too, which is useless after 10 minutes.
 
@@ -156,11 +173,16 @@ The login link is on standard output. If a service manager keeps that, it keeps 
 | What | Limit |
 |---|---|
 | A JSON request | 11 MB. A note of nearly 10 MB with many quotes or line breaks can be over it, because JSON writes those with two characters |
+| A request that sends notes from a device | 68 MB, so that every note fits. nginx needs `client_max_body_size` for it, as above |
 | An uploaded file | 100 MB, or `--max-upload` |
 | Headers | about 32 KB, within 10 seconds |
 | A pause in an upload | 30 seconds, and one hour for all of it |
-| Notes over 1 MB | Read and saved one at a time |
-| Following links and searching | One at a time for all agents, and one for you. Each is given up after 5 seconds |
+| A pause while a device sends or receives notes | 30 seconds to send, a minute to receive, and 10 minutes for all of it |
+| Notes over 1 MB | Read and saved one at a time for all agents, and one at a time for you. With the largest notes on both sides, the server used about 400 MB of memory |
+| Lists, the search, links and the graph | One at a time for all agents, each for at most 5 seconds. Four at a time for you, each for at most a minute |
+| Requests of one token | Four at a time, and four uploads or downloads. The others wait. There is no such limit for you |
+| Requests of one device | One at a time. All devices together have two that move notes, and only one of these works at a time, in turn with the notes over 1 MB of agents. The largest note used about 240 MB of memory, and the worst request that a broken or stolen device can send about 630 MB |
+| Waiting for a turn | 30 seconds. An upload or a download can wait up to 5 minutes for others of its token |
 
 ## What is not protected
 

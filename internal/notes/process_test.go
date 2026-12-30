@@ -127,8 +127,8 @@ func TestTwoProcessesEditOneNote(t *testing.T) {
 			}
 		}
 	}
-	history, err := notebook.Revisions(t.Context(), Owner(), note.ID)
-	if want := 2*len(names)*editsPerProcess + 1; len(must(t, history, err)) != want {
+	history := historyOf(t, notebook, Owner(), note.ID)
+	if want := 2*len(names)*editsPerProcess + 1; len(history) != want {
 		t.Errorf("%d revisions, want %d", len(history), want)
 	}
 	requireHealthy(t, notebook)

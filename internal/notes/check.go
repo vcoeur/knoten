@@ -26,7 +26,11 @@ type Problem struct {
 // be finished. Only the owner may do it.
 //
 // It checks the database file, then that every revision matches its hash and has its parents, that each note is
-// equal to its latest revision, that attachments match their hash, and that search, links and tags match the notes.
+// equal to its latest revision, that attachments match their hash, and that search, links, tags and the numbers for sync
+// match the notes.
+//
+// An attachment that a note refers to and that is not stored is no problem: it can still come from another device, and a text can
+// give any hash as an example. WantedFiles lists these.
 func (n *Notebook) Check(ctx context.Context, viewer Viewer) ([]Problem, error) {
 	if err := viewer.require(owner); err != nil {
 		return nil, err
@@ -112,6 +116,23 @@ func (c checker) note(id string) error {
 	if !isCurrent {
 		c.report(id, true, "the links, the tags and the search entry are not marked as made by this version of knoten")
 	}
+	return c.sync(id, number)
+}
+
+func (c checker) sync(id string, number int64) error {
+	var isNumbered, isConfirmedElsewhere bool
+	err := c.queryRow(`SELECT EXISTS (SELECT 1 FROM note_sync y JOIN changes c ON c.number = y.change_number WHERE y.note = ?1),
+		EXISTS (SELECT 1 FROM note_sync y WHERE y.note = ?1 AND y.confirmed_id NOT IN (SELECT id FROM revisions WHERE note_id = ?2))`,
+		number, id).Scan(&isNumbered, &isConfirmedElsewhere)
+	if err != nil {
+		return err
+	}
+	if !isNumbered {
+		c.report(id, true, "the last change has no number, so other devices would not get it")
+	}
+	if isConfirmedElsewhere {
+		c.report(id, true, "the revision that the server confirmed is not one of the note")
+	}
 	return nil
 }
 
@@ -126,6 +147,8 @@ func (c checker) history(note Note) (noteHistory, error) {
 	var history noteHistory
 	parentsOf := map[string][]string{}
 	hasChild := map[string]bool{}
+	noteCreatedIn := map[string]int64{}
+	merges := 0
 	sequenceOf := map[string]int64{}
 	isAfterGap := map[string]bool{} // It has a withheld parent.
 	var lastGap int64
@@ -140,8 +163,14 @@ func (c checker) history(note Note) (noteHistory, error) {
 		if !isAuthor(found.author) {
 			c.report(note.ID, false, "revision %s has no valid author", found.id)
 		}
-		if found.noteCreated != note.Created.UnixMilli() {
+		// Two imports of one note can have different dates. The merge that joins them keeps that of its first parent.
+		noteCreatedIn[found.id] = found.noteCreated
+		created, hasParent := noteCreatedIn[found.parentID]
+		if hasParent && found.noteCreated != created || found.id == note.RevisionID && found.noteCreated != note.Created.UnixMilli() {
 			c.report(note.ID, false, "revision %s gives another date for the creation of the note", found.id)
+		}
+		if found.secondParentID != "" {
+			merges++
 		}
 		sequenceOf[found.id] = found.sequence
 		if found.parentWithheld {
@@ -150,7 +179,6 @@ func (c checker) history(note Note) (noteHistory, error) {
 		if found.id == note.RevisionID {
 			history.current = &found
 		}
-		history.aliasesSince = followAliases(history.aliasesSince, found.Aliases, found.created)
 		parentsOf[found.id] = []string{}
 		for _, parent := range []string{found.parentID, found.secondParentID} {
 			if parent != "" {
@@ -179,11 +207,15 @@ func (c checker) history(note Note) (noteHistory, error) {
 			c.report(note.ID, false, "revision %s is later than the note, or belongs to nothing", id)
 		}
 	}
-	if roots > 1 || roots == 0 && lastGap == 0 {
+	// A merge can join two first revisions. Everything leads to the current revision, or was reported above.
+	if roots > 1+merges || roots == 0 && lastGap == 0 {
 		c.report(note.ID, false, "the history has %d first revisions instead of 1", roots)
 	}
 	c.compareWithCurrent(note, history, hasChild[note.RevisionID])
-	return history, nil
+	if history.current != nil {
+		history.aliasesSince, err = c.storedAliasesSince(note.ID, note.RevisionID, history.current.Aliases)
+	}
+	return history, err
 }
 
 func (c checker) compareWithCurrent(note Note, history noteHistory, isReplaced bool) {
@@ -287,7 +319,8 @@ func (c checker) reportAttachment(contentHash string, damage error) error {
 	return nil
 }
 
-// Repair computes again everything that is derived from the notes: search, links, tags and the lists of attachments.
+// Repair computes again everything that is derived from the notes: search, links, tags and the lists of attachments. A note
+// without a valid number for sync gets a new one.
 // It never changes a note, a revision or an attachment. Only the owner may do it.
 //
 // It works in steps, so other programs can write meanwhile, but until it returns a search can miss notes. If it is stopped,
@@ -300,8 +333,23 @@ func (n *Notebook) Repair(ctx context.Context, viewer Viewer) error {
 			`DELETE FROM note_links WHERE note NOT IN (SELECT number FROM notes)`,
 			`DELETE FROM note_tags WHERE note NOT IN (SELECT number FROM notes)`,
 			`DELETE FROM revision_attachments WHERE revision NOT IN (SELECT sequence FROM revisions)`,
+			`DELETE FROM note_sync WHERE note NOT IN (SELECT number FROM notes) OR change_number NOT IN (SELECT number FROM changes)`,
+			`UPDATE note_sync SET confirmed_id = NULL WHERE confirmed_id NOT IN (
+				SELECT r.id FROM revisions r JOIN notes n ON n.id = r.note_id WHERE n.number = note_sync.note)`,
 		} {
 			if err := s.execute(statement); err != nil {
+				return err
+			}
+		}
+		unnumbered, err := queryAll(s, func(row scanner) (number int64, err error) {
+			err = row.Scan(&number)
+			return number, err
+		}, `SELECT number FROM notes WHERE number NOT IN (SELECT note FROM note_sync) ORDER BY number`)
+		if err != nil {
+			return err
+		}
+		for _, number := range unnumbered {
+			if err := s.numberChange(number); err != nil {
 				return err
 			}
 		}

@@ -90,13 +90,13 @@ var steps = []step{
 		return n.Links(ctx, v, e.hidden.ID)
 	}},
 	{"Backlinks", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.Backlinks(ctx, v, e.visible.ID)
+		return n.Backlinks(ctx, v, e.visible.ID, WholeList)
 	}},
 	{"Backlinks", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.Backlinks(ctx, v, e.hidden.ID)
+		return n.Backlinks(ctx, v, e.hidden.ID, WholeList)
 	}},
 	{"UnresolvedLinks", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.UnresolvedLinks(ctx, v)
+		return n.UnresolvedLinks(ctx, v, WholeList)
 	}},
 	{"Size", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Size(ctx, v, e.visible.ID)
@@ -116,13 +116,17 @@ var steps = []step{
 	{"Graph", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Graph(ctx, v, e.hidden.ID, 1, OutOfNotes)
 	}},
-	{"Kinds", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.Kinds(ctx, v) }},
-	{"Tags", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.Tags(ctx, v) }},
-	{"Revisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.Revisions(ctx, v, e.visible.ID)
+	{"Kinds", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Kinds(ctx, v, WholeList)
+	}},
+	{"Tags", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Tags(ctx, v, WholeList)
 	}},
 	{"Revisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.Revisions(ctx, v, e.hidden.ID)
+		return n.Revisions(ctx, v, e.visible.ID, Page{Limit: 2})
+	}},
+	{"Revisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Revisions(ctx, v, e.hidden.ID, Page{})
 	}},
 	{"Revision", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Revision(ctx, v, e.visible.RevisionID)
@@ -145,6 +149,63 @@ var steps = []step{
 		var content bytes.Buffer
 		found, err := n.ReadAttachment(ctx, v, e.hiddenFile, &content)
 		return []any{found, content.String()}, err
+	}},
+
+	// Sync is only for the owner's devices.
+	{"Changes", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Changes(ctx, v, Position{}, Position{}, MaxPageSize)
+	}},
+	{"RevisionsAfter", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.RevisionsAfter(ctx, v, e.hidden.ID, nil, "", Position{}, 1<<20)
+	}},
+	{"Unsent", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Unsent(ctx, v, true, 0, MaxPageSize)
+	}},
+	{"SyncState", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.SyncState(ctx, v)
+	}},
+	{"TakeChanges", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.TakeChanges(ctx, v, Position{}, ChangeList{Notes: []ChangedNote{{e.hidden.ID, e.hidden.RevisionID, 1}},
+			Last: Position{1, "0123456789abcdef"}, Newest: Position{1, "0123456789abcdef"}})
+	}},
+	{"Wanted", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Wanted(ctx, v, 0, MaxPageSize)
+	}},
+	{"SetProblem", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.SetProblem(ctx, v, WantedNote{NoteID: e.hidden.ID}, ErrNotFound, Position{1, "0123456789abcdef"})
+	}},
+	{"SetSendProblem", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.SetSendProblem(ctx, v, e.hidden.ID, ErrNotFound)
+	}},
+	{"Receive", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Receive(ctx, v, "laptop", []SharedRevision{{NoteID: e.hidden.ID}}, Position{})
+	}},
+	{"Accept", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Accept(ctx, v, "laptop", e.hidden.ID, e.hidden.RevisionID, Position{})
+	}},
+	{"Merge", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.Merge(ctx, v, WantedNote{NoteID: e.hidden.ID}, e.hidden.RevisionID, "laptop", Position{})
+	}},
+	{"Confirm", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.Confirm(ctx, v, e.hidden.ID, e.hidden.RevisionID, Position{})
+	}},
+	{"CompareAll", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.CompareAll(ctx, v)
+	}},
+	{"SharedFile", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.SharedFile(ctx, v, e.hiddenFile)
+	}},
+	{"MissingFiles", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.MissingFiles(ctx, v, []string{e.hiddenFile})
+	}},
+	{"WantedFiles", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.WantedFiles(ctx, v, "", MaxPageSize)
+	}},
+	{"FilesToSend", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.FilesToSend(ctx, v, 0, "", MaxPageSize)
+	}},
+	{"ReceiveFile", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.ReceiveFile(ctx, v, SharedFile{Attachment: Attachment{e.hiddenFile, "mine.txt", "text/plain", int64(len(hiddenContent))}}, strings.NewReader(hiddenContent))
 	}},
 
 	{"Edit", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
@@ -251,7 +312,7 @@ var steps = []step{
 
 // Functions and methods that need no viewer, because they give access to no notes by themselves.
 var withoutNotes = map[string]bool{
-	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "ParseProperties": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.String": true, "Properties.MarshalJSON": true,
+	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "CheckObject": true, "ParseProperties": true, "Shorten": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.String": true, "Properties.MarshalJSON": true,
 	"Properties.UnmarshalJSON": true, "Note.InTrash": true, "ConflictError.Error": true, "ConflictError.Unwrap": true,
 	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true,
 }
@@ -392,7 +453,8 @@ func TestOwnersSeeHiddenNotes(t *testing.T) {
 		}
 	}
 	// TestAgentTakesTheTitleOfAHiddenNote covers EqualTitles: the owner cannot make two notes with one title here.
-	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture"}
+	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture",
+		"SyncState", "TakeChanges", "Wanted", "SetProblem", "SetSendProblem", "Receive", "Confirm", "CompareAll", "WantedFiles"}
 	for _, asked := range steps {
 		if !differs[asked.method] && !slices.Contains(same, asked.method) {
 			t.Errorf("%s: the owner's answers do not depend on the hidden notes, so the test for agents proves nothing", asked.method)
@@ -420,7 +482,9 @@ func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
 	needs := map[string]role{"Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
-		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "CaptureAs": owner}
+		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
+		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner,
+		"SharedFile": owner, "MissingFiles": owner, "WantedFiles": owner, "FilesToSend": owner, "ReceiveFile": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {
 		viewer := Agent("robot", access)
 		for _, asked := range steps {
@@ -457,10 +521,16 @@ func TestHiddenHistory(t *testing.T) {
 	edit(t, notebook, note.ID, Change{Body: pointer("after")})
 	shown := edit(t, notebook, note.ID, Change{Hidden: pointer(false)})
 
-	history, err := notebook.Revisions(t.Context(), agent, note.ID)
-	if must(t, history, err); len(history) != 2 || history[0].ID != shown.RevisionID || history[0].ParentID != note.RevisionID ||
+	history := historyOf(t, notebook, agent, note.ID)
+	if len(history) != 2 || history[0].ID != shown.RevisionID || history[0].ParentID != note.RevisionID ||
 		history[1].ID != note.RevisionID || history[1].ParentID != "" {
 		t.Errorf("an agent sees this history: %+v", history)
+	}
+	for position := range history { // The parent is on the next page.
+		page, err := notebook.Revisions(t.Context(), agent, note.ID, Page{Offset: position, Limit: 1})
+		if must(t, page, err); page.Total != 2 || len(page.Revisions) != 1 || page.Revisions[0] != history[position] {
+			t.Errorf("page %d of the history is %+v", position+1, page)
+		}
 	}
 	if one, err := notebook.Revision(t.Context(), agent, shown.RevisionID); must(t, one, err).ParentID != note.RevisionID {
 		t.Errorf("an agent sees parent %s", one.ParentID)
@@ -476,7 +546,7 @@ func TestHiddenHistory(t *testing.T) {
 	if _, err := notebook.Attachment(t.Context(), agent, file.Hash); err != nil {
 		t.Errorf("an attachment of a visible revision: %v", err)
 	}
-	if owned, err := notebook.Revisions(t.Context(), Owner(), note.ID); len(must(t, owned, err)) != 5 {
+	if owned := historyOf(t, notebook, Owner(), note.ID); len(owned) != 5 {
 		t.Errorf("the owner sees %d revisions, want 5", len(owned))
 	}
 
@@ -567,8 +637,7 @@ func TestAuthors(t *testing.T) {
 	} {
 		got := []string{}
 		for _, id := range []string{imported.ID, note.ID} {
-			history, err := notebook.Revisions(t.Context(), viewer, id)
-			for _, revision := range must(t, history, err) {
+			for _, revision := range historyOf(t, notebook, viewer, id) {
 				got = append(got, revision.Author)
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
 )
 
 // ReleaseFreeSpace gives the space of deleted content back to the disk. Without it, the database keeps that space
@@ -37,4 +38,13 @@ func (s *Store) ReleaseFreeSpace(ctx context.Context) error {
 		return fmt.Errorf("release free space: %w", err)
 	}
 	return nil
+}
+
+// FreeSpace returns how many bytes this program can still write to the disk that has the database.
+func (s *Store) FreeSpace() (uint64, error) {
+	free, err := freeSpaceAt(filepath.Dir(s.path))
+	if err != nil {
+		return 0, fmt.Errorf("find out how much space is free: %w", err)
+	}
+	return free, nil
 }

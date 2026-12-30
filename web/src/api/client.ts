@@ -24,6 +24,7 @@ import type {
   Status,
   TagCount,
   Token,
+  TrashedSummary,
 } from "./documents";
 import { loginGate } from "./loginGate";
 import { rawFields } from "./rawJson";
@@ -181,7 +182,7 @@ export const api = {
   kinds: () => ask<Page<KindCount>>("GET", "/api/v1/kinds?limit=200"),
   tags: (offset: number) => ask<Page<TagCount>>("GET", withQuery("/api/v1/tags", { limit: 200, offset })),
   trash: (offset: number, limit: number) =>
-    ask<Page<NoteSummary>>("GET", withQuery("/api/v1/trash", { offset, limit })),
+    ask<Page<TrashedSummary>>("GET", withQuery("/api/v1/trash", { offset, limit })),
   inbox: (offset: number, limit: number) =>
     ask<Page<NoteSummary>>("GET", withQuery("/api/v1/inbox", { offset, limit })),
   /** With the same `id` and text again, it makes nothing new. */
@@ -229,7 +230,8 @@ export const api = {
     try {
       return await ask<Attachment>("GET", `/api/v1/attachments/${encodeURIComponent(hash)}`);
     } catch (error) {
-      if (error instanceof ApiError && error.kind === "not_found") return null;
+      // The content of a file can still come from a device: until then it is missing here.
+      if (error instanceof ApiError && ["not_found", "content_missing"].includes(error.kind)) return null;
       throw error;
     }
   },

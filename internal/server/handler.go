@@ -16,6 +16,7 @@ import (
 	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/turns"
 )
 
 // contentPolicy lets a page use only files of this server, and nothing written inside the page. pagePolicy is for the web pages.
@@ -37,7 +38,7 @@ type answer struct {
 	http.ResponseWriter
 	route  string
 	status int
-	kind   string // Of the error.
+	kind   string // Of the error, also of one that only a part of the answer tells.
 }
 
 func (a *answer) WriteHeader(status int) {
@@ -97,8 +98,8 @@ func (s *Server) refuse(r *http.Request) error {
 		return errNoSuchCall
 	}
 	query, _ := url.QueryUnescape(r.URL.RawQuery)
-	if access.ContainsToken(r.URL.Path) || access.ContainsToken(r.URL.RawQuery) || access.ContainsToken(query) {
-		return failed(exchange.KindUsage, "a token must not be in an address, because addresses are kept in many places. Revoke this one, and send tokens in the header Authorization")
+	if access.ContainsSecret(r.URL.Path) || access.ContainsSecret(r.URL.RawQuery) || access.ContainsSecret(query) {
+		return failed(exchange.KindUsage, "a token or a pairing code must not be in an address, because addresses are kept in many places. Revoke this one, or remove its device, and send tokens in the header Authorization")
 	}
 	if err := s.crossOrigin.Check(r); err != nil {
 		return failed(exchange.KindForbidden, "this change comes from another web site")
@@ -137,6 +138,8 @@ type request struct {
 	query   url.Values
 	route   *route
 	hasTurn bool // It is the one that works on a large note.
+
+	bodyLength int // Of a JSON body, once it is read.
 }
 
 // newMux refuses a route that does not say who may use it.
@@ -144,7 +147,7 @@ func (s *Server) newMux(routes []route) (*http.ServeMux, error) {
 	mux := http.NewServeMux()
 	for position := range routes {
 		route := &routes[position]
-		if route.who <= undecided || route.who > owner {
+		if route.who <= undecided || route.who > device {
 			return nil, fmt.Errorf("the route %s does not say who may use it", route.pattern())
 		}
 		mux.HandleFunc(route.pattern(), func(w http.ResponseWriter, r *http.Request) {
@@ -172,11 +175,8 @@ func (s *Server) follow(a *answer, r *http.Request, route *route) {
 
 func (q *request) follow() (err error) {
 	if q.route.who != anyone {
-		if q.visitor, err = q.server.identify(q.Request); err != nil {
+		if err = q.admit(); err != nil {
 			return err
-		}
-		if q.visitor.level < q.route.who {
-			return failed(exchange.KindForbidden, "this token has %s access, which does not allow that", q.visitor.token.Access)
 		}
 	}
 	if !q.route.isPage {
@@ -190,7 +190,58 @@ func (q *request) follow() (err error) {
 		}
 		q.bodyIsRead()
 	}
+	done, err := q.takePlace()
+	if err != nil {
+		return err
+	}
+	defer done()
 	return q.route.run(q)
+}
+
+// admit finds out who the visitor is, and refuses one who may not use this route.
+func (q *request) admit() (err error) {
+	if q.visitor, err = q.server.identify(q.Request); err != nil {
+		return err
+	}
+	switch {
+	case q.visitor.level.mayUse(q.route.who):
+		return nil
+	case q.route.who == device:
+		return failed(exchange.KindForbidden, "only a paired device can use the calls for sync")
+	case q.visitor.level == device:
+		return failed(exchange.KindForbidden, "the token of a device only opens the calls for sync")
+	default:
+		return failed(exchange.KindForbidden, "this token has %s access, which does not allow that", q.visitor.token.Access)
+	}
+}
+
+// takePlace waits until few enough requests of the same token are at work. The owner does not wait.
+func (q *request) takePlace() (done func(), err error) {
+	name, limits := q.visitor.turnName(), q.server.limits
+	if name == "" {
+		return func() {}, nil
+	}
+	places, patience := q.server.agentCalls, limits.turn
+	switch {
+	case q.visitor.level == device && q.route.movesFile:
+		places, patience = q.server.deviceFiles, limits.fileTurn
+	case q.visitor.level == device:
+		places = q.server.deviceCalls
+	case q.route.isLong:
+		places, patience = q.server.agentFiles, limits.fileTurn
+	}
+	// First without waiting: then the token need not be looked up twice.
+	if done, err = places.Of(name).Take(q.Context(), 0); !errors.Is(err, turns.ErrBusy) {
+		return done, err
+	}
+	if done, err = places.Of(name).Take(q.Context(), patience); err != nil {
+		return nil, err
+	}
+	if err = q.admit(); err != nil { // The token can have been revoked meanwhile, or the device removed.
+		done()
+		return nil, err
+	}
+	return done, nil
 }
 
 // bodyIsRead ends the time limit for the body. Otherwise it would stop the work of a long request.
@@ -203,10 +254,10 @@ func readQuery(text string, allowed []string) (url.Values, error) {
 	}
 	for name, values := range query {
 		if !slices.Contains(allowed, name) {
-			return nil, failed(exchange.KindUsage, "this call does not take the parameter %q", name)
+			return nil, failed(exchange.KindUsage, "this call does not take the parameter %q", notes.Shorten(name))
 		}
 		if len(values) > 1 {
-			return nil, failed(exchange.KindUsage, "the parameter %q is given twice", name)
+			return nil, failed(exchange.KindUsage, "the parameter %q is given twice", notes.Shorten(name))
 		}
 	}
 	return query, nil
@@ -222,36 +273,45 @@ func (s *Server) send(a *answer, status int, document any) {
 		}
 		text = encoded(made)
 	}
-	s.sendText(a, status, "application/json", string(text))
+	s.sendText(a, status, jsonType, string(text))
 }
+
+const jsonType = "application/json"
 
 // encoded is a document that is JSON already.
 type encoded string
 
+func setTextHeaders(header http.Header, mediaType string, length int) {
+	header.Set("Content-Type", mediaType)
+	header.Set("Content-Length", fmt.Sprint(length))
+}
+
 func (s *Server) sendText(a *answer, status int, mediaType, text string) {
-	a.Header().Set("Content-Type", mediaType)
-	a.Header().Set("Content-Length", fmt.Sprint(len(text)))
+	setTextHeaders(a.Header(), mediaType, len(text))
 	http.NewResponseController(a).SetWriteDeadline(time.Now().Add(s.limits.send))
 	a.WriteHeader(status)
 	a.Write([]byte(text)) // If the visitor has gone, nobody is left to tell.
 }
+
+// brokenMessage is for everyone but the owner.
+const brokenMessage = "something is wrong with the server or its database. Its owner can find out more with `knoten check`"
 
 // fail answers with an error, unless a part of the answer is already on its way.
 func (s *Server) fail(a *answer, r *http.Request, visitor visitor, err error) {
 	kind := exchange.KindOf(err)
 	message := err.Error()
 	switch {
-	case errors.Is(err, errBusy):
-		kind = kindNamed(exchange.KindInUse)
+	case errors.Is(err, turns.ErrBusy):
+		message = turns.ErrBusy.Error()
 	case r.Context().Err() != nil && (kind.Name == exchange.KindSystem || kind.Name == exchange.KindInUse):
 		kind, message = kindNamed(exchange.KindStopped), "the request was stopped, or took too long. A change may have been saved: look before you repeat it"
 	case kind.Name == exchange.KindUnauthorized && errors.Is(err, access.ErrDenied):
 		message = "not accepted"
 	case errors.Is(err, store.ErrLocked): // Said without the words of SQLite.
 		message = store.ErrLocked.Error()
-	case errors.Is(err, notes.ErrTooSlow): // The same words for everyone.
+	case errors.Is(err, notes.ErrTooSlow), kind.Name == exchange.KindDiskFull: // The same words for everyone.
 	case kind.Status >= http.StatusInternalServerError && !visitor.isOwner():
-		message = "something is wrong with the server or its database. Its owner can find out more with `knoten check`"
+		message = brokenMessage
 	}
 	a.kind = kind.Name
 	if a.status != 0 {

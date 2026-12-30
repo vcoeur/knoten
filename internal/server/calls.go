@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"slices"
 	"strconv"
@@ -14,36 +15,85 @@ import (
 
 const maxPageSize = 200
 
-// oneAtATime does the work alone if it is about a large note, because each one needs much memory.
+// oneAtATime does the work alone if it is about a large note, because each one needs much memory. Whoever had to wait is admitted again.
 func (q *request) oneAtATime(size int64, work func() error) error {
 	if size <= q.server.limits.largeNote || q.hasTurn {
 		return work()
 	}
-	done, err := q.server.largeNotes.take(q.Context(), q.server.limits.turn)
+	done, err := q.server.largeNotes.Take(q.Context(), q.visitor.turnName(), q.server.limits.turn)
 	if err != nil {
 		return err
 	}
+	defer done()
+	if q.route.who != anyone {
+		if err := q.admit(); err != nil { // The token can have been revoked while the request waited, or the device removed.
+			return err
+		}
+	}
 	q.hasTurn = true
-	defer func() {
-		q.hasTurn = false
-		done()
-	}()
+	defer func() { q.hasTurn = false }()
 	return work()
 }
 
-// inTurn is for calls that follow links or read many notes. The turn ends before the answer is sent, however slowly it is read.
+const (
+	// mostValues is for a JSON body that holds a note. Properties of 1 MB can have 700,000.
+	mostValues = 750_000
+	// mostSyncValues is lower, because the largest values are revisions. 4 MB of them have fewer than 300,000, see SharedRevision.size.
+	mostSyncValues = 400_000
+	// sizeOfValue is about how many bytes of memory a value in a JSON body needs, however short it is.
+	sizeOfValue = 100
+)
+
+// receiveObject reads the JSON body of a request. All such bodies come this way, and none is read before its shape is checked. weight is
+// about how much memory the body needs. parse needs several times that, so it belongs in oneAtATime. It works once.
+//
+// The most memory that a body of B bytes needs at one moment: B for itself, 3 B for the copy that the JSON reader makes and enlarges, B for
+// all texts that come out, and 600 bytes for each value, which is a whole revision at worst. With 68 MB and 400,000 values that is about
+// 600 MB, and what Go has not cleared away yet comes on top. After parse, only what came out is left. What an answer or a message
+// repeats is short, because CheckShape refuses every other long text.
+func receiveObject[Body any](q *request, limit bodySize) (weight int64, parse func() (Body, error), err error) {
+	text, err := q.readBody(q.server.limits.of(limit))
+	if err != nil {
+		return 0, nil, err
+	}
+	most := mostValues
+	if q.route.who == device {
+		most = mostSyncValues
+	}
+	count, err := exchange.CheckShape[Body](text, most)
+	if err != nil {
+		return 0, nil, err
+	}
+	return int64(max(len(text), count*sizeOfValue)), func() (Body, error) {
+		body, err := exchange.Parse[Body](text)
+		text = nil // The work that follows needs the memory.
+		if err != nil {
+			err = failed(exchange.KindInvalid, "the body cannot be read: %w", err)
+		}
+		return body, err
+	}, nil
+}
+
+// inTurn is for calls that read more than one note or revision. The turn ends before the answer is sent, however slowly it is read.
 func inTurn(call func(*request) (any, error)) func(*request) (any, error) {
 	return func(q *request) (any, error) {
-		searches := q.server.agentSearches
-		if q.visitor.isOwner() {
-			searches = q.server.ownSearches
-		}
-		done, err := searches.take(q.Context(), q.server.limits.turn)
+		done, err := q.server.searches.Take(q.Context(), q.visitor.turnName(), q.server.limits.turn)
 		if err != nil {
 			return nil, err
 		}
 		defer done()
-		return call(q)
+		if q.visitor.isOwner() {
+			return call(q)
+		}
+		ctx, cancel := context.WithTimeoutCause(q.Context(), q.server.limits.agentSearch, notes.ErrTooSlow)
+		defer cancel()
+		limited := *q
+		limited.Request = q.WithContext(ctx)
+		document, err := call(&limited)
+		if err != nil && context.Cause(ctx) == notes.ErrTooSlow {
+			err = notes.ErrTooSlow
+		}
+		return document, err
 	}
 }
 
@@ -73,7 +123,7 @@ func (q *request) page() (page notes.Page, err error) {
 	return page, err
 }
 
-// pageOf describes a part of a complete list.
+// pageOf describes a part of a complete list. It is only for lists that cannot fill the memory.
 func pageOf[From, To any](q *request, items []From, err error, describe func(From) To) (any, error) {
 	if err != nil {
 		return nil, err
@@ -122,7 +172,7 @@ func listNotes(q *request) (any, error) {
 		if len(q.query) > 1 {
 			return nil, failed(exchange.KindUsage, "title finds one note, so it cannot be used with other parameters")
 		}
-		return inTurn(findByTitle)(q)
+		return findByTitle(q)
 	}
 	page, err := q.page()
 	if err != nil {
@@ -247,6 +297,10 @@ type appendRequest struct {
 	Body *string `json:"body"`
 }
 
+func (appendRequest) LongFields() exchange.LongFields {
+	return exchange.LongFields{Level: 1, Most: map[string]int{"body": notes.MaxBodySize}}
+}
+
 func appendToNote(q *request, body appendRequest) (any, error) {
 	if body.Body == nil {
 		return nil, failed(exchange.KindUsage, `"body" is needed: the text to add`)
@@ -325,8 +379,12 @@ func listLinks(q *request) (any, error) {
 }
 
 func listBacklinks(q *request) (any, error) {
-	sources, err := q.notes().Backlinks(q.Context(), q.visitor.viewer, q.id())
-	return pageOf(q, sources, err, exchange.NewSummary)
+	page, err := q.page()
+	if err != nil {
+		return nil, err
+	}
+	sources, err := q.notes().Backlinks(q.Context(), q.visitor.viewer, q.id(), page)
+	return exchange.NewPage(sources.Notes, sources.Total), err
 }
 
 func showGraph(q *request) (any, error) {
@@ -346,8 +404,12 @@ func showGraph(q *request) (any, error) {
 }
 
 func listRevisions(q *request) (any, error) {
-	revisions, err := q.notes().Revisions(q.Context(), q.visitor.viewer, q.id())
-	return pageOf(q, revisions, err, exchange.NewRevisionSummary)
+	page, err := q.page()
+	if err != nil {
+		return nil, err
+	}
+	found, err := q.notes().Revisions(q.Context(), q.visitor.viewer, q.id(), page)
+	return exchange.NewHistory(found), err
 }
 
 func readRevision(q *request) (document any, err error) {
@@ -377,18 +439,30 @@ func search(q *request) (any, error) {
 }
 
 func listTags(q *request) (any, error) {
-	tags, err := q.notes().Tags(q.Context(), q.visitor.viewer)
-	return pageOf(q, tags, err, exchange.NewTagCount)
+	page, err := q.page()
+	if err != nil {
+		return nil, err
+	}
+	tags, err := q.notes().Tags(q.Context(), q.visitor.viewer, page)
+	return exchange.PageOf(tags, exchange.NewTagCount), err
 }
 
 func listKinds(q *request) (any, error) {
-	kinds, err := q.notes().Kinds(q.Context(), q.visitor.viewer)
-	return pageOf(q, kinds, err, exchange.NewKindCount)
+	page, err := q.page()
+	if err != nil {
+		return nil, err
+	}
+	kinds, err := q.notes().Kinds(q.Context(), q.visitor.viewer, page)
+	return exchange.PageOf(kinds, exchange.NewKindCount), err
 }
 
 func listUnresolved(q *request) (any, error) {
-	links, err := q.notes().UnresolvedLinks(q.Context(), q.visitor.viewer)
-	return pageOf(q, links, err, exchange.NewUnresolvedLink)
+	page, err := q.page()
+	if err != nil {
+		return nil, err
+	}
+	links, err := q.notes().UnresolvedLinks(q.Context(), q.visitor.viewer, page)
+	return exchange.PageOf(links, exchange.NewUnresolvedLink), err
 }
 
 func listDuplicates(q *request) (any, error) {
@@ -402,7 +476,7 @@ func listTrash(q *request) (any, error) {
 		return nil, err
 	}
 	found, err := q.notes().Trash(q.Context(), q.visitor.viewer, page)
-	return exchange.NewPage(found.Notes, found.Total), err
+	return exchange.NewTrash(found), err
 }
 
 func listInbox(q *request) (any, error) {
@@ -417,6 +491,10 @@ func listInbox(q *request) (any, error) {
 type inboxRequest struct {
 	Text string  `json:"text"`
 	ID   *string `json:"id"`
+}
+
+func (inboxRequest) LongFields() exchange.LongFields {
+	return exchange.LongFields{Level: 1, Most: map[string]int{"text": notes.MaxBodySize}}
 }
 
 func addToInbox(q *request, body inboxRequest) (any, error) {
@@ -442,7 +520,7 @@ func showStatus(q *request) (any, error) {
 }
 
 func checkNotes(q *request) (any, error) {
-	done, err := q.server.checkingNotes.take(q.Context(), 0)
+	done, err := q.server.checkingNotes.Take(q.Context(), 0)
 	if err != nil {
 		return nil, err
 	}

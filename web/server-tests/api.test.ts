@@ -91,7 +91,7 @@ describe.each([
     await recorded("RevisionDocument", api.revision(revision));
     const reverted = await recorded("SavedNote", api.revert(id, revision, changed.revision));
     const deleted = await recorded("SavedNote", api.remove(id, reverted.revision));
-    await recorded("Page<NoteSummary>", api.trash(0, 10));
+    await recorded("Page<TrashedSummary>", api.trash(0, 10));
     const restored = await recorded("SavedNote", api.restore(id, { from: deleted.revision, title: "Old tree" }));
     await api.remove(id, restored.revision);
     await recorded("PurgedNote", api.purge(id));

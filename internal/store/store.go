@@ -19,8 +19,8 @@ import (
 	"github.com/ncruces/go-sqlite3"
 )
 
-// Errors returned by Open. They leave every file as it was, with one exception: if the newer version number is
-// still in the WAL, finding it moves the content of the WAL into the database. Nothing is lost.
+// Errors returned by Open, besides ErrDamaged. They leave every file as it was, with one exception: if the newer version
+// number is still in the WAL, finding it moves the content of the WAL into the database. Nothing is lost.
 var (
 	// ErrMissing means that there is no file at the given path.
 	ErrMissing = errors.New("the database does not exist")
@@ -125,7 +125,7 @@ func (s *Store) Write(ctx context.Context, change func(*sql.Tx) error) error {
 		defer func() { <-s.writing }()
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(busyTimeout):
+	case <-time.After(ownWritesTimeout):
 		return ErrLocked
 	}
 	return inTransaction(ctx, s.database, nil, func(transaction *sql.Tx) error {
@@ -189,10 +189,13 @@ func checkBeforeOpening(path string, key Key) error {
 		return err
 	})
 	if errors.Is(err, sqlite3.NOTADB) {
-		if encrypted {
-			return ErrWrongKey
+		if !encrypted {
+			return ErrNotKnoten
 		}
-		return ErrNotKnoten
+		return adviseIfLogRemains(path, ErrWrongKey)
+	}
+	if errors.Is(err, ErrDamaged) {
+		return adviseIfLogRemains(path, err)
 	}
 	if err != nil {
 		return fmt.Errorf("check the database: %w", err)
@@ -201,6 +204,20 @@ func checkBeforeOpening(path string, key Key) error {
 		return ErrNotKnoten
 	}
 	return checkVersion(identity.schemaVersion, len(migrations))
+}
+
+// adviseIfLogRemains adds what to do if there is a WAL. A power cut while SQLite moves it into the file can leave the first page
+// half written, and the WAL then still has that page and the newest notes.
+func adviseIfLogRemains(path string, err error) error {
+	if log, statErr := os.Stat(path + "-wal"); statErr != nil || log.Size() == 0 {
+		return err
+	}
+	subject := "The"
+	if errors.Is(err, ErrWrongKey) {
+		subject = "If the key is right, the"
+	}
+	return fmt.Errorf("%w. %s first page is damaged, but the notes may be complete: keep this file and its -wal file, and "+
+		"restore a backup or ask for help", err, subject)
 }
 
 // IsEncrypted tells whether a database needs a key. It only reads the start of the file, so any file without the header of
@@ -213,7 +230,6 @@ func IsEncrypted(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	const pageSize = 4096
 	if !info.Mode().IsRegular() || info.Size() < pageSize {
 		return false, ErrNotKnoten
 	}
@@ -222,7 +238,6 @@ func IsEncrypted(path string) (bool, error) {
 		return false, err
 	}
 	defer file.Close()
-	const plainHeader = "SQLite format 3\x00"
 	header := make([]byte, len(plainHeader))
 	if _, err := io.ReadFull(file, header); err != nil {
 		return false, err

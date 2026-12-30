@@ -1,10 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"io"
 	"mime"
 	"net/http"
-	"strings"
+	"time"
 
 	"github.com/vcoeur/knoten/internal/exchange"
 )
@@ -17,6 +18,7 @@ type route struct {
 	takesBody    bool
 	isLong       bool // It may work for much longer than others.
 	isPage       bool // A browser opens it. What follows ? in its address is for the script of the page.
+	movesFile    bool // It moves the content of a file for a device.
 	run          func(*request) error
 }
 
@@ -46,12 +48,14 @@ var routes = []route{
 	{method: get, path: "/login", who: anyone, query: []string{"code"}, run: logInByLink},
 	withBody(post, "/api/v1/login", anyone, small, logInByPassword),
 
+	withBody(post, "/api/v1/pair", anyone, small, pairDevice),
+
 	{method: get, path: "/api/v1/me", who: reader, run: reply(tellCaller)},
 	{method: get, path: "/api/v1/limits", who: reader, run: reply(tellLimits)},
 
-	{method: get, path: "/api/v1/notes", who: reader, query: append([]string{"title", "kind", "tag"}, pageParameters...), run: reply(listNotes)},
+	{method: get, path: "/api/v1/notes", who: reader, query: append([]string{"title", "kind", "tag"}, pageParameters...), run: reply(inTurn(listNotes))},
 	withBody(post, "/api/v1/notes", appender, large, createNote),
-	{method: get, path: "/api/v1/resolve", who: reader, query: []string{"title"}, run: reply(resolveTitle)},
+	{method: get, path: "/api/v1/resolve", who: reader, query: []string{"title"}, run: reply(inTurn(resolveTitle))},
 	{method: get, path: "/api/v1/notes/{id}", who: reader, run: reply(readNote)},
 	withBody(patch, "/api/v1/notes/{id}", writer, large, editNote),
 	{method: remove, path: "/api/v1/notes/{id}", who: writer, query: []string{"from"}, run: reply(deleteNote)},
@@ -64,17 +68,17 @@ var routes = []route{
 	{method: get, path: "/api/v1/notes/{id}/links", who: reader, query: pageParameters, run: reply(inTurn(listLinks))},
 	{method: get, path: "/api/v1/notes/{id}/backlinks", who: reader, query: pageParameters, run: reply(inTurn(listBacklinks))},
 	{method: get, path: "/api/v1/notes/{id}/graph", who: reader, query: []string{"depth", "direction"}, run: reply(inTurn(showGraph))},
-	{method: get, path: "/api/v1/notes/{id}/revisions", who: reader, query: pageParameters, run: reply(listRevisions)},
+	{method: get, path: "/api/v1/notes/{id}/revisions", who: reader, query: pageParameters, run: reply(inTurn(listRevisions))},
 	{method: get, path: "/api/v1/revisions/{revision}", who: reader, run: reply(readRevision)},
 
 	{method: get, path: "/api/v1/search", who: reader, query: append([]string{"q", "kind", "tag"}, pageParameters...), run: reply(inTurn(search))},
 	{method: get, path: "/api/v1/tags", who: reader, query: pageParameters, run: reply(inTurn(listTags))},
-	{method: get, path: "/api/v1/kinds", who: reader, query: pageParameters, run: reply(listKinds)},
+	{method: get, path: "/api/v1/kinds", who: reader, query: pageParameters, run: reply(inTurn(listKinds))},
 	{method: get, path: "/api/v1/unresolved", who: reader, query: pageParameters, run: reply(inTurn(listUnresolved))},
 	{method: get, path: "/api/v1/duplicates", who: reader, query: pageParameters, run: reply(inTurn(listDuplicates))},
-	{method: get, path: "/api/v1/trash", who: reader, query: pageParameters, run: reply(listTrash)},
+	{method: get, path: "/api/v1/trash", who: reader, query: pageParameters, run: reply(inTurn(listTrash))},
 
-	{method: get, path: "/api/v1/inbox", who: reader, query: pageParameters, run: reply(listInbox)},
+	{method: get, path: "/api/v1/inbox", who: reader, query: pageParameters, run: reply(inTurn(listInbox))},
 	withBody(post, "/api/v1/inbox", appender, large, addToInbox),
 
 	{method: post, path: "/api/v1/attachments", who: appender, takesBody: true, isLong: true, run: reply(upload)},
@@ -88,8 +92,19 @@ var routes = []route{
 	{method: get, path: "/api/v1/tokens", who: owner, query: pageParameters, run: reply(listTokens)},
 	withBody(post, "/api/v1/tokens", owner, small, createToken),
 	withBody(post, "/api/v1/tokens/revoke", owner, small, revokeToken),
+	{method: get, path: "/api/v1/devices", who: owner, query: pageParameters, run: reply(listDevices)},
+	withBody(post, "/api/v1/devices/code", owner, small, makePairingCode),
+	{method: remove, path: "/api/v1/devices/{device}", who: owner, run: reply(removeDevice)},
 	{method: get, path: "/api/v1/status", who: owner, run: reply(showStatus)},
 	{method: get, path: "/api/v1/check", who: owner, isLong: true, run: reply(checkNotes)},
+
+	{method: get, path: "/api/v1/sync", who: device, run: reply(describeSync)},
+	{method: get, path: "/api/v1/sync/changes", who: device, query: []string{"after", "proof", "limit"}, run: reply(listChanges)},
+	withRevisions("/api/v1/sync/read", medium, readRevisions),
+	withRevisions("/api/v1/sync/push", huge, pushNotes),
+	withBody(post, "/api/v1/sync/files/missing", device, medium, listMissingFiles),
+	{method: post, path: "/api/v1/sync/files", who: device, takesBody: true, isLong: true, movesFile: true, run: reply(receiveFile)},
+	{method: get, path: "/api/v1/sync/files/{hash}", who: device, isLong: true, movesFile: true, run: sendFile},
 }
 
 // page returns the route of a page. The page itself holds nothing secret: its script asks for the notes, and for the login.
@@ -109,30 +124,37 @@ func reply(call func(*request) (any, error)) func(*request) error {
 	}
 }
 
-type bodySize bool
+type bodySize int
 
 const (
-	small bodySize = false
-	large bodySize = true // It can hold a note.
+	small  bodySize = iota
+	medium          // It can name many notes.
+	large           // It can hold a note.
+	huge            // It can hold every note, however its text is escaped.
 )
+
+func (l limits) of(size bodySize) int64 {
+	return [...]int64{small: l.smallJSONSize, medium: l.mediumJSONSize, large: l.jsonSize, huge: l.hugeJSONSize}[size]
+}
 
 // withBody returns a route that takes a JSON object. An empty body is an empty object.
 func withBody[Body any](method, path string, who level, size bodySize, call func(*request, Body) (any, error)) route {
 	return route{method: method, path: path, who: who, takesBody: true, run: reply(func(q *request) (any, error) {
-		limit := q.server.limits.smallJSONSize
-		if size == large {
-			limit = q.server.limits.jsonSize
-		}
-		text, err := q.readBody(limit)
+		weight, parse, err := receiveObject[Body](q, size)
 		if err != nil {
 			return nil, err
 		}
+		if q.route.who != anyone && q.ContentLength != 0 { // The session, the token or the device can have ended while the body came.
+			if err := q.admit(); err != nil {
+				return nil, err
+			}
+		}
 		var document any
 		// Reading and saving a large note takes several times its size in memory.
-		err = q.oneAtATime(int64(len(text)), func() error {
-			body, err := exchange.Parse[Body](text)
+		err = q.oneAtATime(weight, func() error {
+			body, err := parse()
 			if err != nil {
-				return failed(exchange.KindInvalid, "the body cannot be read: %w", err)
+				return err
 			}
 			document, err = call(q, body)
 			return err
@@ -153,13 +175,26 @@ func (q *request) readBody(limit int64) ([]byte, error) {
 	if q.ContentLength > limit {
 		return nil, tooLarge(limit)
 	}
-	q.limitReading(q.server.limits.json)
-	text, err := io.ReadAll(http.MaxBytesReader(q.answer, q.Body, limit))
+	source := http.MaxBytesReader(q.answer, q.Body, limit)
+	if q.route.isLong {
+		source = &uploadReader{request: q, end: time.Now().Add(q.server.limits.transfer), source: source}
+	} else {
+		q.limitReading(q.server.limits.json)
+	}
+	var text []byte
+	var err error
+	if q.ContentLength > 0 { // Without the copies that a growing buffer leaves behind.
+		text = make([]byte, q.ContentLength)
+		_, err = io.ReadFull(source, text)
+	} else {
+		text, err = io.ReadAll(source)
+	}
 	if err != nil {
 		return nil, bodyFailure(err)
 	}
 	q.bodyIsRead()
-	if strings.TrimSpace(string(text)) == "" {
+	q.bodyLength = len(text)
+	if len(bytes.TrimSpace(text)) == 0 {
 		return []byte("{}"), nil
 	}
 	return text, nil

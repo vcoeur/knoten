@@ -76,7 +76,7 @@ func (s *session) create(first revision) (Note, error) {
 	if err := s.checkNewAttachments(first.Content, first.noteID); err != nil {
 		return Note{}, err
 	}
-	return s.save(first)
+	return s.save(first, nil)
 }
 
 // Imported is a note that comes from somewhere else.
@@ -258,7 +258,7 @@ func (n *Notebook) Revert(ctx context.Context, viewer Viewer, id, startedFrom, r
 			return state{}, err
 		}
 		if earlier.noteID != id {
-			return state{}, fmt.Errorf("revision %s of note %s: %w", revisionID, id, ErrNotFound)
+			return state{}, fmt.Errorf("revision %s of note %s: %w", Shorten(revisionID), Shorten(id), ErrNotFound)
 		}
 		next := current.state()
 		next.Content = earlier.Content
@@ -276,6 +276,13 @@ func (n *Notebook) Purge(ctx context.Context, viewer Viewer, id, startedFrom str
 			return err
 		}
 		if err := requireInTrash(current, startedFrom); err != nil {
+			return err
+		}
+		if err := s.execute(`DELETE FROM waiting_revisions WHERE note_id = ?`, id); err != nil { // They hold the purged text too.
+			return err
+		}
+		// A device that heard from this database after the purge must notice if it is put back to a backup from before.
+		if _, err := s.drawChange(); err != nil {
 			return err
 		}
 		return s.execute(`DELETE FROM notes WHERE number = ?`, number) // The other tables follow. Search has no trash.
@@ -393,7 +400,11 @@ func (s *session) replace(current Note, next state, revisionID *string) (Note, e
 		created: max(s.now, current.Updated.UnixMilli()), // The clock may have been set back.
 		author:  s.viewer.author(), state: next}
 	replaceIfGiven(&added.id, revisionID)
-	return s.save(added)
+	saved, err := s.save(added, nil)
+	if err != nil || !next.hidden || previous.hidden {
+		return saved, err
+	}
+	return saved, s.hideConflictNotes(saved.ID, true)
 }
 
 // checkTitleFree looks only at the notes that the viewer may see. The database itself allows equal titles.
@@ -411,65 +422,59 @@ func (s *session) checkTitleFree(title, id string) error {
 }
 
 // save writes the next revision of a note, makes the note match it, and updates what is derived from the note. It gives the
-// revision an id, unless it has one. A note with the id of this one is replaced.
-func (s *session) save(added revision) (Note, error) {
+// revision an id, unless it has one. A note with the id of this one is replaced. aliasesSince is as for indexSaved.
+func (s *session) save(added revision, aliasesSince map[string]int64) (Note, error) {
 	if added.id == "" {
 		added.id = rand.Text()
 	}
-	aliases, err := json.Marshal(added.Aliases)
+	if err := s.storeNote(added); err != nil {
+		return Note{}, err
+	}
+	sequence, err := s.storeRevision(added)
 	if err != nil {
 		return Note{}, err
 	}
-	var deletedAt sql.NullInt64
-	if added.deleted {
-		deletedAt = sql.NullInt64{Int64: added.created, Valid: true}
-	}
-	err = s.execute(`INSERT INTO notes (id, revision_id, hidden, created_at, updated_at, deleted_at,
-			title, title_key, kind, aliases, properties, body)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-		ON CONFLICT (id) DO UPDATE SET revision_id = ?2, hidden = ?3, updated_at = ?5, deleted_at = ?6,
-			title = ?7, title_key = ?8, kind = ?9, aliases = ?10, properties = ?11, body = ?12`,
-		added.noteID, added.id, added.hidden, added.noteCreated, added.created, deletedAt,
-		added.Title, titleKey(added.Title), added.Kind, string(aliases), added.Properties.String(), added.Body)
-	if err != nil {
-		return Note{}, fmt.Errorf("save the note: %w", err)
-	}
-	err = s.queryRow(`INSERT INTO revisions (id, note_id, parent_id, parent_withheld, created_at, note_created_at, author, unsent, hash,
-			hidden, deleted, title, kind, aliases, properties, body)
-		VALUES (?, ?, nullif(?, ''), 0, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING sequence`,
-		added.id, added.noteID, added.parentID, added.created, added.noteCreated, added.author, added.hash(),
-		added.hidden, added.deleted, added.Title, added.Kind, string(aliases), added.Properties.String(), added.Body).Scan(&added.sequence)
-	if err != nil {
-		return Note{}, fmt.Errorf("save the revision: %w", err)
-	}
-	saved, number, err := s.load(added.noteID)
-	if err != nil {
-		return Note{}, err
-	}
-	if err := s.indexRevision(added.sequence, s.readingOf(added.Content).attachments); err != nil {
+	if err := s.indexRevision(sequence, s.readingOf(added.Content).attachments); err != nil {
 		return Note{}, fmt.Errorf("index the revision: %w", err)
 	}
-	if err := s.indexNote(number, saved); err != nil {
+	return s.indexSaved(added.noteID, added.parentID == "", aliasesSince)
+}
+
+// indexSaved updates what is derived from a note that was just stored. aliasesSince tells since when it has its aliases. It can only
+// be nil if one revision was added that continues from the one before.
+func (s *session) indexSaved(id string, isNew bool, aliasesSince map[string]int64) (Note, error) {
+	saved, number, err := s.load(id)
+	if err != nil {
+		return Note{}, err
+	}
+	if aliasesSince == nil {
+		before, err := s.loadAliasesSince(number)
+		if err != nil {
+			return Note{}, err
+		}
+		aliasesSince = followAliases(before, saved.Aliases, saved.Updated.UnixMilli())
+	}
+	if err := s.storeDerived(number, s.derive(saved, aliasesSince)); err != nil {
 		return Note{}, fmt.Errorf("index the note: %w", err)
 	}
-	if added.parentID == "" {
+	if isNew {
 		return saved, s.markDerived(number)
 	}
 	// A save does not compute what belongs to older revisions. If that is outdated, the whole note is left to a rebuild.
 	return saved, s.execute(`DELETE FROM derived_versions WHERE note = ? AND version <> ?`, number, s.version)
 }
 
-// Only the exact form that this package makes: an id that is corrected could not be found again by who sent it.
-var (
-	ownNoteID     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-	ownRevisionID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
-)
+// ownNoteID is only the exact form that newNoteID makes: an id that is corrected could not be found again by who sent it.
+var ownNoteID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
-// requireNewRevisionID refuses an id from outside that a revision of any note has, also of a hidden one, or that this package would
-// not make.
+// requireNewRevisionID refuses an id from outside that a revision of any note has, also of a hidden one, or that the other places of
+// sync would refuse.
 func (s *session) requireNewRevisionID(id string) error {
-	if !ownRevisionID.MatchString(id) {
+	if !revisionIDPattern.MatchString(id) {
 		return fmt.Errorf("%w: a revision has 26 of the characters A-Z and 2-7", ErrBadID)
+	}
+	if strings.HasPrefix(id, hidingPrefix) {
+		return fmt.Errorf("%w: only revisions that knoten makes by itself start with %s", ErrBadID, hidingPrefix)
 	}
 	var isUsed bool
 	if err := s.queryRow(`SELECT EXISTS (SELECT 1 FROM revisions WHERE id = ?)`, id).Scan(&isUsed); err != nil {
@@ -479,6 +484,49 @@ func (s *session) requireNewRevisionID(id string) error {
 		return fmt.Errorf("%w: another revision has it", ErrBadID)
 	}
 	return nil
+}
+
+// storeNote makes a note equal to its new current revision, which must be stored in the same transaction, and gives the change
+// a number.
+func (s *session) storeNote(current revision) error {
+	aliases, err := json.Marshal(current.Aliases)
+	if err != nil {
+		return err
+	}
+	var deletedAt sql.NullInt64
+	if current.deleted {
+		deletedAt = sql.NullInt64{Int64: current.created, Valid: true}
+	}
+	var number int64
+	err = s.queryRow(`INSERT INTO notes (id, revision_id, hidden, created_at, updated_at, deleted_at,
+			title, title_key, kind, aliases, properties, body)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+		ON CONFLICT (id) DO UPDATE SET revision_id = ?2, hidden = ?3, created_at = ?4, updated_at = ?5, deleted_at = ?6,
+			title = ?7, title_key = ?8, kind = ?9, aliases = ?10, properties = ?11, body = ?12
+		RETURNING number`,
+		current.noteID, current.id, current.hidden, current.noteCreated, current.created, deletedAt,
+		current.Title, titleKey(current.Title), current.Kind, string(aliases), current.Properties.String(), current.Body).Scan(&number)
+	if err != nil {
+		return fmt.Errorf("save the note: %w", err)
+	}
+	return s.numberChange(number)
+}
+
+// storeRevision adds a revision whose parents are stored already, so that the sequence of a parent is always the lower one.
+func (s *session) storeRevision(added revision) (sequence int64, err error) {
+	aliases, err := json.Marshal(added.Aliases)
+	if err != nil {
+		return 0, err
+	}
+	err = s.queryRow(`INSERT INTO revisions (id, note_id, parent_id, second_parent_id, parent_withheld, created_at, note_created_at, author, hash,
+			hidden, deleted, title, kind, aliases, properties, body, unsent)
+		VALUES (?, ?, nullif(?, ''), nullif(?, ''), 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING sequence`,
+		added.id, added.noteID, added.parentID, added.secondParentID, added.created, added.noteCreated, added.author, added.hash(),
+		added.hidden, added.deleted, added.Title, added.Kind, string(aliases), added.Properties.String(), added.Body).Scan(&sequence)
+	if err != nil {
+		return 0, fmt.Errorf("save the revision: %w", err)
+	}
+	return sequence, nil
 }
 
 // newNoteID returns a UUID of version 7: the time in milliseconds, then random bits. Nothing may trust that time or depend on it,

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,7 +15,7 @@ import (
 	"github.com/vcoeur/knoten/internal/notes"
 )
 
-// level is what a route needs, and what a visitor has. Each one may do everything that the ones before it may do.
+// level is what a route needs, and what a visitor has. Each one may do everything that the ones before it may do, except for device.
 type level int
 
 const (
@@ -24,7 +25,15 @@ const (
 	appender
 	writer
 	owner
+	device // Only for sync. It includes nothing, and nothing includes it.
 )
+
+func (has level) mayUse(needed level) bool {
+	if has == device || needed == device {
+		return has == needed
+	}
+	return has >= needed
+}
 
 func levelOf(access notes.Access) level {
 	switch access {
@@ -44,9 +53,18 @@ type visitor struct {
 	viewer  notes.Viewer
 	session access.Session // Of the owner.
 	token   access.Token   // Of an agent.
+	device  access.Device
 }
 
 func (v visitor) isOwner() bool { return v.level == owner }
+
+// turnName is for internal/turns: the name of an agent, something that no agent can be called for a device, and empty for the owner.
+func (v visitor) turnName() string {
+	if v.level == device {
+		return "\x00" + v.device.ID
+	}
+	return v.token.Name
+}
 
 // failure is an error of the server itself.
 type failure struct {
@@ -81,7 +99,7 @@ const mostSessionCookies = 10
 // identify finds out who sent a request. A token comes before a cookie: a request with a wrong token is never the owner's.
 func (s *Server) identify(r *http.Request) (visitor, error) {
 	if given := r.Header.Values("Authorization"); len(given) > 0 {
-		return s.identifyAgent(r, given)
+		return s.identifyToken(r, given)
 	}
 	cookies := r.CookiesNamed(s.site.cookieName)
 	for _, cookie := range cookies[:min(len(cookies), mostSessionCookies)] {
@@ -100,20 +118,44 @@ func (s *Server) identify(r *http.Request) (visitor, error) {
 	return visitor{}, failed(exchange.KindUnauthorized, "a login or a token is needed")
 }
 
-func (s *Server) identifyAgent(r *http.Request, given []string) (visitor, error) {
+func (s *Server) identifyToken(r *http.Request, given []string) (visitor, error) {
 	scheme, secret, _ := strings.Cut(given[0], " ")
 	if len(given) > 1 || !strings.EqualFold(scheme, "Bearer") {
 		return visitor{}, failed(exchange.KindUnauthorized, "the header must be `Authorization: Bearer TOKEN`, once")
 	}
-	token, err := s.Access.FindToken(r.Context(), strings.TrimSpace(secret))
-	if errors.Is(err, access.ErrDenied) {
-		return visitor{}, s.countWrongSecret(r, failed(exchange.KindUnauthorized, "this token is not accepted: it is wrong, revoked or has expired"))
+	secret = strings.TrimSpace(secret)
+	find := s.findAgent
+	if access.IsDeviceToken(secret) {
+		find = s.findDevice
 	}
+	found, err := find(r.Context(), secret)
+	if errors.Is(err, access.ErrDenied) {
+		return visitor{}, s.countWrongSecret(r, failed(exchange.KindUnauthorized, "this token is not accepted: it is wrong, revoked or has expired, or its device was removed"))
+	}
+	return found, err
+}
+
+func (s *Server) findAgent(ctx context.Context, secret string) (visitor, error) {
+	token, err := s.Access.FindToken(ctx, secret)
 	if err != nil {
 		return visitor{}, err
 	}
-	s.recordUse(r.Context(), token)
+	if s.Access.NeedsUseRecorded(token.LastUsed) {
+		s.recordUse(ctx, &s.usesOfTokens, token.Name, s.Access.RecordUse)
+	}
 	return visitor{level: levelOf(token.Access), viewer: token.Viewer(), token: token}, nil
+}
+
+// findDevice returns a visitor without a viewer, so that only the calls for sync give a device notes: see viewerForSync.
+func (s *Server) findDevice(ctx context.Context, secret string) (visitor, error) {
+	found, err := s.Access.FindDevice(ctx, secret)
+	if err != nil {
+		return visitor{}, err
+	}
+	if s.Access.NeedsUseRecorded(found.LastUsed) {
+		s.recordUse(ctx, &s.usesOfDevices, found.ID, s.Access.RecordDeviceUse)
+	}
+	return visitor{level: device, device: found}, nil
 }
 
 // countWrongSecret returns the refusal, or that there were too many. The right token always works: nobody can guess one, so it would only

@@ -137,6 +137,7 @@ function WhoChanged({ revision }: { revision: string }) {
   }, [revision]);
   if (author?.startsWith(agentPrefix))
     return <Sentence text={texts.saving.conflict.agent} name={author.slice(agentPrefix.length)} />;
+  if (author === "sync") return texts.saving.conflict.sync;
   return author === "owner" ? texts.saving.conflict.owner : texts.saving.conflict.unknown;
 }
 

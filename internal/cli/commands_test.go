@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/vcoeur/knoten/internal/notes"
 )
 
 // commandCase runs a command in a vault, once for people and once with --json, each time in its own copy of the vault.
@@ -69,6 +73,9 @@ var commandCases = []commandCase{
 	{"token create", fixed("helper", "--access", "append", "--expires", "2099-01-31"), "It is not shown again", map[string]string{"name": "helper", "access": "append", "revoked": "<nil>", "last_used": "<nil>"}},
 	{"token list", fixed(), "helper", map[string]string{"data.0.name": "helper", "total": "1"}},
 	{"token revoke", fixed("helper"), "is revoked", map[string]string{"name": "helper"}},
+	{"device list", fixed(), "There is no device", map[string]string{"total": "0"}},
+	{"device add", fixed("--public-url", "https://notes.example.org/"), "for 10 minutes", map[string]string{}},
+	{"device remove", func(h *home) []string { h.pair("laptop"); return []string{"laptop"} }, "The notes that are on it stay there", map[string]string{"name": "laptop"}},
 	{"password remove", fixed(), "There was no password", map[string]string{"removed": "false"}},
 	{"init", fixed("--database", "another.db"), "Keep a copy of the key", map[string]string{"encrypted": "true", "key_created": "false"}},
 }
@@ -123,5 +130,35 @@ func TestEveryCommandHasAJSONTest(t *testing.T) {
 	slices.Sort(existing)
 	if tested = slices.Compact(tested); !slices.Equal(tested, existing) {
 		t.Errorf("tested: %q\nexisting: %q", tested, existing)
+	}
+}
+
+// The notebook gives a long history in pages, and the command shows all of it.
+func TestAHistoryLongerThanAPage(t *testing.T) {
+	h := newVault(t)
+	id := h.create("Tree")
+	opened := h.openStore()
+	defer opened.Close()
+	notebook, err := notes.New(t.Context(), opened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const total = notes.MaxPageSize + 2
+	for range total - 1 {
+		if _, err := notebook.Append(t.Context(), notes.Owner(), id, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history := h.json("history", id)
+	history.require("total", strconv.Itoa(total))
+	revisions := map[string]bool{}
+	for position := range total {
+		revisions[history.text(fmt.Sprintf("data.%d.revision", position))] = true
+	}
+	if len(revisions) != total {
+		t.Errorf("%d different revisions, want %d", len(revisions), total)
+	}
+	if lines := strings.Count(h.succeed("history", id), "\n"); lines != total {
+		t.Errorf("%d lines, want %d", lines, total)
 	}
 }

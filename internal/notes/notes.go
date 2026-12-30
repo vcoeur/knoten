@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/turns"
 )
 
 var (
@@ -59,7 +60,7 @@ type TitleTakenError struct {
 }
 
 func (e *TitleTakenError) Error() string {
-	return fmt.Sprintf("%v: %q is the title of note %s", ErrTitleTaken, e.Title, e.HolderID)
+	return fmt.Sprintf("%v: %q is the title of note %s", ErrTitleTaken, Shorten(e.Title), e.HolderID)
 }
 
 // Unwrap makes errors.Is(err, ErrTitleTaken) true.
@@ -124,6 +125,9 @@ type Notebook struct {
 	now   func() time.Time
 	// derivedVersion is the version of the rules of this program for derived data.
 	derivedVersion string
+	// agentChanges keeps the changes of agents from filling the queue at the database, where the owner waits too. Then no more than
+	// one of them is ever before a change of the owner.
+	agentChanges *turns.Queue
 }
 
 // New returns the notes of an open database. The caller still closes the database.
@@ -135,7 +139,7 @@ func New(ctx context.Context, database *store.Store) (*Notebook, error) {
 }
 
 func openVersion(ctx context.Context, database *store.Store, version string) (*Notebook, error) {
-	notebook := &Notebook{store: database, now: time.Now, derivedVersion: version}
+	notebook := &Notebook{store: database, now: time.Now, derivedVersion: version, agentChanges: turns.NewQueue(1)}
 	if _, err := notebook.deriveOutdated(ctx); err != nil {
 		return nil, fmt.Errorf("update search, links and tags: %w", err)
 	}
@@ -162,22 +166,24 @@ func (n *Notebook) read(ctx context.Context, viewer Viewer, use func(*session) e
 }
 
 // longestSearch is how long readBriefly works. Only tests change it.
-var longestSearch = 5 * time.Second
+var longestSearch = time.Minute
 
 // readBriefly is read for what follows links, or reads many notes. No count of notes, links or aliases tells how long that
 // takes, and anyone who can write notes can make it slow. It returns ErrTooSlow rather than a part of the answer.
+//
+// A caller that keeps others waiting can set an earlier end, with context.WithTimeoutCause and ErrTooSlow.
 func (n *Notebook) readBriefly(ctx context.Context, viewer Viewer, use func(*session) error) error {
-	return n.read(ctx, viewer, func(s *session) error {
-		limited, cancel := context.WithTimeout(ctx, longestSearch)
-		defer cancel()
-		s.ctx = limited
-		err := use(s)
-		if err != nil && limited.Err() != nil && ctx.Err() == nil {
-			return ErrTooSlow
-		}
-		return err
-	})
+	limited, cancel := context.WithTimeoutCause(ctx, longestSearch, ErrTooSlow)
+	defer cancel()
+	err := n.read(limited, viewer, use)
+	if err != nil && context.Cause(limited) == ErrTooSlow {
+		return ErrTooSlow
+	}
+	return err
 }
+
+// agentPatience is how long a change of an agent waits for those of other agents. Only tests change it.
+var agentPatience = 30 * time.Second
 
 func (n *Notebook) write(ctx context.Context, viewer Viewer, needed role, change func(*session) error) error {
 	return n.writeReading(ctx, viewer, needed, nil, change)
@@ -187,6 +193,13 @@ func (n *Notebook) write(ctx context.Context, viewer Viewer, needed role, change
 func (n *Notebook) writeReading(ctx context.Context, viewer Viewer, needed role, ready *reading, change func(*session) error) error {
 	if err := viewer.require(needed); err != nil {
 		return err
+	}
+	if !viewer.isOwner() {
+		done, err := n.agentChanges.Take(ctx, viewer.name, agentPatience)
+		if err != nil {
+			return err
+		}
+		defer done()
 	}
 	return n.store.Write(ctx, func(transaction *sql.Tx) error {
 		return change(n.session(ctx, transaction, viewer, ready))
@@ -247,6 +260,30 @@ func queryAll[T any](s *session, read func(scanner) (T, error), query string, ar
 	return found, rows.Err()
 }
 
+// eachRow gives the rows to use one at a time, until it returns false.
+func (s *session) eachRow(use func(scanner) (goOn bool, err error), query string, arguments ...any) error {
+	rows, err := s.transaction.QueryContext(s.ctx, query, arguments...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if goOn, err := use(rows); err != nil || !goOn {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// jsonList is for json_each. An empty list must not become null, which has one row there.
+func jsonList[T any](values []T) (string, error) {
+	if len(values) == 0 {
+		return "[]", nil
+	}
+	list, err := json.Marshal(values)
+	return string(list), err
+}
+
 func scanText(row scanner) (text string, err error) {
 	err = row.Scan(&text)
 	return text, err
@@ -279,8 +316,8 @@ func scanNote(row scanner) (note Note, number int64, err error) {
 		return Note{}, 0, err
 	}
 	note.Properties = storedProperties(properties)
-	if err := json.Unmarshal([]byte(aliases), &note.Aliases); err != nil {
-		return Note{}, 0, fmt.Errorf("%w: the aliases of note %s: %w", store.ErrDamaged, note.ID, err)
+	if note.Aliases, err = readAliases(aliases, "note "+note.ID); err != nil {
+		return Note{}, 0, err
 	}
 	return note, number, nil
 }
@@ -289,7 +326,7 @@ func scanNote(row scanner) (note Note, number int64, err error) {
 func (s *session) load(id string) (note Note, number int64, err error) {
 	note, number, err = scanNote(s.queryRow(`SELECT `+noteColumns+` FROM notes n WHERE n.id = ? AND `+s.viewer.sees("n"), id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return Note{}, 0, fmt.Errorf("note %s: %w", id, ErrNotFound)
+		return Note{}, 0, fmt.Errorf("note %s: %w", Shorten(id), ErrNotFound)
 	}
 	return note, number, err
 }
@@ -298,7 +335,7 @@ func (s *session) load(id string) (note Note, number int64, err error) {
 func (s *session) locate(id string) (number int64, err error) {
 	err = s.queryRow(`SELECT n.number FROM notes n WHERE n.id = ? AND `+s.viewer.sees("n"), id).Scan(&number)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("note %s: %w", id, ErrNotFound)
+		return 0, fmt.Errorf("note %s: %w", Shorten(id), ErrNotFound)
 	}
 	return number, err
 }

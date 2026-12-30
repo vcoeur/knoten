@@ -99,7 +99,7 @@ func (p *program) passwordCommand() *cobra.Command {
 }
 
 func (p *program) passwordSetCommand() *cobra.Command {
-	return forOwner(p.command("set", "Set or change the password, and end every session and login link. It is asked for, or read from standard input",
+	return forOwner(p.command("set", "Set or change the password, and end every session, login link and pairing code. It is asked for, or read from standard input",
 		func(ctx context.Context, caller caller, _ []string) (result, error) {
 			password, err := p.readNewPassword(ctx)
 			if err != nil {
@@ -109,13 +109,13 @@ func (p *program) passwordSetCommand() *cobra.Command {
 				if err := v.entrance().SetPassword(ctx, v.viewer, password); err != nil {
 					return result{}, err
 				}
-				return result{data: map[string]bool{"set": true}, text: "The password is set. Every session has ended, and login links from before no longer work\n"}, nil
+				return result{data: map[string]bool{"set": true}, text: "The password is set. Every session has ended, and login links and pairing codes from before no longer work\n"}, nil
 			})
 		}))
 }
 
 func (p *program) passwordRemoveCommand() *cobra.Command {
-	return forOwner(p.notesCommand("remove", "Remove the password, and end every session and login link",
+	return forOwner(p.notesCommand("remove", "Remove the password, and end every session, login link and pairing code",
 		func(ctx context.Context, v *vault, _ []string) (result, error) {
 			wasSet, err := v.entrance().RemovePassword(ctx, v.viewer)
 			if err != nil {
@@ -125,7 +125,7 @@ func (p *program) passwordRemoveCommand() *cobra.Command {
 			if !wasSet {
 				text = "There was no password. "
 			}
-			text += "Every session has ended, and login links from before no longer work\n"
+			text += "Every session has ended, and login links and pairing codes from before no longer work\n"
 			return result{data: map[string]bool{"removed": wasSet}, text: text}, nil
 		}))
 }

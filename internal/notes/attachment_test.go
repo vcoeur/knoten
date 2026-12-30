@@ -214,6 +214,41 @@ func TestNamesOfHiddenFilesStayHidden(t *testing.T) {
 	requireName("uploaded again", "again.pdf")
 }
 
+// A file can be missing from the database. A note that has had it can still be changed, but nobody else learns of it.
+func TestANoteKeepsALinkToAMissingFile(t *testing.T) {
+	notebook := newNotebook(t)
+	agent := Agent("robot", WriteAccess)
+	reference := "attachment:" + upload(t, notebook, Owner(), "a.pdf", "content").Hash
+	note := createNote(t, notebook, "Note", reference)
+	secret := createAs(t, notebook, Owner(), Content{Title: "Secret", Body: "attachment:" + upload(t, notebook, Owner(), "b.pdf", "secret").Hash}, true)
+	executeSQL(t, notebook, `DELETE FROM attachments`)
+	appended, err := notebook.Append(t.Context(), agent, note.ID, "more")
+	must(t, appended, err)
+	for name, text := range map[string]string{"the file of another note": reference, "that of a hidden one": secret.Body} {
+		_, err := notebook.Create(t.Context(), agent, Content{Title: name, Body: text}, false)
+		requireError(t, name, err, ErrNotFound)
+	}
+	_, err = notebook.Edit(t.Context(), agent, note.ID, appended.RevisionID, Change{Body: pointer(reference + " " + secret.Body)})
+	requireError(t, "one of its own and one of a hidden note", err, ErrNotFound)
+}
+
+// Otherwise an agent could find out which files its note had while it was hidden.
+func TestOnlyVisibleRevisionsAllowAMissingFile(t *testing.T) {
+	notebook := newNotebook(t)
+	agent := Agent("robot", WriteAccess)
+	seen := "attachment:" + upload(t, notebook, Owner(), "a.pdf", "content").Hash
+	secret := "attachment:" + upload(t, notebook, Owner(), "b.pdf", "secret").Hash
+	note := createNote(t, notebook, "Note", seen)
+	for _, change := range []Change{{Hidden: pointer(true)}, {Body: &secret}, {Body: pointer("plain")}, {Hidden: pointer(false)}} {
+		note = edit(t, notebook, note.ID, change)
+	}
+	executeSQL(t, notebook, `DELETE FROM attachments`)
+	_, err := notebook.Edit(t.Context(), agent, note.ID, note.RevisionID, Change{Body: &secret})
+	requireError(t, "the file of a hidden revision", err, ErrNotFound)
+	edited, err := notebook.Edit(t.Context(), agent, note.ID, note.RevisionID, Change{Body: &seen})
+	must(t, edited, err)
+}
+
 // If only the files that hidden notes use stayed, an agent could find out which files these are.
 func TestCleaningUpTreatsAllFilesOfAgentsAlike(t *testing.T) {
 	notebook := newNotebook(t)

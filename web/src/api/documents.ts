@@ -10,6 +10,10 @@ export interface NoteSummary {
   deleted: string | null;
 }
 
+export interface TrashedSummary extends NoteSummary {
+  revision: string;
+}
+
 export interface SavedNote extends NoteSummary {
   revision: string;
   changed: boolean;

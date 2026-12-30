@@ -158,8 +158,8 @@ func TestSourcesOfANote(t *testing.T) {
 		for _, node := range must(t, graph, err).Nodes[1:] {
 			inGraph = append(inGraph, node.Title)
 		}
-		backlinks, err := notebook.Backlinks(t.Context(), test.viewer, test.id)
-		if listed := titles(must(t, backlinks, err)); !slices.Equal(inGraph, test.want) || !slices.Equal(listed, test.want) {
+		backlinks, err := notebook.Backlinks(t.Context(), test.viewer, test.id, WholeList)
+		if listed := titles(must(t, backlinks, err).Notes); !slices.Equal(inGraph, test.want) || !slices.Equal(listed, test.want) {
 			t.Errorf("the graph has %q and the list %q, want %q", inGraph, listed, test.want)
 		}
 	}

@@ -321,7 +321,19 @@ func (p *program) hideCommand(isHidden bool) *cobra.Command {
 func (p *program) trashCommand() *cobra.Command {
 	var pages pageFlags
 	command := p.notesCommand("trash", "List the notes in the trash, the last deleted first", func(ctx context.Context, v *vault, _ []string) (result, error) {
-		return v.listPage(pages, func(page notes.Page) (notes.NoteList, error) { return v.notes.Trash(ctx, v.viewer, page) })
+		page, err := pages.page()
+		if err != nil {
+			return result{}, err
+		}
+		found, err := v.notes.Trash(ctx, v.viewer, page)
+		if err != nil {
+			return result{}, err
+		}
+		var text strings.Builder
+		for _, note := range found.Notes {
+			text.WriteString(summaryLine(note.Summary))
+		}
+		return result{data: exchange.NewTrash(found), text: text.String() + pageLine(len(found.Notes), found.Total, page)}, nil
 	})
 	pages.addTo(command.Flags())
 	return command

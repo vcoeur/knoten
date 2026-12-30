@@ -1,8 +1,12 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"reflect"
@@ -24,11 +28,12 @@ var (
 	neededAccess = regexp.MustCompile(`(?m)^Needs: \*\*(\w+)\*\*`)
 	otherStatus  = regexp.MustCompile("Answers `(\\d+)`")
 	exampleBlock = regexp.MustCompile("(?s)```http\n(.*?)\n```(?:\n+```(json|html)\n(.*?)\n```)?")
-	// What differs each time: ids, revisions, dates and tokens.
-	randomParts = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|knoten_[A-Z2-7]{52}|\b[A-Z2-7]{26}\b|\b[0-9A-Z]{26}\b|\d{4}-\d\d-\d\d(T[\d:.]+Z| \d{4})?`)
+	// What differs each time: hashes and positions of revisions, ids, revisions, dates and tokens.
+	randomParts  = regexp.MustCompile(`[A-Za-z0-9+/]{43}=|\b\d+-[0-9a-f]{16}\b|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|knoten_pair_[A-Z2-7]+|knoten_(device_)?[A-Z2-7]{52}|\b[0-9a-f]{32}\b|\b[A-Z2-7]{26}\b|\b[0-9A-Z]{26}\b|\d{4}-\d\d-\d\d(T[\d:.]+Z| \d{4})?`)
+	milliseconds = regexp.MustCompile(`\b\d{13}\b`)
 )
 
-var levelNames = map[level]string{anyone: "nobody", reader: "read", appender: "append", writer: "write", owner: "owner"}
+var levelNames = map[level]string{anyone: "nobody", reader: "read", appender: "append", writer: "write", owner: "owner", device: "device"}
 
 // callSections returns what api.md says about each call, by method and path.
 func callSections(t *testing.T) (sections map[string]string, all string) {
@@ -112,6 +117,7 @@ func requireExample(t *testing.T, name, section string, key store.Key) {
 	for _, line := range head[1:] {
 		headers = append(headers, header(line))
 	}
+	body = strings.ReplaceAll(body, "$PAIRING", r.pairingSecret()) // Not earlier: logging in with a link ends the codes from before.
 	wanted := http.StatusOK
 	if other := otherStatus.FindStringSubmatch(section); other != nil {
 		wanted, _ = strconv.Atoi(other[1])
@@ -158,6 +164,7 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		t.Fatal(err)
 	}
 	r.token("helper", notes.WriteAccess)
+	laptop := strings.TrimPrefix(string(r.device("laptop")), string(bearer("")))
 	if err := r.Access.SetPassword(t.Context(), notes.Owner(), ownerPassword); err != nil {
 		t.Fatal(err)
 	}
@@ -166,8 +173,24 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r, strings.NewReplacer("$NOTE", tree.ID, "$REVISION", tree.RevisionID, "$EARLIER", first.RevisionID, "$TRASHED", old.ID, "$HASH", file.Hash,
-		"$SESSION", sessions[0].ID, "$CODE", "code", "$PASSWORD", ownerPassword)
+	changes, err := r.Notes.Changes(t.Context(), notes.Owner(), notes.Position{}, notes.Position{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := fmt.Sprint(tree.Created.UnixMilli())
+	return r, strings.NewReplacer("$PROOF", positionText(changes.Newest), "$CREATED", created, "$SUM", hashOfExample(tree, created), "$NOTE", tree.ID, "$REVISION", tree.RevisionID, "$EARLIER", first.RevisionID, "$TRASHED", old.ID, "$HASH", file.Hash,
+		"$SESSION", sessions[0].ID, "$CODE", "code", "$LAPTOP", r.devices()[0].ID, "$DEVICE_TOKEN", laptop, "$PASSWORD", ownerPassword)
+}
+
+// hashOfExample is for the revision in the example of a push. It follows README.md and not the program, as another device would.
+func hashOfExample(note notes.Note, created string) string {
+	sum := sha256.New()
+	for _, field := range []string{"knoten revision 1", "NEWREVISIONNEWREVISIONNEWR", note.ID, note.RevisionID, "", "false", created, created, "owner",
+		"Tree", "topic", "An oak.", "{}", "false", "false", "1", "Trees"} {
+		binary.Write(sum, binary.BigEndian, uint64(len(field)))
+		io.WriteString(sum, field)
+	}
+	return base64.StdEncoding.EncodeToString(sum.Sum(nil))
 }
 
 func matchesRoute(name, method, path string) bool {
@@ -183,16 +206,16 @@ func isSameAnswer(kind, got, documented string) bool {
 	}
 	var values [2]any
 	for position, text := range []string{got, documented} {
-		if json.Unmarshal([]byte(randomParts.ReplaceAllString(text, "?")), &values[position]) != nil {
+		if json.Unmarshal([]byte(milliseconds.ReplaceAllString(randomParts.ReplaceAllString(text, "?"), "0")), &values[position]) != nil {
 			return false
 		}
 	}
 	return reflect.DeepEqual(values[0], values[1])
 }
 
-// onlyCommandLine are errors that cannot happen in a call, or only before the server listens.
+// onlyCommandLine are errors that cannot happen in a call, or only before the server listens, or on a device.
 var onlyCommandLine = []string{exchange.KindAmbiguous, exchange.KindConfirmation, exchange.KindUnavailable, exchange.KindKey, exchange.KindFile,
-	"no_database", "not_a_database", "restore_interrupted"}
+	"no_database", "not_a_database", "restore_interrupted", "bad_changes"}
 
 func TestErrorsAreDocumented(t *testing.T) {
 	_, all := callSections(t)

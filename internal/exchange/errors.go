@@ -9,6 +9,7 @@ import (
 	"github.com/vcoeur/knoten/internal/access"
 	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
+	"github.com/vcoeur/knoten/internal/turns"
 )
 
 // ErrBadOptions means that the server cannot start with the options that were given.
@@ -32,6 +33,7 @@ const (
 	KindSystem          = "system"
 	KindUnauthorized    = "unauthorized"
 	KindTooManyAttempts = "too_many_attempts"
+	KindDiskFull        = "disk_full"
 )
 
 // ErrorKind is a sort of failure that a program can tell from the others.
@@ -50,7 +52,9 @@ type ErrorKind struct {
 var ErrorKinds = []ErrorKind{
 	{KindUsage, 1, http.StatusBadRequest, "the command line or an environment variable is wrong", []error{ErrBadOptions}},
 	{KindUnauthorized, 0, http.StatusUnauthorized, "a login or a token is needed, or the one given is not accepted", []error{access.ErrDenied}},
-	{KindTooManyAttempts, 0, http.StatusTooManyRequests, "too many wrong passwords or tokens: wait for the seconds in Retry-After", nil},
+	{KindTooManyAttempts, 0, http.StatusTooManyRequests, "too many wrong passwords, tokens or codes: wait for the seconds in Retry-After", nil},
+	// Before not_found, which it is too.
+	{"content_missing", 1, http.StatusNotFound, "a note names the attachment, but its content is not here: another device may still send it", []error{notes.ErrContentMissing}},
 	{KindNotFound, 1, http.StatusNotFound, "there is no such note, revision or attachment", []error{notes.ErrNotFound}},
 	{KindAmbiguous, 1, http.StatusConflict, "several notes in the trash have this name: use an id", nil},
 	{"conflict", 1, http.StatusConflict, "the note has changed since the revision given with --from", []error{notes.ErrConflict}},
@@ -58,9 +62,18 @@ var ErrorKinds = []ErrorKind{
 	{"in_trash", 1, http.StatusConflict, "the note must be restored first", []error{notes.ErrInTrash}},
 	{"not_in_trash", 1, http.StatusConflict, "only a note in the trash can be restored or purged", []error{notes.ErrNotInTrash}},
 	{KindOverLimit, 1, http.StatusRequestEntityTooLarge, "a note or a name is larger than allowed", []error{notes.ErrTooLong}},
+	// Before invalid, because what is wrong with a revision is often a title or a kind.
+	{"bad_revision", 0, http.StatusBadRequest, "a revision from a device breaks a rule, so it will never be accepted", []error{notes.ErrBadRevision}},
+	{"unknown_position", 0, http.StatusConflict, "the server does not know this place in its changes: it was restored from a backup, so everything must be compared", []error{notes.ErrUnknownPosition}},
+	{"missing_parent", 0, http.StatusConflict, "an earlier revision of the note is missing on the server, so everything must be compared", []error{notes.ErrMissingParent}},
+	{"outdated", 0, http.StatusConflict, "the note has changed on the server: get its new version and merge first", []error{notes.ErrOutdated}},
+	{"changed_meanwhile", 0, http.StatusConflict, "the note was changed on the server all the time: try again in the next round", []error{notes.ErrChangedMeanwhile}},
+	{"waiting_full", 0, http.StatusConflict, "too many revisions of other notes wait on the server for the rest of their notes: finish those, or try again later", []error{notes.ErrWaitingFull}},
+	{"bad_changes", 0, http.StatusBadGateway, "a device got an answer that cannot come from a knoten server that works", []error{notes.ErrBadChanges}},
+	{KindDiskFull, 0, http.StatusInsufficientStorage, "the disk of the server has too little free space", nil},
 	{KindInvalid, 1, http.StatusBadRequest, "a title, a kind, a text, properties or a file name cannot be used",
 		[]error{notes.ErrBadTitle, notes.ErrBadKind, notes.ErrBadText, notes.ErrBadProperties, notes.ErrBadAttachment, notes.ErrBadID,
-			notes.ErrIncomplete, notes.ErrNothingToCapture, access.ErrBadPassword, access.ErrBadToken}},
+			notes.ErrIncomplete, notes.ErrNothingToCapture, access.ErrBadPassword, access.ErrBadToken, access.ErrBadDeviceName, access.ErrBadPairingCode, access.ErrBadAddress}},
 	{KindForbidden, 1, http.StatusForbidden, "this agent may not do that", []error{notes.ErrForbidden, notes.ErrNoViewer}},
 	{KindConfirmation, 1, http.StatusBadRequest, "the command must be confirmed, for example with --yes", nil},
 	{KindUnavailable, 1, http.StatusNotFound, "a command of the Python version that this one does not have", nil},
@@ -70,10 +83,11 @@ var ErrorKinds = []ErrorKind{
 		[]error{store.ErrKeyNeeded, store.ErrWrongKey, store.ErrMalformedKey, store.ErrKeyFileExposed, store.ErrKeyFileUnusable, store.ErrNotEncrypted}},
 	{"not_a_database", 1, http.StatusServiceUnavailable, "the file is not a knoten database", []error{store.ErrNotKnoten}},
 	{KindExists, 1, http.StatusConflict, "the file already exists, and knoten does not replace it",
-		[]error{store.ErrDestinationExists, fs.ErrExist, access.ErrNameTaken}},
+		[]error{store.ErrDestinationExists, fs.ErrExist, access.ErrNameTaken, access.ErrDeviceNameTaken}},
 	{"newer_version", 2, http.StatusServiceUnavailable, "a newer version of knoten has changed the database", []error{store.ErrNewerVersion}},
 	{"too_slow", 1, http.StatusServiceUnavailable, "finding the answer takes too long: ask for less, for example a smaller depth", []error{notes.ErrTooSlow}},
-	{KindInUse, 2, http.StatusServiceUnavailable, "another program uses the database: try again in a moment", []error{store.ErrInUse, store.ErrLocked, store.ErrServed}},
+	{KindInUse, 2, http.StatusServiceUnavailable, "another program uses the database: try again in a moment",
+		[]error{store.ErrInUse, store.ErrLocked, store.ErrServed, turns.ErrBusy}},
 	{"damaged", 2, http.StatusInternalServerError, "the database or an attachment is damaged", []error{store.ErrDamaged}},
 	{KindStopped, 2, http.StatusServiceUnavailable, "the command was stopped before its end", []error{context.Canceled}},
 	{KindFile, 1, http.StatusInternalServerError, "a file or a folder cannot be read or written",

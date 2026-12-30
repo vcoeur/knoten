@@ -36,9 +36,9 @@ func TestNewRevisionWithoutADifference(t *testing.T) {
 	if second.RevisionID != *asked.RevisionID || !second.state().equal(first.state()) || second.Updated.Before(first.Updated) {
 		t.Errorf("got %+v after %+v", second, first)
 	}
-	revisions, err := notebook.Revisions(t.Context(), Owner(), first.ID)
-	if must(t, revisions, err); len(revisions) != 2 || !slices.ContainsFunc(revisions, func(r RevisionSummary) bool { return r.ID == second.RevisionID && r.ParentID == first.RevisionID }) {
-		t.Errorf("the history is %+v", revisions)
+	history, err := notebook.Revisions(t.Context(), Owner(), first.ID, WholeList)
+	if must(t, history, err); history.Total != 2 || !slices.ContainsFunc(history.Revisions, func(r RevisionSummary) bool { return r.ID == second.RevisionID && r.ParentID == first.RevisionID }) {
+		t.Errorf("the history is %+v", history)
 	}
 	third, err := notebook.Edit(t.Context(), Owner(), second.ID, second.RevisionID, newRevision(Change{Title: pointer("Oak")}))
 	if must(t, third, err).Title != "Oak" || !slices.Contains(third.Aliases, "Tree") {
@@ -96,7 +96,7 @@ func TestIDsOfRevisionsFromOutside(t *testing.T) {
 	good := rand.Text()
 	for name, id := range map[string]string{"empty": "", "lowercase": strings.ToLower(good), "short": good[1:], "long": good + "A", "a space": good + "\n",
 		"another sign": good[1:] + "1", "a note": first.ID, "its own": note.RevisionID, "an earlier one": first.RevisionID, "a hidden note": hidden.RevisionID,
-		"a note in the trash": trashed.RevisionID} {
+		"a note in the trash": trashed.RevisionID, "the hiding of a conflict note": hidingPrefix + good[len(hidingPrefix):]} {
 		_, err := notebook.Edit(t.Context(), Owner(), note.ID, note.RevisionID, Change{Body: pointer("three"), RevisionID: &id})
 		requireError(t, name, err, ErrBadID)
 	}
@@ -119,8 +119,8 @@ func TestAnEditThatArrivesTwice(t *testing.T) {
 	later := edit(t, notebook, note.ID, Change{Body: pointer("two")})
 	_, err := notebook.Edit(t.Context(), Owner(), note.ID, note.RevisionID, change)
 	requireError(t, "the same edit after another one", err, ErrConflict)
-	if revisions, err := notebook.Revisions(t.Context(), Owner(), note.ID); len(must(t, revisions, err)) != 3 || revisions[0].ID != later.RevisionID {
-		t.Errorf("the history is %+v", revisions)
+	if history, err := notebook.Revisions(t.Context(), Owner(), note.ID, WholeList); must(t, history, err).Total != 3 || history.Revisions[0].ID != later.RevisionID {
+		t.Errorf("the history is %+v", history)
 	}
 	requireHealthy(t, notebook)
 }

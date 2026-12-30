@@ -51,6 +51,13 @@ func ListOf[From, To any](items []From, describe func(From) To) List[To] {
 	return List[To]{described, len(described)}
 }
 
+// PageOf describes every item of a page.
+func PageOf[From, To any](found notes.PageOf[From], describe func(From) To) List[To] {
+	list := ListOf(found.Items, describe)
+	list.Total = found.Total
+	return list
+}
+
 // Summary is a note in a list.
 type Summary struct {
 	ID      string  `json:"id"`
@@ -71,6 +78,15 @@ func NewSummary(note notes.Summary) Summary {
 type RevisedSummary struct {
 	Summary
 	Revision string `json:"revision"`
+}
+
+// NewTrash describes a page of the trash.
+func NewTrash(found notes.TrashList) List[RevisedSummary] {
+	list := ListOf(found.Notes, func(note notes.RevisedSummary) RevisedSummary {
+		return RevisedSummary{NewSummary(note.Summary), note.RevisionID}
+	})
+	list.Total = found.Total
+	return list
 }
 
 // Saved answers a change. It leaves out the body, which the caller has just written.
@@ -233,6 +249,13 @@ func NewRevisionSummary(revision notes.RevisionSummary) RevisionSummary {
 		NilIfEmpty(revision.Author), revision.Title, revision.Hidden, revision.Deleted}
 }
 
+// NewHistory describes a page of a history.
+func NewHistory(found notes.RevisionList) List[RevisionSummary] {
+	list := ListOf(found.Revisions, NewRevisionSummary)
+	list.Total = found.Total
+	return list
+}
+
 // Revision is a note as it was.
 type Revision struct {
 	RevisionSummary
@@ -369,6 +392,34 @@ func NewToken(token access.Token) Token {
 type CreatedToken struct {
 	Token
 	Secret string `json:"token"`
+}
+
+// Device is a device of the owner, without its token.
+type Device struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Created  Moment  `json:"created"`
+	Removed  *Moment `json:"removed"`   // Nil if it may still sync.
+	LastUsed *Moment `json:"last_used"` // Nil if it was never used. Only kept to the hour.
+}
+
+// NewDevice describes a device.
+func NewDevice(device access.Device) Device {
+	return Device{device.ID, device.Name, Moment(device.Created), momentOrNil(device.Removed), momentOrNil(device.LastUsed)}
+}
+
+// PairingCode is a code with which one device can be paired, which is only shown once.
+type PairingCode struct {
+	Code    string `json:"code"`
+	Expires Moment `json:"expires"`
+}
+
+// PairedDevice is what a new device gets for its code. The token is only shown once.
+type PairedDevice struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Token    string `json:"token"`
+	ServerID string `json:"server_id"`
 }
 
 // Candidate is a note that the caller may have meant.

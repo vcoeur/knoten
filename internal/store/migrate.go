@@ -154,13 +154,106 @@ var migrations = []string{
 	CREATE TABLE access_tokens (
 		name         TEXT    PRIMARY KEY,
 		secret_hash  BLOB    NOT NULL UNIQUE,
-		kind         TEXT    NOT NULL, -- "agent". Sync will add one for the devices of the owner. An unknown kind opens nothing.
+		kind         TEXT    NOT NULL, -- "agent". An unknown kind opens nothing. The devices of the owner have a table of their own.
 		access       TEXT    NOT NULL, -- For an agent: "read", "append" or "write".
 		created_at   INTEGER NOT NULL,
 		expires_at   INTEGER, -- NULL if it has no end.
 		revoked_at   INTEGER,
 		last_used_at INTEGER  -- Only to the hour.
 	) STRICT`,
+
+	// Sync between a server and the devices of the owner. The rules are in the notes package. The same tables are on both sides.
+	`-- Every change of a note draws the next number and a random mark. A database that was put back to an older copy gives
+	-- the same numbers again, but with other marks.
+	CREATE TABLE changes (
+		number INTEGER PRIMARY KEY AUTOINCREMENT, -- Never given twice, not even after a purge.
+		mark   TEXT    NOT NULL
+	) STRICT;
+
+	-- Apart from the notes, because writing a column there writes the whole text again.
+	CREATE TABLE note_sync (
+		note          INTEGER PRIMARY KEY REFERENCES notes(number) ON DELETE CASCADE,
+		change_number INTEGER NOT NULL UNIQUE REFERENCES changes(number), -- Of the latest change.
+		confirmed_id  TEXT    REFERENCES revisions(id) ON DELETE SET NULL, -- What the server has, as far as this device knows.
+		problem       TEXT    NOT NULL DEFAULT '' -- Why the server refused the note last, or ''.
+	) STRICT;
+	CREATE INDEX note_sync_confirmed ON note_sync(confirmed_id);
+
+	INSERT INTO changes SELECT row_number() OVER (ORDER BY r.sequence, n.number), lower(hex(randomblob(8)))
+		FROM notes n LEFT JOIN revisions r ON r.id = n.revision_id;
+	INSERT INTO note_sync SELECT n.number, row_number() OVER (ORDER BY r.sequence, n.number), NULL, ''
+		FROM notes n LEFT JOIN revisions r ON r.id = n.revision_id;
+	-- "confirmed_id" replaces the column "unsent" of revisions. The column stays and is always 0 in new rows, because dropping
+	-- it writes every revision again in one step, for which a large history needs more memory than a connection has.
+	CREATE INDEX revisions_conflict ON revisions(author) WHERE substr(author, 1, 9) = 'conflict:'; -- Finds the conflict notes of a note.
+
+	-- Revisions that came from elsewhere and do not count yet, because the others of their note are missing.
+	CREATE TABLE waiting_revisions (
+		number           INTEGER PRIMARY KEY AUTOINCREMENT, -- The order in which they came. Never given twice, so it names the content too.
+		sender           TEXT    NOT NULL, -- The id of the device, or '' for the server.
+		received_at      INTEGER NOT NULL,
+		size             INTEGER NOT NULL, -- About the bytes that it takes here.
+		id               TEXT    NOT NULL,
+		note_id          TEXT    NOT NULL,
+		parent_id        TEXT,
+		second_parent_id TEXT,
+		parent_withheld  INTEGER NOT NULL CHECK (parent_withheld IN (0, 1)),
+		created_at       INTEGER NOT NULL,
+		note_created_at  INTEGER NOT NULL,
+		author           TEXT    NOT NULL,
+		hash             BLOB    NOT NULL,
+		hidden           INTEGER NOT NULL CHECK (hidden IN (0, 1)),
+		deleted          INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+		attachments      TEXT    NOT NULL, -- A JSON list of the hashes in it, so that nobody waits while they are looked for.
+		title            TEXT    NOT NULL,
+		kind             TEXT    NOT NULL,
+		aliases          TEXT    NOT NULL,
+		properties       TEXT    NOT NULL,
+		body             TEXT    NOT NULL,
+		UNIQUE (sender, id)
+	) STRICT;
+	CREATE INDEX waiting_revisions_note ON waiting_revisions(sender, note_id, received_at, size);
+
+	-- Only used on a device: where it is in the changes of the server.
+	CREATE TABLE sync_state (
+		only_row     INTEGER PRIMARY KEY CHECK (only_row = 1),
+		read_number  INTEGER NOT NULL, -- The last change that was read.
+		read_mark    TEXT    NOT NULL,
+		proof_number INTEGER NOT NULL, -- The newest change of the server at its last answer.
+		proof_mark   TEXT    NOT NULL
+	) STRICT;
+	INSERT INTO sync_state VALUES (1, 0, '', 0, '');
+
+	-- Only used on a device: notes that the server has in a version that is not here yet.
+	CREATE TABLE sync_wanted (
+		note_id       TEXT    PRIMARY KEY,
+		change_number INTEGER NOT NULL, -- Of the server.
+		problem       TEXT    NOT NULL -- Why it could not be taken over, or ''.
+	) STRICT;
+	CREATE INDEX sync_wanted_order ON sync_wanted(change_number)`,
+
+	// The devices of the owner that may sync with this server. The rules are in the access package.
+	`CREATE TABLE access_devices (
+		id           TEXT    PRIMARY KEY, -- Random, and never given to another device.
+		name         TEXT    NOT NULL,
+		secret_hash  BLOB    NOT NULL UNIQUE,
+		created_at   INTEGER NOT NULL,
+		removed_at   INTEGER, -- The row of a removed device stays.
+		last_used_at INTEGER  -- Only to the hour.
+	) STRICT;
+	CREATE UNIQUE INDEX access_devices_name ON access_devices(name) WHERE removed_at IS NULL;
+
+	CREATE TABLE access_pairing_codes (
+		secret_hash BLOB    PRIMARY KEY,
+		expires_at  INTEGER NOT NULL
+	) STRICT;
+
+	-- Tells this database from every other one. A backup has the same identity, so a device knows a restored server again.
+	CREATE TABLE access_identity (
+		only_row INTEGER PRIMARY KEY CHECK (only_row = 1),
+		identity TEXT    NOT NULL
+	) STRICT;
+	INSERT INTO access_identity VALUES (1, lower(hex(randomblob(16))))`,
 }
 
 // migrate applies the missing changes in one transaction: the database gets all of them or none.
@@ -198,13 +291,23 @@ func migrate(ctx context.Context, database *sql.DB, changes []string) error {
 		if err := checkVersion(version, len(changes)); err != nil {
 			return err
 		}
+		brokenBefore, err := countBrokenReferences(ctx, transaction)
+		if err != nil {
+			return err
+		}
 		for ; version < len(changes); version++ {
 			if _, err := transaction.ExecContext(ctx, changes[version]); err != nil {
 				return fmt.Errorf("migrate the schema to version %d: %w", version+1, err)
 			}
 		}
-		if err := checkForeignKeys(ctx, transaction); err != nil {
-			return fmt.Errorf("migrate the schema to version %d: %w", version, err)
+		broken, err := countBrokenReferences(ctx, transaction)
+		if err != nil {
+			return err
+		}
+		// A database that was damaged before must still open: only then can Check name the damage and Repair undo it.
+		if broken > brokenBefore {
+			return fmt.Errorf("migrate the schema to version %d: %d more rows refer to a row that does not exist",
+				version, broken-brokenBefore)
 		}
 		_, err = transaction.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version=%d`, version))
 		return err

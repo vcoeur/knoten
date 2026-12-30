@@ -41,7 +41,7 @@ func (a *Access) CreateToken(ctx context.Context, viewer notes.Viewer, name stri
 		return Token{}, "", err
 	}
 	if !notes.IsAgentName(name) {
-		return Token{}, "", fmt.Errorf("%w: %q cannot be the name of an agent", ErrBadToken, name)
+		return Token{}, "", fmt.Errorf("%w: %q cannot be the name of an agent", ErrBadToken, notes.Shorten(name))
 	}
 	if level.String() == "" {
 		return Token{}, "", fmt.Errorf("%w: its access must be read, append or write", ErrBadToken)
@@ -61,7 +61,7 @@ func (a *Access) CreateToken(ctx context.Context, viewer notes.Viewer, name stri
 			VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (name) DO NOTHING`,
 			name, hashSecret(secret), kindAgent, level.String(), created.Created.UnixMilli(), end))
 		if err == nil && added == 0 {
-			return fmt.Errorf("%q: %w", name, ErrNameTaken)
+			return fmt.Errorf("%q: %w", notes.Shorten(name), ErrNameTaken)
 		}
 		return err
 	})
@@ -104,7 +104,7 @@ func (a *Access) RevokeToken(ctx context.Context, viewer notes.Viewer, name stri
 		revoked, err = scanToken(transaction.QueryRowContext(ctx, `UPDATE access_tokens SET revoked_at = coalesce(revoked_at, ?)
 			WHERE name = ? AND kind = ? RETURNING `+tokenColumns, a.milliseconds(), name, kindAgent).Scan)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("a token named %q: %w", name, notes.ErrNotFound)
+			return fmt.Errorf("a token named %q: %w", notes.Shorten(name), notes.ErrNotFound)
 		}
 		return err
 	})
@@ -125,14 +125,14 @@ func (a *Access) FindToken(ctx context.Context, secret string) (found Token, err
 	return found, err
 }
 
-// NeedsUseRecorded tells whether RecordUse would change something, so that most requests write nothing.
-func (a *Access) NeedsUseRecorded(token Token) bool { return token.LastUsed.Before(a.thisHour()) }
+// NeedsUseRecorded tells whether RecordUse or RecordDeviceUse would change something, so that most requests write nothing.
+func (a *Access) NeedsUseRecorded(lastUsed time.Time) bool { return lastUsed.Before(a.thisHour()) }
 
-// RecordUse keeps the hour in which a token was used.
-func (a *Access) RecordUse(ctx context.Context, token Token) error {
+// RecordUse keeps the hour in which the token with this name was used.
+func (a *Access) RecordUse(ctx context.Context, name string) error {
 	return a.store.Write(ctx, func(transaction *sql.Tx) error {
 		_, err := transaction.ExecContext(ctx, `UPDATE access_tokens SET last_used_at = ?1 WHERE name = ?2 AND coalesce(last_used_at, 0) < ?1`,
-			a.thisHour().UnixMilli(), token.Name)
+			a.thisHour().UnixMilli(), name)
 		return err
 	})
 }

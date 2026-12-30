@@ -181,6 +181,8 @@ func runWorker(arguments []string) error {
 	switch arguments[0] {
 	case "create":
 		return createUntilKilled(ctx, arguments[1], key)
+	case "migrate slowly":
+		return migrateSlowly(ctx, arguments[1], key)
 	case "restore":
 		return restoreSlowly(ctx, arguments[1], arguments[2], key)
 	}

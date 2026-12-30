@@ -20,6 +20,7 @@ func dropReferences(t *testing.T, notebook *Notebook) {
 			`UPDATE sqlite_schema SET sql = replace(replace(replace(replace(sql, 'REFERENCES revisions(id)', ''),
 				'REFERENCES notes(id)', ''), 'DEFERRABLE INITIALLY DEFERRED', ''), 'ON DELETE CASCADE', '')
 				WHERE name IN ('notes', 'revisions')`,
+			`UPDATE sqlite_schema SET sql = replace(sql, 'REFERENCES changes(number)', '') WHERE name = 'note_sync'`,
 			`PRAGMA schema_version=1000`, // Makes every connection read the schema again.
 			`PRAGMA writable_schema=reset`,
 		} {
@@ -42,31 +43,36 @@ func TestCheckFindsDamage(t *testing.T) {
 		detail     string
 		repairable bool
 	}{
-		"altered body":              {`UPDATE notes SET body = body || 'x' WHERE id = ?`, "differs from its latest revision", false},
-		"altered hidden flag":       {`UPDATE notes SET hidden = 1 WHERE id = ?`, "differs from its latest revision", false},
-		"altered date":              {`UPDATE notes SET created_at = created_at - 1 WHERE id = ?`, "another date for the creation", false},
-		"altered change date":       {`UPDATE notes SET updated_at = updated_at + 1 WHERE id = ?`, "dates", false},
-		"altered author":            {`UPDATE revisions SET author = 'import' WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
-		"impossible author":         {`UPDATE revisions SET author = 'agent:' WHERE sequence = 2 AND note_id = ?`, "no valid author", false},
-		"false gap":                 {`UPDATE revisions SET parent_id = NULL, parent_withheld = 1 WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
-		"missing version":           {`DELETE FROM derived_versions WHERE note = (SELECT number FROM notes WHERE id = ?)`, "not marked", true},
-		"other version":             {`UPDATE derived_versions SET version = 'x' WHERE note = (SELECT number FROM notes WHERE id = ?)`, "not marked", true},
-		"altered revision":          {`UPDATE revisions SET body = body || 'x' WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
-		"altered hash":              {`UPDATE revisions SET hash = x'00' WHERE sequence = 1 AND note_id = ?`, "does not match its hash", false},
-		"altered parent":            {`UPDATE revisions SET parent_id = NULL WHERE sequence = 2 AND note_id = ?`, "2 first revisions", false},
-		"restored old row":          {oldRow, "old version", false},
-		"missing middle revision":   {`DELETE FROM revisions WHERE sequence = 2 AND note_id = ?`, "is missing: it is the parent", false},
-		"missing first revision":    {`DELETE FROM revisions WHERE sequence = 1 AND note_id = ?`, "is missing: it is the parent", false},
-		"missing latest revision":   {`DELETE FROM revisions WHERE sequence = 3 AND note_id = ?`, "is missing: it is the latest", false},
-		"no revision left":          {`DELETE FROM revisions WHERE note_id = ?`, "0 first revisions", false},
-		"missing note":              {`DELETE FROM notes WHERE id = ?`, "the note is missing", false},
-		"unreadable aliases":        {`UPDATE notes SET aliases = '[' WHERE id = ?`, "cannot be read", false},
-		"wrong title key":           {`UPDATE notes SET title_key = 'x' WHERE id = ?`, "look up the title", true},
-		"missing tag":               {`DELETE FROM note_tags WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
-		"altered link":              {`UPDATE note_links SET target_key = 'x' WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
-		"altered alias date":        {`UPDATE note_aliases SET since = 1 WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
-		"missing search entry":      {`DELETE FROM search_agents WHERE rowid = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
-		"altered search entry":      {`UPDATE search_owner SET body = 'x' WHERE rowid = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
+		"altered body":               {`UPDATE notes SET body = body || 'x' WHERE id = ?`, "differs from its latest revision", false},
+		"altered hidden flag":        {`UPDATE notes SET hidden = 1 WHERE id = ?`, "differs from its latest revision", false},
+		"altered date":               {`UPDATE notes SET created_at = created_at - 1 WHERE id = ?`, "another date for the creation", false},
+		"altered date of a parent":   {`UPDATE revisions SET note_created_at = note_created_at - 1 WHERE sequence = 2 AND note_id = ?`, "another date for the creation", false},
+		"altered change date":        {`UPDATE notes SET updated_at = updated_at + 1 WHERE id = ?`, "dates", false},
+		"altered author":             {`UPDATE revisions SET author = 'import' WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
+		"impossible author":          {`UPDATE revisions SET author = 'agent:' WHERE sequence = 2 AND note_id = ?`, "no valid author", false},
+		"false gap":                  {`UPDATE revisions SET parent_id = NULL, parent_withheld = 1 WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
+		"missing version":            {`DELETE FROM derived_versions WHERE note = (SELECT number FROM notes WHERE id = ?)`, "not marked", true},
+		"other version":              {`UPDATE derived_versions SET version = 'x' WHERE note = (SELECT number FROM notes WHERE id = ?)`, "not marked", true},
+		"altered revision":           {`UPDATE revisions SET body = body || 'x' WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
+		"altered hash":               {`UPDATE revisions SET hash = x'00' WHERE sequence = 1 AND note_id = ?`, "does not match its hash", false},
+		"altered parent":             {`UPDATE revisions SET parent_id = NULL WHERE sequence = 2 AND note_id = ?`, "2 first revisions", false},
+		"restored old row":           {oldRow, "old version", false},
+		"missing middle revision":    {`DELETE FROM revisions WHERE sequence = 2 AND note_id = ?`, "is missing: it is the parent", false},
+		"missing first revision":     {`DELETE FROM revisions WHERE sequence = 1 AND note_id = ?`, "is missing: it is the parent", false},
+		"missing latest revision":    {`DELETE FROM revisions WHERE sequence = 3 AND note_id = ?`, "is missing: it is the latest", false},
+		"no revision left":           {`DELETE FROM revisions WHERE note_id = ?`, "0 first revisions", false},
+		"missing note":               {`DELETE FROM notes WHERE id = ?`, "the note is missing", false},
+		"unreadable aliases":         {`UPDATE notes SET aliases = '[' WHERE id = ?`, "cannot be read", false},
+		"wrong title key":            {`UPDATE notes SET title_key = 'x' WHERE id = ?`, "look up the title", true},
+		"missing tag":                {`DELETE FROM note_tags WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
+		"altered link":               {`UPDATE note_links SET target_key = 'x' WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
+		"altered alias date":         {`UPDATE note_aliases SET since = 1 WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
+		"missing search entry":       {`DELETE FROM search_agents WHERE rowid = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
+		"altered search entry":       {`UPDATE search_owner SET body = 'x' WHERE rowid = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
+		"no number for sync":         {`DELETE FROM note_sync WHERE note = (SELECT number FROM notes WHERE id = ?)`, "has no number", true},
+		"impossible number for sync": {`UPDATE note_sync SET change_number = 999 WHERE note = (SELECT number FROM notes WHERE id = ?)`, "has no number", true},
+		"confirmed elsewhere": {`UPDATE note_sync SET confirmed_id = (SELECT revision_id FROM notes WHERE title = 'Neighbour')
+			WHERE note = (SELECT number FROM notes WHERE id = ?)`, "the server confirmed", true},
 		"missing attachment record": {`DELETE FROM revision_attachments WHERE revision = (SELECT 1 FROM notes WHERE id = ?)`, "list of attachments", true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -114,7 +120,7 @@ func contentOf(t *testing.T, notebook *Notebook) (content string) {
 		rows, err := queryAll(s, scanText, `
 			SELECT concat_ws('|', id, revision_id, hidden, created_at, updated_at, deleted_at, title, kind, aliases, properties, body) FROM notes
 			UNION ALL
-			SELECT concat_ws('|', sequence, id, note_id, parent_id, created_at, unsent, hex(hash), hidden, deleted, title, kind,
+			SELECT concat_ws('|', sequence, id, note_id, parent_id, second_parent_id, created_at, hex(hash), hidden, deleted, title, kind,
 				aliases, properties, body) FROM revisions`)
 		content = strings.Join(rows, "\n")
 		return err

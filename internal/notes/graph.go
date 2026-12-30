@@ -174,7 +174,7 @@ func (w *graphWalk) targetsOf(number int64) ([]int64, error) {
 
 // sourcesOf returns the notes with a link that leads to a note, but no more than a graph can have.
 func (w *graphWalk) sourcesOf(number int64) ([]int64, error) {
-	return queryAll(w.session, scanNumber, `SELECT n.number`+w.viewer.sources()+` LIMIT ?2`, number, MaxGraphNodes+1)
+	return queryAll(w.session, scanNumber, `SELECT n.number FROM notes n WHERE `+w.viewer.isSource()+` ORDER BY n.title_key, n.id LIMIT ?2`, number, MaxGraphNodes+1)
 }
 
 func scanNumber(row scanner) (number int64, err error) {

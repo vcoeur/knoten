@@ -25,6 +25,10 @@ type searchDocument struct {
 	title, aliases, body string
 }
 
+func (d *searchDocument) equal(other *searchDocument) bool {
+	return d == other || d != nil && other != nil && *d == *other
+}
+
 // fold writes text in the form that search compares: lowercase, without accents, œ as oe, æ as ae, ß as ss.
 // Each character is folded by itself, so a word can be folded alone and compared with a folded text.
 func fold(text string) string {

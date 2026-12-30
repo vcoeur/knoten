@@ -1,7 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/url"
@@ -16,10 +18,17 @@ import (
 )
 
 const (
+	// Every database has pages of this size, the default of SQLite and the block size of the encryption.
+	pageSize = 4096
+	// plainHeader is the start of every SQLite database, once it is decrypted.
+	plainHeader = "SQLite format 3\x00"
+
 	// applicationID marks a file as a knoten database. It reads "knot" in ASCII.
 	applicationID = 0x6b6e6f74
 
 	busyTimeout = 10 * time.Second
+	// ownWritesTimeout is for changes of this same program. Longer, because one change of the largest note takes seconds.
+	ownWritesTimeout = 30 * time.Second
 
 	// mostConnections limits the memory of a server with many visitors: one connection can use up to 256 MB. Others wait for
 	// their turn, so nothing may ask for a second connection while it holds one.
@@ -147,34 +156,50 @@ func retry(read func() error) error {
 type fileIdentity struct {
 	applicationID int
 	schemaVersion int
-	pageCount     int
 }
 
-// inspect reads the first page of the database file and touches nothing else.
+// inspect reads the first page of the database file and touches nothing else. It does not ask SQLite about the content: while
+// the WAL is moved into the file, page by page, the rest of the file does not fit that page, and SQLite calls it malformed.
+// After a crash or on a full disk it stays like that until the WAL is moved again.
+func inspect(path string, key Key) (fileIdentity, error) {
+	connection, err := openUntouched(path, key)
+	if err != nil {
+		return fileIdentity{}, err
+	}
+	defer connection.Close()
+	file, err := mainFile(connection)
+	if err != nil {
+		return fileIdentity{}, err
+	}
+	page := make([]byte, pageSize)
+	_, err = file.ReadAt(page, 0) // Verifies the checksum, if the page has one.
+	// Only the text can be compared, as in lockFile. The errors of the operating system have another text.
+	if err != nil && err.Error() == sqlite3.IOERR_DATA.Error() {
+		return fileIdentity{}, fmt.Errorf("%w: its first page does not match its checksum", ErrDamaged)
+	}
+	if err != nil {
+		return fileIdentity{}, fmt.Errorf("read the first page: %w", err)
+	}
+	if !bytes.HasPrefix(page, []byte(plainHeader)) {
+		return fileIdentity{}, sqlite3.NOTADB
+	}
+	numberAt := func(offset int) int { return int(int32(binary.BigEndian.Uint32(page[offset:]))) }
+	return fileIdentity{applicationID: numberAt(68), schemaVersion: numberAt(60)}, nil // As the SQLite file format says.
+}
+
+// openUntouched opens a database file for reading, without its WAL.
 // "immutable" makes SQLite ignore the WAL and its index. Plain read-only mode is not enough:
 // with a wrong key it can rebuild the index as empty, and a second process could then overwrite the WAL.
-func inspect(path string, key Key) (fileIdentity, error) {
+func openUntouched(path string, key Key) (*sqlite3.Conn, error) {
 	address := databaseAddress(path, layerFor(key), url.Values{"mode": {"ro"}, "immutable": {"1"}})
 	connection, err := sqlite3.OpenFlags(address, sqlite3.OPEN_READONLY|sqlite3.OPEN_URI)
 	if err != nil {
-		return fileIdentity{}, fmt.Errorf("open the database read-only: %w", err)
+		return nil, fmt.Errorf("open the database read-only: %w", err)
 	}
-	defer connection.Close()
 	if err := unlock(connection, key); err != nil {
-		return fileIdentity{}, err
+		return nil, errors.Join(err, connection.Close())
 	}
-	return readIdentity(connection)
-}
-
-func readIdentity(connection *sqlite3.Conn) (identity fileIdentity, err error) {
-	if identity.applicationID, err = queryInt(connection, `PRAGMA application_id`); err != nil {
-		return fileIdentity{}, err
-	}
-	if identity.schemaVersion, err = queryInt(connection, `PRAGMA user_version`); err != nil {
-		return fileIdentity{}, err
-	}
-	identity.pageCount, err = queryInt(connection, `PRAGMA page_count`)
-	return identity, err
+	return connection, nil
 }
 
 // createEmptyDatabase writes a database with page checksums and no content.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -18,27 +19,37 @@ type Properties struct {
 	canonical string // Empty for the empty object, so that == compares two values.
 }
 
-// ParseProperties reads a JSON object. It refuses what JSON readers would silently change: a key given twice,
-// and half of a surrogate pair.
-func ParseProperties(text []byte) (Properties, error) {
+// CheckObject refuses a text that is not a JSON object, and what JSON readers would silently change: a key given twice, and half of a
+// surrogate pair. It copies nothing but the keys.
+func CheckObject(text []byte) error {
 	if !utf8.Valid(text) {
-		return Properties{}, fmt.Errorf("%w: %w", ErrBadProperties, ErrBadText)
+		return fmt.Errorf("%w: %w", ErrBadProperties, ErrBadText)
 	}
-	if !json.Valid(text) { // Also refuses extreme nesting, which readValue relies on.
-		return Properties{}, fmt.Errorf("%w: this is not JSON", ErrBadProperties)
+	if !json.Valid(text) { // Also refuses extreme nesting.
+		return fmt.Errorf("%w: this is not JSON", ErrBadProperties)
+	}
+	if bytes.TrimLeft(text, " \t\r\n")[0] != '{' {
+		return fmt.Errorf("%w: they must be a JSON object", ErrBadProperties)
 	}
 	if hasLoneSurrogate(text) {
-		return Properties{}, fmt.Errorf("%w: a \\u escape is half of a character", ErrBadProperties)
+		return fmt.Errorf("%w: a \\u escape is half of a character", ErrBadProperties)
+	}
+	if key, isRepeated := repeatedKey(text); isRepeated {
+		return fmt.Errorf("%w: the key %q is given twice", ErrBadProperties, Shorten(key))
+	}
+	return nil
+}
+
+// ParseProperties reads a JSON object with the rules of CheckObject.
+func ParseProperties(text []byte) (Properties, error) {
+	if err := CheckObject(text); err != nil {
+		return Properties{}, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(text))
 	decoder.UseNumber()
-	value, err := readValue(decoder)
-	if err != nil {
+	var object map[string]any
+	if err := decoder.Decode(&object); err != nil {
 		return Properties{}, fmt.Errorf("%w: %w", ErrBadProperties, err)
-	}
-	object, isObject := value.(map[string]any)
-	if !isObject {
-		return Properties{}, fmt.Errorf("%w: they must be a JSON object", ErrBadProperties)
 	}
 	if len(object) == 0 {
 		return Properties{}, nil
@@ -80,7 +91,7 @@ func (p Properties) With(values map[string]json.RawMessage, removed []string) (P
 	}
 	for key, value := range values {
 		if !json.Valid(value) {
-			return Properties{}, fmt.Errorf("%w: the value of %q is not JSON", ErrBadProperties, key)
+			return Properties{}, fmt.Errorf("%w: the value of %q is not JSON", ErrBadProperties, Shorten(key))
 		}
 		object[key] = value
 	}
@@ -99,42 +110,41 @@ func storedProperties(text string) Properties {
 	return Properties{text}
 }
 
-// readValue is needed because the standard decoder keeps only the last of two equal keys.
-func readValue(decoder *json.Decoder) (any, error) {
-	token, err := decoder.Token()
-	if err != nil {
-		return nil, err
-	}
-	switch token {
-	case json.Delim('{'):
-		object := map[string]any{}
-		for decoder.More() {
-			key, err := decoder.Token()
-			if err != nil {
-				return nil, err
+// repeatedKey looks through valid JSON for a key that one object has twice. The standard decoder keeps only the last one.
+func repeatedKey(text []byte) (key string, isRepeated bool) {
+	var open []map[string]bool // The keys of each list or object around this place. Nil as long as there are none.
+	for position := 0; position < len(text); position++ {
+		switch text[position] {
+		case '{', '[':
+			open = append(open, nil)
+		case '}', ']':
+			open = open[:len(open)-1]
+		case '"':
+			start := position
+			for position++; text[position] != '"'; position++ {
+				if text[position] == '\\' {
+					position++
+				}
 			}
-			if _, isRepeated := object[key.(string)]; isRepeated {
-				return nil, fmt.Errorf("the key %q is given twice", key)
+			next := position + 1
+			for next < len(text) && strings.IndexByte(" \t\r\n", text[next]) >= 0 {
+				next++
 			}
-			if object[key.(string)], err = readValue(decoder); err != nil {
-				return nil, err
+			if next == len(text) || text[next] != ':' {
+				continue // It is a value.
 			}
+			json.Unmarshal(text[start:position+1], &key) // Two ways to write a key can mean the same.
+			keys := &open[len(open)-1]
+			if (*keys)[key] {
+				return key, true
+			}
+			if *keys == nil {
+				*keys = map[string]bool{}
+			}
+			(*keys)[key] = true
 		}
-		_, err = decoder.Token() // The closing brace.
-		return object, err
-	case json.Delim('['):
-		list := []any{}
-		for decoder.More() {
-			value, err := readValue(decoder)
-			if err != nil {
-				return nil, err
-			}
-			list = append(list, value)
-		}
-		_, err = decoder.Token() // The closing bracket.
-		return list, err
 	}
-	return token, nil
+	return "", false
 }
 
 // hasLoneSurrogate looks through valid JSON for a \u escape that is half of a character.

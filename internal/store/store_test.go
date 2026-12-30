@@ -182,6 +182,36 @@ func TestOpenReportsWhyItRefuses(t *testing.T) {
 	requireSameContent(t, before, folderContent(t, folder))
 }
 
+// Damage in the first page is noticed before anything is written.
+func TestDamagedFirstPageIsNoticed(t *testing.T) {
+	bothKinds(t, func(t *testing.T, key Key) {
+		folder := t.TempDir()
+		path := filepath.Join(folder, "notes.db")
+		closeStore(t, createStore(t, path, key))
+		healthy, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, offset := range []int{0, 16, 20, 28, 60, 68, 100, 1000, 2048, pageSize - 1} {
+			damaged := bytes.Clone(healthy)
+			damaged[offset] ^= 4
+			if err := os.WriteFile(path, damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			const checksumMark = 20 // Without it the page is not verified, which only Open notices.
+			if err := CheckKey(path, key); err == nil && offset != checksumMark {
+				t.Errorf("CheckKey did not notice damage at byte %d", offset)
+			}
+			opened, err := Open(t.Context(), path, key)
+			if err == nil {
+				opened.Close()
+				t.Errorf("Open did not notice damage at byte %d", offset)
+			}
+			requireSameContent(t, map[string][]byte{path: damaged}, folderContent(t, folder))
+		}
+	})
+}
+
 func TestDatabaseWithoutChecksumsIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "notes.db")
 	connection, err := sqlite3.Open(path)
@@ -324,6 +354,140 @@ func TestMigrationsApplyInOrderAndOnlyOnce(t *testing.T) {
 	}
 	if _, err := opened.database.ExecContext(t.Context(), `SELECT * FROM partial`); err == nil {
 		t.Error("a failed migration left a table behind")
+	}
+}
+
+// createBeforeSync makes a database as the versions without sync did.
+func createBeforeSync(t *testing.T, path string, key Key) *Store {
+	t.Helper()
+	return createWithSchema(t, path, key, 3)
+}
+
+// createWithSchema makes a database as the versions with this schema did.
+func createWithSchema(t *testing.T, path string, key Key, version int) *Store {
+	t.Helper()
+	if err := createEmptyDatabase(path, key); err != nil {
+		t.Fatal(err)
+	}
+	database, err := openDatabase(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := migrate(t.Context(), database, migrations[:version]); err != nil {
+		t.Fatal(err)
+	}
+	return &Store{database, path, key, make(chan struct{}, 1)}
+}
+
+// Only an open database can be checked and repaired, so damage from before must not stop a migration. New damage must.
+func TestMigrationAcceptsOnlyOldBrokenReferences(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.db")
+	old := createBeforeSync(t, path, Key{})
+	const breakOne = `INSERT INTO revisions VALUES (NULL, hex(randomblob(8)), 'missing', NULL, NULL, 0, 1, 1, 'owner', 1, x'00', 0, 0, 'T', 'note', '[]', '{}', '')`
+	requireRefusal := func(brokenBefore int) {
+		t.Helper()
+		if err := migrate(t.Context(), old.database, append(migrations[:3:3], breakOne)); err == nil {
+			t.Errorf("a migration that breaks a reference was accepted, with %d broken before", brokenBefore)
+		}
+	}
+	requireRefusal(0)
+	connection, err := old.database.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = connection.ExecContext(t.Context(), `PRAGMA foreign_keys=off; `+breakOne+`; PRAGMA foreign_keys=on`)
+	if err := errors.Join(err, connection.Close()); err != nil {
+		t.Fatal(err)
+	}
+	requireRefusal(1)
+	closeStore(t, old)
+
+	opened, err := Open(t.Context(), path, Key{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if err := opened.Check(t.Context()); !errors.Is(err, ErrDamaged) {
+		t.Errorf("Check: got %v, want %v", err, ErrDamaged)
+	}
+}
+
+// Notes from before sync get numbers in the order of their latest changes, and nothing counts as sent.
+func TestMigrationNumbersTheNotes(t *testing.T) {
+	database := createBeforeSync(t, filepath.Join(t.TempDir(), "notes.db"), Key{}).database
+	run := func(statement string) {
+		t.Helper()
+		if _, err := database.ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const content = `0, 0, 'T', 'note', '[]', '{}', 'body'`
+	const three = ` FROM (VALUES (1), (2), (3))`
+	run(`BEGIN;
+		INSERT INTO notes SELECT column1, 'note' || column1, iif(column1 = 1, 'r4', 'r' || column1), 0, 1, 1, NULL, 'T', 't', 'note', '[]', '{}', 'body'` + three + `;
+		INSERT INTO revisions SELECT column1, 'r' || column1, 'note' || column1, NULL, NULL, 0, 1, 1, 'owner', column1 % 2, x'00', ` + content + three + `;
+		INSERT INTO revisions VALUES (4, 'r4', 'note1', 'r1', NULL, 0, 1, 1, 'owner', 1, x'00', ` + content + `);
+		COMMIT`)
+	if err := migrate(t.Context(), database, migrations); err != nil {
+		t.Fatal(err)
+	}
+	var order string
+	var marks, confirmed, revisions int
+	err := errors.Join(
+		database.QueryRowContext(t.Context(), `SELECT group_concat(note ORDER BY change_number), count(DISTINCT mark), count(confirmed_id)
+			FROM note_sync JOIN changes ON number = change_number`).Scan(&order, &marks, &confirmed),
+		database.QueryRowContext(t.Context(), `SELECT count(*) FROM revisions WHERE body = 'body'`).Scan(&revisions))
+	if err != nil || order != "2,3,1" || marks != 3 || confirmed != 0 || revisions != 4 {
+		t.Errorf("order %s, %d marks, %d confirmed, %d revisions (%v)", order, marks, confirmed, revisions, err)
+	}
+	run(`INSERT INTO changes (mark) VALUES ('next')`)
+	var next int
+	if err := database.QueryRowContext(t.Context(), `SELECT max(number) FROM changes`).Scan(&next); err != nil || next != 4 {
+		t.Errorf("the next number is %d (%v), want 4", next, err)
+	}
+}
+
+// Each database gets an identity of its own when it is made or migrated, and keeps it when it is opened again or copied.
+func TestMigrationGivesAnIdentity(t *testing.T) {
+	folder := t.TempDir()
+	identityOf := func(opened *Store) (identity string) {
+		t.Helper()
+		if err := opened.database.QueryRowContext(t.Context(), `SELECT identity FROM access_identity`).Scan(&identity); err != nil || len(identity) != 32 {
+			t.Fatalf("got %q, %v", identity, err)
+		}
+		return identity
+	}
+	path, copied := filepath.Join(folder, "old.db"), filepath.Join(folder, "copy.db")
+	old := createWithSchema(t, path, Key{}, 4)
+	execute(t, old, `INSERT INTO access_tokens VALUES ('helper', x'01', 'agent', 'read', 1, NULL, NULL, NULL)`)
+	closeStore(t, old)
+	open := func(path string) *Store {
+		t.Helper()
+		opened, err := Open(t.Context(), path, Key{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { opened.Close() })
+		return opened
+	}
+	migrated := open(path)
+	identity := identityOf(migrated)
+	if again := identityOf(open(path)); again != identity {
+		t.Errorf("opened again, it is %s instead of %s", again, identity)
+	}
+	if err := migrated.Backup(t.Context(), copied); err != nil {
+		t.Fatal(err)
+	}
+	if ofCopy := identityOf(open(copied)); ofCopy != identity {
+		t.Errorf("the copy has %s instead of %s", ofCopy, identity)
+	}
+	if other := identityOf(createStore(t, filepath.Join(folder, "new.db"), Key{})); other == identity {
+		t.Error("two databases have the same identity")
+	}
+	var tokens int
+	if err := migrated.database.QueryRowContext(t.Context(), `SELECT count(*) FROM access_tokens WHERE name = 'helper'`).Scan(&tokens); err != nil || tokens != 1 {
+		t.Errorf("%d tokens, %v", tokens, err)
 	}
 }
 

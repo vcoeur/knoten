@@ -30,7 +30,10 @@ const sentences: [said: RegExp, sentence: (texts: Texts, ...found: string[]) => 
   [/^(?:not a valid kind|over a limit: its kind)/, ({ errors }) => errors.kind],
   [/^not a usable token: .* cannot be the name of an agent$/s, ({ errors }) => errors.tokenName],
   [/^not a usable token: its end/, ({ errors }) => errors.tokenEnd],
-  [/^(?:not a valid attachment: .* is not a file name$|over a limit: the name or)/s, ({ errors }) => errors.fileName],
+  [
+    /^(?:not a valid attachment: .* is not a file name$|over a limit: the name or the media type)/s,
+    ({ errors }) => errors.fileName,
+  ],
   [
     /^(?:alias: )?over a limit: a title or an alias .* (\d+) bytes/,
     (texts, most) => overLimit(texts, "name_bytes", most),
