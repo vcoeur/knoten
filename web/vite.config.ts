@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defaultAllowedOrigins, defineConfig, type Plugin } from "vite";
+import { listLibraries } from "./libraries.ts";
 
 const smallestToCompress = 1024;
 
@@ -32,7 +33,8 @@ function compress(): Plugin {
 
 /**
  * Makes Excalidraw load everything from this server. By itself, it gets fonts from another site if it does not find them.
- * The font for Chinese (13 MB) and the languages that these pages do not have are left out.
+ * The font for Chinese (13 MB) and the languages that these pages do not have are left out, and so is Liberation Sans, which no
+ * menu offers: its version 1.05 is under the GPL, and whoever gives it to others must also give its source.
  */
 function excalidrawFromHere(isBuild: boolean): Plugin {
   const noDiagrams = "\0no-diagrams-in-drawings";
@@ -63,7 +65,7 @@ function excalidrawFromHere(isBuild: boolean): Plugin {
       const imports: string[] = [];
       const withFonts = withoutFallback.replace(/"(\.\/fonts\/([^/"]+)\/[^"]+\.woff2)"/g, (_, file, family) => {
         // Another font instead of none: a text that has one font without a file gets none of its fonts.
-        if (family === "Xiaolai") return "new URL(font0, location.origin).href";
+        if (family === "Xiaolai" || family === "Liberation") return "new URL(font0, location.origin).href";
         imports.push(`import font${imports.length} from "${file}?url";`);
         return `new URL(font${imports.length - 1}, location.origin).href`;
       });
@@ -76,7 +78,13 @@ function excalidrawFromHere(isBuild: boolean): Plugin {
 const knoten = process.env.KNOTEN_URL ?? "http://127.0.0.1:7979";
 
 export default defineConfig(({ command }) => ({
-  plugins: [excalidrawFromHere(command === "build"), tailwindcss(), react(), compress()],
+  plugins: [
+    excalidrawFromHere(command === "build"),
+    tailwindcss(),
+    react(),
+    listLibraries("build/libraries.json"),
+    compress(),
+  ],
   optimizeDeps: { rolldownOptions: { plugins: [excalidrawFromHere(false)] } },
   build: {
     outDir: "../internal/web/dist",

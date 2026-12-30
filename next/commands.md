@@ -1,6 +1,6 @@
 # Commands of knoten, Go version
 
-One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema --json` describes everything on this page for programs.
+One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema --json` describes everything on this page for programs. If you are new to knoten, start with [the guide](guide.md).
 
 ## Start
 
@@ -16,8 +16,9 @@ knoten search "gard"
 | Command | What it does |
 |---|---|
 | `knoten init` | Creates the database, and a key if there is none. `--plain` creates it without encryption. No other command creates a database, except `backup restore` |
-| `knoten status` | Shows which database is used, by whom, and how many notes it has |
-| `knoten version` | Shows the version |
+| `knoten status` | Shows which database is used, by whom, and how many notes it has. With `--server`, it only asks the running server of the database whether it answers, for 3 seconds at most, and needs no key. The exit code is 2 if it does not |
+| `knoten version` | Shows the version, as `knoten --version` does |
+| `knoten licenses` | Shows the licenses of knoten and of everything in it. A program from `make go-build` has them only after `make go-notices` |
 | `knoten schema` | Lists the commands. With `--json`, also flags, errors, limits and environment variables |
 
 ## Where things are
@@ -243,7 +244,7 @@ A shell shows another code if the program is killed by a signal, for example 141
 | `unauthorized` | 1 | The server does not accept the pairing code, or not this device any more. The message says what to do |
 | `wrong_server` | 1 | This database cannot sync with what is at the address: another server than the one that was connected, another version of sync, a copy of the same database, or a redirect |
 | `too_many_attempts` | 2 | The server got too many wrong codes or tokens. The message says how long to wait |
-| `unreachable` | 2 | The server cannot be reached, or the connection broke. Try again later |
+| `unreachable` | 2 | The server cannot be reached, or the connection broke. Try again later. For `status --server`: no server answers |
 | `disk_full` | 2 | The disk of the server has too little free space. What the server had for this device was still received |
 | `server_failed` | 2 | The server refused or failed in another way. The message has its status, its error and what it says |
 | `bad_changes` | 2 | The answer cannot come from a knoten server that works. Another site may be at this address |

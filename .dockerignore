@@ -1,0 +1,17 @@
+# Only what the Dockerfile needs, so a key, a database or a setting beside these files stays out. The build sees everything that lies
+# in the folders below, so put nothing private there.
+*
+!LICENSE
+!cmd
+!internal
+!release
+!web
+!go.mod
+!go.sum
+
+# Built anew in the image.
+internal/licenses/notices/licenses.txt
+internal/web/dist/*
+!internal/web/dist/.keep
+web/build
+web/node_modules

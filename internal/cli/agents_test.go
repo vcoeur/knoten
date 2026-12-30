@@ -146,7 +146,7 @@ func TestSkill(t *testing.T) {
 func TestSkillAndGuideMatchTheCommands(t *testing.T) {
 	h := newHome(t)
 	schema := h.json("schema")
-	flags := map[string]bool{"--help": true, "--wait": true} // The second one is of an editor.
+	flags := map[string]bool{"--help": true, "--version": true, "--wait": true} // The first two are of no command, the third is of an editor.
 	names := map[string]bool{"help": true}
 	collectFlags := func(list any) {
 		for _, flag := range list.([]any) {

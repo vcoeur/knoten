@@ -121,6 +121,8 @@ const (
 )
 
 func (p *program) commands() *cobra.Command {
+	var asksForVersion bool
+	version := p.versionCommand()
 	root := &cobra.Command{
 		Use:           "knoten",
 		Short:         "Keep linked notes in one local database",
@@ -137,6 +139,9 @@ func (p *program) commands() *cobra.Command {
 		return noSuchCommand(root, given[0])
 	}
 	root.RunE = func(*cobra.Command, []string) error {
+		if asksForVersion {
+			return version.RunE(version, nil)
+		}
 		if p.json {
 			return usageError("no command was given. `knoten schema --json` lists them")
 		}
@@ -144,6 +149,7 @@ func (p *program) commands() *cobra.Command {
 	}
 	root.SetFlagErrorFunc(explainFlagError)
 	root.SetHelpCommand(p.helpCommand(root))
+	root.Flags().BoolVar(&asksForVersion, "version", false, "show the version of knoten") // The flag of the library ignores --json.
 	flags := root.PersistentFlags()
 	flags.BoolVar(&p.json, "json", false, "print one JSON document")
 	flags.Var(&p.database, "database", "use the database at `PATH`")
@@ -158,7 +164,7 @@ func (p *program) commands() *cobra.Command {
 		}
 		root.AddCommand(commands...)
 	}
-	add(groupStart, "Start", p.initCommand(), p.statusCommand(), p.versionCommand(), p.schemaCommand(root))
+	add(groupStart, "Start", p.initCommand(), p.statusCommand(), version, p.licensesCommand(), p.schemaCommand(root))
 	add(groupRead, "Read", p.readCommand(), p.listCommand(), p.searchCommand(), p.linksCommand(), p.backlinksCommand(),
 		p.graphCommand(), p.unresolvedCommand(), p.tagsCommand(), p.kindsCommand(), p.duplicatesCommand())
 	add(groupWrite, "Write", p.createCommand(), p.editCommand(), p.appendCommand(), p.renameCommand(), p.deleteCommand(),

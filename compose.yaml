@@ -1,0 +1,37 @@
+# An example for a server of your own, behind a reverse proxy with HTTPS. Change the address in `command` first.
+#
+#   docker compose build
+#   docker compose run --rm knoten init            # Makes the database and its key
+#   docker compose run --rm knoten password set    # At least 12 characters
+#   docker compose up --detach
+#   docker compose cp knoten:/key/knoten.key ~     # Move it to another device: without it, the notes are lost
+#
+# Later: docker compose exec knoten knoten status
+
+services:
+  knoten:
+    build: .
+    image: knoten:local
+    command: [serve, --listen, "0.0.0.0:7979", --public-url, "https://notes.example.org", --trusted-proxy, 172.30.79.0/24]
+    volumes:
+      - data:/data
+      - key:/key
+    # The proxy joins this network and passes requests on to knoten:7979. No port is published: visitors could go around the proxy.
+    networks: [proxy]
+    restart: unless-stopped
+    stop_grace_period: 30s # knoten gives requests that run up to 10 seconds.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:
+  key:
+
+networks:
+  proxy:
+    name: knoten-proxy
+    ipam:
+      config:
+        - subnet: 172.30.79.0/24
