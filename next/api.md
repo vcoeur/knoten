@@ -1019,6 +1019,66 @@ GET /api/v1/status
 }
 ```
 
+### `GET /api/v1/connection`
+
+Needs: **owner**
+
+How this database syncs with the server that it is [connected to](README.md#sync). It is about this database as a device, while the calls [under `sync/`](#sync) are for the devices of this server. It asks nothing of the other server, and never waits for a sync. The token is never in the answer.
+
+`state` is one of:
+
+| State | What it means |
+|---|---|
+| `not_connected` | The database is not connected to a server |
+| `bad_connection` | The file with the connection is damaged, or others can read it |
+| `starting` | No sync has ended yet, since the start or since `knoten connect` |
+| `works` | Everything went across |
+| `waits` | Sync works, but some notes or files wait for a later one |
+| `needs_owner` | Sync works, but some notes or files need the owner |
+| `failed` | The last sync failed. Another one follows by itself |
+| `stopped` | No sync can work with this connection any more |
+
+- `message` says it in the words of the log. After an error, it also has the reason and what to do, and can name an address. `error` is the kind of the error, also one that only [the commands](commands.md#output-for-programs) have, or `null`.
+- `last_success` is when the last sync that worked ended. `waiting`, `more_waiting` and `need_owner` are what it left, as in the answer of [`knoten sync`](commands.md#sync), and stay after an error. `waiting` lists 100 at most, `more_waiting` counts the others, and `need_owner` counts in both. Only what this server did is there, not a `knoten sync` beside it.
+- The other fields are those of `knoten sync status`, as the database is now. `notes_to_hide` counts notes that agents can perhaps still read on the other server.
+
+```http
+GET /api/v1/connection
+```
+
+```json
+{
+  "state": "needs_owner",
+  "error": null,
+  "message": "sync works, but some notes or files need the owner. `knoten sync` lists them",
+  "last_success": "2026-12-26T05:40:32.962Z",
+  "waiting": [
+    {
+      "id": null,
+      "file": "8a1a2e2a9ab1c1ff3b0f1d5a3ed1d5f6cb0b7a4c0e7a4e6d3c1b9f8e7d6c5b4a",
+      "to_server": true,
+      "error": "over_limit",
+      "message": "the file is too large for the server",
+      "needs_owner": true
+    }
+  ],
+  "more_waiting": 0,
+  "need_owner": 1,
+  "connection": {
+    "address": "https://notes.example.org",
+    "name": "laptop",
+    "device_id": "6LGSPR3Z2APHEJRNAHUY5SLJ4E"
+  },
+  "has_synced": true,
+  "notes_to_send": 1,
+  "notes_to_hide": 0,
+  "notes_to_receive": 0,
+  "files_to_receive": 0,
+  "problems": [],
+  "more_problems": 0
+}
+```
+
 ### `GET /api/v1/check`
 
 Needs: **owner**

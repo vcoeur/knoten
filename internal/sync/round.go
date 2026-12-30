@@ -23,6 +23,8 @@ type Result struct {
 	MoreWaiting int
 	// NeedOwner counts those that need the owner, also among those that the list leaves out.
 	NeedOwner int
+	// Conflicts counts the notes that were made here to keep the version of this device, because the server's version contradicts it.
+	Conflicts int
 	// ComparedAll means that the server did not know what this device had read, as after a restore from a backup. The device has
 	// forgotten what the server has, and the next round compares every note.
 	ComparedAll bool
@@ -112,6 +114,7 @@ func (d *Device) Sync(ctx context.Context) (Result, error) {
 		total.NotesReceived += result.NotesReceived
 		total.FilesSent += result.FilesSent
 		total.FilesReceived += result.FilesReceived
+		total.Conflicts += result.Conflicts
 		total.newFiles += result.newFiles
 		total.ComparedAll = total.ComparedAll || result.ComparedAll
 		total.Waiting, total.MoreWaiting, total.NeedOwner = result.Waiting, result.MoreWaiting, result.NeedOwner
@@ -537,10 +540,13 @@ func (r *round) take(note *notes.WantedNote, part exchange.SyncPart, came map[st
 		note.After = received[len(received)-1].ID
 		return true, nil
 	}
-	err = r.notes.Merge(r.ctx, notes.Owner(), *note, *part.Head, r.connection.Name, newest)
+	madeConflict, err := r.notes.Merge(r.ctx, notes.Owner(), *note, *part.Head, r.connection.Name, newest)
 	switch {
 	case err == nil:
 		r.result.NotesReceived++
+		if madeConflict {
+			r.result.Conflicts++
+		}
 		return false, nil
 	case r.ctx.Err() != nil:
 		return false, r.ctx.Err()

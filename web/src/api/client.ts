@@ -25,6 +25,7 @@ import type {
   SearchResult,
   Session,
   Status,
+  SyncState,
   TagCount,
   Token,
   TrashedSummary,
@@ -176,6 +177,7 @@ export const api = {
   me: () => ask<Caller>("GET", "/api/v1/me"),
   limits: () => ask<Limits>("GET", "/api/v1/limits"),
   status: () => ask<Status>("GET", "/api/v1/status"),
+  connection: () => ask<SyncState>("GET", "/api/v1/connection"),
   check: (signal: AbortSignal) => ask<Health>("GET", "/api/v1/check", { signal, mayTakeLong: true }),
 
   list: (choice: NoteChoice, signal?: AbortSignal) =>

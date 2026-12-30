@@ -3,6 +3,7 @@ import { usePageTitle } from "../components/basics";
 import { Devices, Logins, Tokens } from "../components/SettingsAccess";
 import { Appearance, Formatting, Shortcuts } from "../components/SettingsAppearance";
 import { Check, ServerStatus } from "../components/SettingsServer";
+import { SyncWithServer } from "../components/SettingsSync";
 import { useTexts } from "../preferences";
 
 export function SettingsPage() {
@@ -28,6 +29,9 @@ export function SettingsPage() {
       </Section>
       <Section title={texts.settings.devices}>
         <Devices />
+      </Section>
+      <Section title={texts.sync.title}>
+        <SyncWithServer />
       </Section>
       <Section title={texts.settings.server}>
         <ServerStatus />

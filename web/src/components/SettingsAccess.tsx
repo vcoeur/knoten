@@ -334,6 +334,9 @@ export function Devices() {
         <NewSecret secret={code.code} onClose={close}>
           <p>{texts.settings.newPairingCode(fullDate(code.expires, language))}</p>
           <p>{texts.settings.pairingCodeWarning}</p>
+          <p>
+            <Rich text={texts.settings.pairingCodeUse} />
+          </p>
         </NewSecret>
       )}
       <button ref={addButton} type="button" className="button button-main" disabled={isBusy} onClick={add}>

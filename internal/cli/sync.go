@@ -37,6 +37,7 @@ func (v *vault) runServer(ctx context.Context, running *server.Server) error {
 		stopUnused(ctx, running)
 		return err
 	}
+	running.SyncState = func(ctx context.Context) (exchange.SyncState, error) { return syncStateOf(ctx, device) }
 	following, stop := context.WithCancel(ctx)
 	ended := make(chan struct{})
 	go func() {
@@ -50,15 +51,8 @@ func (v *vault) runServer(ctx context.Context, running *server.Server) error {
 	return running.Run(ctx)
 }
 
-// connectionDocument never has the token.
-type connectionDocument struct {
-	Address  string `json:"address"`
-	Name     string `json:"name"`
-	DeviceID string `json:"device_id"`
-}
-
-func newConnectionDocument(connection sync.Connection) connectionDocument {
-	return connectionDocument{connection.Address, connection.Name, connection.DeviceID}
+func newConnectionDocument(connection sync.Connection) exchange.Connection {
+	return exchange.Connection{Address: connection.Address, Name: connection.Name, DeviceID: connection.DeviceID}
 }
 
 func (p *program) connectCommand() *cobra.Command {
@@ -154,19 +148,9 @@ func connectFailure(err error, name string) error {
 	return syncFailure(err)
 }
 
-// waitingDocument is a note or a file that waits, and why.
-type waitingDocument struct {
-	ID         *string `json:"id"`   // Of the note, or nil.
-	File       *string `json:"file"` // The hash of the file, or nil.
-	ToServer   bool    `json:"to_server"`
-	Error      *string `json:"error"` // Nil if the reason has no kind.
-	Message    string  `json:"message"`
-	NeedsOwner bool    `json:"needs_owner"`
-}
-
-func newWaitingDocument(waiting sync.Waiting) waitingDocument {
-	return waitingDocument{exchange.NilIfEmpty(waiting.NoteID), exchange.NilIfEmpty(waiting.FileHash), waiting.ToServer,
-		exchange.NilIfEmpty(waiting.Kind), waiting.Reason, waiting.NeedsOwner}
+func newWaitingDocument(waiting sync.Waiting) exchange.SyncWaiting {
+	return exchange.SyncWaiting{ID: exchange.NilIfEmpty(waiting.NoteID), File: exchange.NilIfEmpty(waiting.FileHash), ToServer: waiting.ToServer,
+		Error: exchange.NilIfEmpty(waiting.Kind), Message: waiting.Reason, NeedsOwner: waiting.NeedsOwner}
 }
 
 func describeWaiting(waiting sync.Waiting) string {
@@ -181,14 +165,15 @@ func describeWaiting(waiting sync.Waiting) string {
 }
 
 type syncDocument struct {
-	NotesSent     int               `json:"notes_sent"`
-	NotesReceived int               `json:"notes_received"`
-	FilesSent     int               `json:"files_sent"`
-	FilesReceived int               `json:"files_received"`
-	ComparedAll   bool              `json:"compared_all"` // The server was restored from a backup, or does not know this device's changes.
-	Waiting       []waitingDocument `json:"waiting"`
-	MoreWaiting   int               `json:"more_waiting"` // How many the list leaves out.
-	Again         bool              `json:"again"`        // Another sync at once can do more.
+	NotesSent     int                    `json:"notes_sent"`
+	NotesReceived int                    `json:"notes_received"`
+	FilesSent     int                    `json:"files_sent"`
+	FilesReceived int                    `json:"files_received"`
+	Conflicts     int                    `json:"conflicts"`    // The conflict notes that this sync made.
+	ComparedAll   bool                   `json:"compared_all"` // The server was restored from a backup, or does not know this device's changes.
+	Waiting       []exchange.SyncWaiting `json:"waiting"`
+	MoreWaiting   int                    `json:"more_waiting"` // How many the list leaves out.
+	Again         bool                   `json:"again"`        // Another sync at once can do more.
 }
 
 func (p *program) syncCommand() *cobra.Command {
@@ -204,6 +189,9 @@ func (p *program) syncCommand() *cobra.Command {
 				if done.NotesSent+done.NotesReceived+done.FilesSent+done.FilesReceived > 0 {
 					before = "Before that: " + describeExchanged(done)
 				}
+				if done.Conflicts > 0 {
+					before += ". " + describeConflicts(done.Conflicts)
+				}
 				return result{}, extend(syncFailure(err), before, nil)
 			}
 			return syncResult(done), nil
@@ -216,9 +204,14 @@ func describeExchanged(done sync.Result) string {
 	return fmt.Sprintf("%d notes and %d files sent, %d notes and %d files received", done.NotesSent, done.FilesSent, done.NotesReceived, done.FilesReceived)
 }
 
+func describeConflicts(count int) string {
+	return fmt.Sprintf("Conflict notes made: %d. They keep what was changed here, because it contradicts the server. `knoten search conflict` finds them, "+
+		"and the web pages compare them, under \"Conflicts\"", count)
+}
+
 // syncResult has the exit code 1 if something waits for the owner, as a batch has it for an item that failed.
 func syncResult(done sync.Result) result {
-	document := syncDocument{done.NotesSent, done.NotesReceived, done.FilesSent, done.FilesReceived, done.ComparedAll, []waitingDocument{}, done.MoreWaiting, done.Again}
+	document := syncDocument{done.NotesSent, done.NotesReceived, done.FilesSent, done.FilesReceived, done.Conflicts, done.ComparedAll, []exchange.SyncWaiting{}, done.MoreWaiting, done.Again}
 	outcome, unlistedForOwner := result{}, done.NeedOwner
 	if done.NeedOwner > 0 {
 		outcome.code = exitUserError
@@ -234,6 +227,9 @@ func syncResult(done sync.Result) result {
 		}
 	}
 	outcome.data, outcome.text = document, "Done: "+describeExchanged(done)+"\n"
+	if done.Conflicts > 0 {
+		outcome.text += describeConflicts(done.Conflicts) + "\n"
+	}
 	if done.ComparedAll {
 		outcome.text += "The server did not know what this device had read, as after a restore from a backup, so every note was compared\n"
 	}
@@ -252,23 +248,6 @@ func syncResult(done sync.Result) result {
 	return outcome
 }
 
-type syncStatusDocument struct {
-	Connection     *connectionDocument `json:"connection"` // Nil if there is none.
-	HasSynced      bool                `json:"has_synced"` // False also when everything must be compared again.
-	NotesToSend    int                 `json:"notes_to_send"`
-	NotesToHide    int                 `json:"notes_to_hide"` // Of those to send: agents can still read them on the server.
-	NotesToReceive int                 `json:"notes_to_receive"`
-	FilesToReceive int                 `json:"files_to_receive"`
-	Problems       []problemDocument   `json:"problems"`
-	MoreProblems   int                 `json:"more_problems"` // How many the list leaves out.
-}
-
-type problemDocument struct {
-	ID       string `json:"id"`
-	ToServer bool   `json:"to_server"`
-	Message  string `json:"message"`
-}
-
 func (p *program) syncStatusCommand() *cobra.Command {
 	return forOwner(p.notesCommand("status", "Show the server of this database, what waits and what went wrong, without asking the server",
 		func(ctx context.Context, v *vault, _ []string) (result, error) {
@@ -280,18 +259,66 @@ func (p *program) syncStatusCommand() *cobra.Command {
 			if err != nil {
 				return result{}, syncFailure(err)
 			}
-			document := syncStatusDocument{nil, status.HasSynced, status.NotesToSend, status.NotesToHide, status.NotesToReceive, status.FilesToReceive,
-				[]problemDocument{}, status.MoreProblems}
-			for _, problem := range status.Problems {
-				document.Problems = append(document.Problems, problemDocument{problem.NoteID, problem.ToServer, problem.Reason})
-			}
+			document := newSyncStatusDocument(status)
 			if status.Connection == nil {
 				return result{data: document, text: "This database is not connected to a server. `knoten connect` does that\n"}, nil
 			}
-			connection := newConnectionDocument(*status.Connection)
-			document.Connection = &connection
 			return result{data: document, text: describeSyncStatus(status)}, nil
 		}))
+}
+
+func newSyncStatusDocument(status sync.Status) exchange.SyncStatus {
+	document := exchange.SyncStatus{HasSynced: status.HasSynced, NotesToSend: status.NotesToSend, NotesToHide: status.NotesToHide,
+		NotesToReceive: status.NotesToReceive, FilesToReceive: status.FilesToReceive, Problems: []exchange.SyncProblem{}, MoreProblems: status.MoreProblems}
+	for _, problem := range status.Problems {
+		document.Problems = append(document.Problems, exchange.SyncProblem{ID: problem.NoteID, ToServer: problem.ToServer, Message: problem.Reason})
+	}
+	if status.Connection != nil {
+		connection := newConnectionDocument(*status.Connection)
+		document.Connection = &connection
+	}
+	return document
+}
+
+// syncStateOf puts together what the database and the loop of a server know of its sync.
+func syncStateOf(ctx context.Context, device *sync.Device) (exchange.SyncState, error) {
+	status, err := device.Status(ctx)
+	if errors.Is(err, sync.ErrBadConnection) {
+		state := exchange.NewSyncState("bad_connection", "")
+		state.Error, state.Message = explainSync(err)
+		return state, nil
+	}
+	if err != nil {
+		return exchange.SyncState{}, err
+	}
+	if status.Connection == nil {
+		return exchange.NotConnected(), nil
+	}
+	following := device.Following(*status.Connection)
+	state := exchange.NewSyncState(string(following.State), following.Message)
+	state.SyncStatus = newSyncStatusDocument(status)
+	state.MoreWaiting, state.NeedOwner = following.MoreWaiting, following.NeedOwner
+	for _, waiting := range following.Waiting {
+		state.Waiting = append(state.Waiting, newWaitingDocument(waiting))
+	}
+	if !following.LastSuccess.IsZero() {
+		moment := exchange.Moment(following.LastSuccess)
+		state.LastSuccess = &moment
+	}
+	if following.Err != nil {
+		kind, message := explainSync(following.Err)
+		state.Error, state.Message = kind, state.Message+": "+message
+	}
+	return state, nil
+}
+
+// explainSync returns the kind of an error, or nil, and what `knoten sync` says of it.
+func explainSync(err error) (kind *string, message string) {
+	name, advice := adviceOnSync(err)
+	if message = err.Error(); advice != "" {
+		message += ". " + advice
+	}
+	return exchange.NilIfEmpty(name), message
 }
 
 func describeSyncStatus(status sync.Status) string {
@@ -333,8 +360,8 @@ func (p *program) disconnectCommand() *cobra.Command {
 				return result{}, syncFailure(err)
 			}
 			document := struct {
-				Disconnected bool                `json:"disconnected"`
-				Connection   *connectionDocument `json:"connection"` // Nil if it could not be read.
+				Disconnected bool                 `json:"disconnected"`
+				Connection   *exchange.Connection `json:"connection"` // Nil if it could not be read.
 			}{Disconnected: true}
 			if removed == (sync.Connection{}) {
 				return result{data: document, text: "Disconnected. The connection was damaged, so its server is not known. Every note stays here\n" +

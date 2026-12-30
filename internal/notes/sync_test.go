@@ -841,7 +841,7 @@ func TestANoteThatChangesDuringItsMerge(t *testing.T) {
 		}
 		return usual()
 	}
-	if err := device.Merge(t.Context(), Owner(), WantedNote{NoteID: note.ID}, head, "laptop", Position{}); err != nil {
+	if _, err := device.Merge(t.Context(), Owner(), WantedNote{NoteID: note.ID}, head, "laptop", Position{}); err != nil {
 		t.Fatal(err)
 	}
 	device.now = usual
@@ -1212,7 +1212,8 @@ func TestALongHistoryDoesNotBlock(t *testing.T) {
 			return err
 		},
 		"merge": func() error {
-			return w.devices[0].Merge(t.Context(), Owner(), WantedNote{NoteID: id}, head, "laptop", Position{})
+			_, err := w.devices[0].Merge(t.Context(), Owner(), WantedNote{NoteID: id}, head, "laptop", Position{})
+			return err
 		},
 	} {
 		place := map[string]*syncPlace{"accept": w.server, "merge": w.devices[0]}[name]
@@ -1330,7 +1331,8 @@ func TestANoteThatChangesAllTheTime(t *testing.T) {
 		t.Fatalf("the list has %+v", wanted)
 	}
 	attempts = 0
-	requireError(t, "the merge", device.Merge(t.Context(), Owner(), wanted[0], theirs.RevisionID, "laptop", Position{}), ErrChangedMeanwhile)
+	_, err = device.Merge(t.Context(), Owner(), wanted[0], theirs.RevisionID, "laptop", Position{})
+	requireError(t, "the merge", err, ErrChangedMeanwhile)
 	if attempts != mostAttempts {
 		t.Errorf("the merge was tried %d times, want %d", attempts, mostAttempts)
 	}
@@ -1378,7 +1380,8 @@ func TestTwoRoundsOfOneDevice(t *testing.T) {
 	}
 	for name, finish := range map[string]func(wanted WantedNote, head string) error{
 		"merged": func(wanted WantedNote, head string) error {
-			return device.Merge(t.Context(), Owner(), wanted, head, "laptop", Position{})
+			_, err := device.Merge(t.Context(), Owner(), wanted, head, "laptop", Position{})
+			return err
 		},
 		"not found": func(wanted WantedNote, _ string) error {
 			return device.SetProblem(t.Context(), Owner(), wanted, ErrNotFound, changesOf(t, w.server.Notebook, Position{}).Newest)

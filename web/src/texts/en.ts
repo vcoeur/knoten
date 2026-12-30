@@ -1,6 +1,13 @@
 import { named } from "../names";
 
 const notes = (count: number) => (count === 1 ? "1 note" : `${count} notes`);
+const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
+
+/** Those that a list leaves out can be of both kinds. */
+const notesAndFiles = (ofNotes: number, ofFiles: number, unlisted: number) => {
+  if (unlisted > 0) return `${ofNotes + ofFiles + unlisted} notes and files`;
+  return [ofNotes > 0 && notes(ofNotes), ofFiles > 0 && files(ofFiles)].filter(Boolean).join(" and ");
+};
 
 export const en = {
   language: "en" as "en" | "fr",
@@ -258,6 +265,7 @@ export const en = {
   },
   conflicts: {
     title: "Conflicts",
+    titleOfNote: (title: string) => `Conflicts of the note ${title}`,
     count: (count: number) => `Conflicts: ${count}`,
     help: "Sync could not put the version of a device together with the one of the server, so it has kept both. Choose what to do with them.",
     empty: "There are no conflicts.",
@@ -287,11 +295,63 @@ export const en = {
     keepOther: "Keep it as a note",
     ownTitle: "New title of the other version",
     failed: "The conflict is not settled.",
+    unknown: "It is not known whether the conflict is settled: the answer of the server is missing.",
     unsaved: "The latest text of the note could not be saved. Open the note first.",
     currentKept: "The current version is kept. The other one is in the trash.",
     otherUsed: "The note has the other version now. The earlier one is in its history.",
     bothKept: (title: string) => `The other version is the note “${named(title)}” now.`,
     otherTrashed: "The other version is in the trash.",
+  },
+  sync: {
+    title: "Sync with a server",
+    notConnected:
+      "This database is not connected to a server. To sync it with your own server, make a code there and run `knoten connect` on this computer.",
+    badConnection: "Sync does not work: the connection to the server cannot be used.",
+    badConnectionHelp:
+      "Its file is damaged, or other users of this computer can read it. Run `knoten disconnect`, and then `knoten connect` with a new code.",
+    starting: "No sync has ended yet. The first one can take long.",
+    works: "Sync works.",
+    waits: (ofNotes: number, ofFiles: number, unlisted: number) =>
+      `Sync works, but ${notesAndFiles(ofNotes, ofFiles, unlisted)} must wait for a later one.`,
+    needsYou: (ofNotes: number, ofFiles: number, unlisted: number) =>
+      `Sync works, but this needs you: ${notesAndFiles(ofNotes, ofFiles, unlisted)}.`,
+    failed: "The last sync has failed. knoten tries again by itself.",
+    stopped: "Sync has stopped, and does not start again by itself.",
+    last: (date: string) => `Last sync: ${date}.`,
+    lastThatWorked: (date: string) => `The last one that worked: ${date}.`,
+    noneWorked: "None has worked since knoten was started.",
+    reasons: {
+      unreachable: "The server cannot be reached. It may be stopped, or the network is down.",
+      unauthorized:
+        "The server does not know this device any more. Run `knoten disconnect`, and then `knoten connect` with a new code.",
+      wrong_server:
+        "At this address is another server, another version of knoten or a copy of this database. The message says what to do.",
+      server_failed: "The server refuses, or something goes wrong in it.",
+      disk_full: "The disk of the server has too little free space.",
+      too_many_attempts: "The server asks to wait.",
+    } as Record<string, string>,
+    message: "Message",
+    toHide: (count: number) =>
+      `${count === 1 ? "1 note is" : `${count} notes are`} hidden here, but not on the server yet. Agents can still read ${count === 1 ? "it" : "them"} there, if ${count === 1 ? "it was" : "they were"} sent before.`,
+    address: "Server",
+    device: "This device",
+    toSend: "To send",
+    toReceive: "To receive",
+    notesAndFiles: (ofNotes: number, ofFiles: number) => `${notes(ofNotes)}, ${files(ofFiles)}`,
+    needYouList: "Needs you",
+    waitList: "Waits for a later sync",
+    problemList: "Problems of the last try",
+    toServer: "to the server",
+    fromServer: "from the server",
+    note: (name: string) => `Note ${name}`,
+    file: (name: string) => `File ${name}`,
+    more: (count: number) => `And ${count} more.`,
+    waitingReasons: {
+      over_limit: "Too large.",
+      disk_full: "Too little free space.",
+      damaged: "Damaged.",
+      changed_meanwhile: "Changed during the sync.",
+    } as Record<string, string>,
   },
   settings: {
     title: "Settings",
@@ -357,7 +417,7 @@ export const en = {
     neverUsed: "Never used",
     devices: "Devices",
     devicesHelp:
-      "A device is a computer of yours with a knoten database of its own, which exchanges notes with this server. It can read and change every note, also hidden ones. knoten has no command yet that pairs a device: `knoten connect` is not in this version.",
+      "A device is a computer of yours with a knoten database of its own, which exchanges notes with this server. It can read and change every note, also hidden ones. To add one, make a code here and run `knoten connect` on the device, which asks for the code.",
     noDevices: "No devices",
     paired: (date: string) => `Paired on ${date}`,
     deviceRemoved: (date: string) => `Removed on ${date}`,
@@ -366,6 +426,8 @@ export const en = {
       `This is the pairing code for one device. It is shown only now. It works once and for 10 minutes, until ${date}, and a new code ends it.`,
     pairingCodeWarning:
       "Do not send it to anyone: whoever uses it first is a device of yours, which can read and change every note, also hidden ones.",
+    pairingCodeUse:
+      "On the device, run `knoten connect` and paste the code there. A device without a database needs `knoten init` before. Then `knoten sync` exchanges the notes, and `knoten open` or `knoten serve` does it by itself.",
     removeDevice: "Remove",
     removeDeviceQuestion: "Its access stops at once. The notes that are on it stay there. This cannot be undone.",
     server: "Server",

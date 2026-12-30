@@ -150,6 +150,18 @@ it("finds out what a request without an answer has done", async () => {
   expect(isInTrash(other.id)).toBe(true);
 });
 
+it("does not say that the conflict is open if the server cannot be reached any more", async () => {
+  const { page } = here;
+  await page.route("**/api/**", (route) => route.abort());
+  await button("Use the other version").click();
+  await page.getByText("It is not known whether the conflict is settled").waitFor();
+  expect(await page.getByText("The conflict is not settled.").count()).toBe(0);
+  await page.unroute("**/api/**");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByText("The conflict is not settled.").waitFor();
+  await settleAll();
+});
+
 for (const [choice, told, isReloaded] of [
   ["Keep the current version", "The current version is kept.", false],
   ["Keep both", "by the later train", true],
@@ -230,8 +242,11 @@ it("leads from a note with several conflicts to its own ones, and names the titl
   await page.getByRole("link", { name: "Compare them" }).click();
   await page.getByRole("link", { name: other.title }).waitFor();
   expect(await page.getByRole("link", { name: /\(conflict, / }).count()).toBe(2);
+  await page.getByRole("heading", { name: `Conflicts of the note ${title}`, exact: true }).waitFor();
+  expect(await page.title()).toContain(title);
   await page.getByRole("link", { name: "All conflicts" }).click();
   await page.getByRole("link", { name: elsewhere.title }).waitFor();
+  await page.getByRole("heading", { name: "Conflicts", exact: true }).waitFor();
   await page.goto(`/conflicts/${renamed.id.toUpperCase()}`);
   await page.getByText(new RegExp(`keeps its title, and .*${tour}.* becomes one of its other titles`)).waitFor();
   for (const { id } of [elsewhere, renamed, other]) here.knoten.run(["delete", id]);

@@ -3,6 +3,12 @@ import type { Texts } from "./en";
 
 const plural = (count: number, one: string, many: string) => `${count} ${count < 2 ? one : many}`;
 const notes = (count: number) => plural(count, "note", "notes");
+const files = (count: number) => plural(count, "fichier", "fichiers");
+
+const notesAndFiles = (ofNotes: number, ofFiles: number, unlisted: number) => {
+  if (unlisted > 0) return `${ofNotes + ofFiles + unlisted} notes et fichiers`;
+  return [ofNotes > 0 && notes(ofNotes), ofFiles > 0 && files(ofFiles)].filter(Boolean).join(" et ");
+};
 
 export const fr: Texts = {
   language: "fr",
@@ -262,6 +268,7 @@ export const fr: Texts = {
   },
   conflicts: {
     title: "Conflits",
+    titleOfNote: (title) => `Conflits de la note ${title}`,
     count: (count) => `Conflits : ${count}`,
     help: "La synchronisation n’a pas pu réunir la version d’un appareil et celle du serveur : elle a gardé les deux. Choisissez ce qu’elles deviennent.",
     empty: "Il n’y a aucun conflit.",
@@ -291,11 +298,65 @@ export const fr: Texts = {
     keepOther: "La garder comme note",
     ownTitle: "Nouveau titre de l’autre version",
     failed: "Le conflit n’est pas réglé.",
+    unknown: "On ne sait pas si le conflit est réglé : la réponse du serveur manque.",
     unsaved: "Le dernier texte de la note n’a pas pu être enregistré. Ouvrez d’abord la note.",
     currentKept: "La version actuelle est gardée. L’autre est dans la corbeille.",
     otherUsed: "La note a maintenant l’autre version. La précédente est dans son historique.",
     bothKept: (title) => `L’autre version est maintenant la note « ${named(title)} ».`,
     otherTrashed: "L’autre version est dans la corbeille.",
+  },
+  sync: {
+    title: "Synchronisation avec un serveur",
+    notConnected:
+      "Cette base n’est pas connectée à un serveur. Pour la synchroniser avec votre propre serveur, créez-y un code et lancez `knoten connect` sur cet ordinateur.",
+    badConnection: "La synchronisation ne marche pas : la connexion au serveur est inutilisable.",
+    badConnectionHelp:
+      "Son fichier est endommagé, ou d’autres utilisateurs de cet ordinateur peuvent le lire. Lancez `knoten disconnect`, puis `knoten connect` avec un nouveau code.",
+    starting: "Aucune synchronisation n’est encore terminée. La première peut durer longtemps.",
+    works: "La synchronisation fonctionne.",
+    waits: (ofNotes, ofFiles, unlisted) =>
+      `La synchronisation fonctionne, mais il reste ${notesAndFiles(ofNotes, ofFiles, unlisted)} pour une prochaine fois.`,
+    needsYou: (ofNotes, ofFiles, unlisted) =>
+      `La synchronisation fonctionne, mais ceci demande votre intervention : ${notesAndFiles(ofNotes, ofFiles, unlisted)}.`,
+    failed: "La dernière synchronisation a échoué. knoten réessaie tout seul.",
+    stopped: "La synchronisation s’est arrêtée, et ne reprend pas toute seule.",
+    last: (date) => `Dernière synchronisation : ${date}.`,
+    lastThatWorked: (date) => `La dernière qui a réussi : ${date}.`,
+    noneWorked: "Aucune n’a réussi depuis le démarrage de knoten.",
+    reasons: {
+      unreachable: "Le serveur est injoignable. Il est peut-être arrêté, ou le réseau est coupé.",
+      unauthorized:
+        "Le serveur ne connaît plus cet appareil. Lancez `knoten disconnect`, puis `knoten connect` avec un nouveau code.",
+      wrong_server:
+        "À cette adresse se trouve un autre serveur, une autre version de knoten ou une copie de cette base. Le message dit quoi faire.",
+      server_failed: "Le serveur refuse, ou une erreur y est survenue.",
+      disk_full: "Il reste trop peu de place sur le disque du serveur.",
+      too_many_attempts: "Le serveur demande d’attendre.",
+    },
+    message: "Message",
+    toHide: (count) =>
+      count < 2
+        ? `${count} note est cachée ici, mais pas encore sur le serveur. Les agents peuvent encore l’y lire, si elle avait déjà été envoyée.`
+        : `${count} notes sont cachées ici, mais pas encore sur le serveur. Les agents peuvent encore les y lire, si elles avaient déjà été envoyées.`,
+    address: "Serveur",
+    device: "Cet appareil",
+    toSend: "À envoyer",
+    toReceive: "À recevoir",
+    notesAndFiles: (ofNotes, ofFiles) => `${notes(ofNotes)}, ${files(ofFiles)}`,
+    needYouList: "À régler par vous",
+    waitList: "Attend une prochaine synchronisation",
+    problemList: "Problèmes du dernier essai",
+    toServer: "vers le serveur",
+    fromServer: "depuis le serveur",
+    note: (name) => `Note ${name}`,
+    file: (name) => `Fichier ${name}`,
+    more: (count) => `Et ${count} de plus.`,
+    waitingReasons: {
+      over_limit: "Trop grand.",
+      disk_full: "Trop peu de place libre.",
+      damaged: "Endommagé.",
+      changed_meanwhile: "Modifié pendant la synchronisation.",
+    },
   },
   settings: {
     title: "Réglages",
@@ -372,7 +433,7 @@ export const fr: Texts = {
     neverUsed: "Jamais utilisé",
     devices: "Appareils",
     devicesHelp:
-      "Un appareil est un de vos ordinateurs, avec sa propre base knoten, qui échange des notes avec ce serveur. Il peut lire et modifier toutes les notes, y compris les notes cachées. knoten n’a pas encore de commande pour associer un appareil : `knoten connect` n’est pas dans cette version.",
+      "Un appareil est un de vos ordinateurs, avec sa propre base knoten, qui échange des notes avec ce serveur. Il peut lire et modifier toutes les notes, y compris les notes cachées. Pour en ajouter un, créez un code ici et lancez `knoten connect` sur l’appareil, qui demande le code.",
     noDevices: "Aucun appareil",
     paired: (date) => `Associé le ${date}`,
     deviceRemoved: (date) => `Retiré le ${date}`,
@@ -381,6 +442,8 @@ export const fr: Texts = {
       `Voici le code d’association, pour un seul appareil. Il n’est affiché que maintenant. Il sert une seule fois et pendant 10 minutes, jusqu’au ${date}, et un nouveau code l’annule.`,
     pairingCodeWarning:
       "Ne l’envoyez à personne : le premier qui s’en sert devient un de vos appareils, qui peut lire et modifier toutes les notes, y compris les notes cachées.",
+    pairingCodeUse:
+      "Sur l’appareil, lancez `knoten connect` et collez-y le code. Un appareil sans base de données a d’abord besoin de `knoten init`. Ensuite, `knoten sync` échange les notes, et `knoten open` ou `knoten serve` le font tout seuls.",
     removeDevice: "Retirer",
     removeDeviceQuestion: "Son accès s’arrête aussitôt. Les notes qui sont sur l’appareil y restent. C’est définitif.",
     server: "Serveur",

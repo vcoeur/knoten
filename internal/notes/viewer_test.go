@@ -190,7 +190,7 @@ var steps = []step{
 		return n.Accept(ctx, v, "laptop", e.hidden.ID, e.hidden.RevisionID, Position{})
 	}},
 	{"Merge", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return nil, n.Merge(ctx, v, WantedNote{NoteID: e.hidden.ID}, e.hidden.RevisionID, "laptop", Position{})
+		return n.Merge(ctx, v, WantedNote{NoteID: e.hidden.ID}, e.hidden.RevisionID, "laptop", Position{})
 	}},
 	{"Confirm", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return nil, n.Confirm(ctx, v, e.hidden.ID, e.hidden.RevisionID, Position{})
