@@ -95,6 +95,7 @@ describe("an error of the server", () => {
       ["over_limit", "a file can have at most 1048576 bytes here", "The file can have at most 1 MB.", "Le fichier peut faire au plus 1\u202fMo."],
       ["over_limit", "over a limit: its text has 600000 lines, and the most is 500000", "This is too large. Lines of a text: at most 500,000.", "C’est trop grand. Lignes d’un texte : au plus 500\u202f000."],
       ["over_limit", "over a limit: it has 20001 links, tags, aliases and attachments, and the most is 20000", "This is too large. Links, tags, other titles and files of a note: at most 20,000.", "C’est trop grand. Liens, étiquettes, autres titres et fichiers d’une note : au plus 20\u202f000."],
+      ["invalid", "--public-url of this server: not a usable address of a server: its name has the sign _, which cannot be in a pairing code. Give the server a name with only letters, digits, dots and hyphens", en.errors.pairingAddress, fr.errors.pairingAddress],
       ["invalid", "words that nobody knows", "This cannot be used.", "Cela ne peut pas être utilisé."],
       ["new_kind", "words that nobody knows", "Something went wrong in the server.", "Une erreur est survenue dans le serveur."],
     ]; // biome-ignore format: a list

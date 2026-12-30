@@ -61,7 +61,7 @@ func (v *vault) serve(ctx context.Context, options server.Options) (result, erro
 	if err != nil {
 		return result{}, err
 	}
-	running, err := server.Start(ctx, options)
+	running, err := v.startServer(ctx, options)
 	if err != nil {
 		return result{}, err
 	}

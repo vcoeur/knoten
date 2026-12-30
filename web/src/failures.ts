@@ -30,6 +30,7 @@ const sentences: [said: RegExp, sentence: (texts: Texts, ...found: string[]) => 
   [/^(?:not a valid kind|over a limit: its kind)/, ({ errors }) => errors.kind],
   [/^not a usable token: .* cannot be the name of an agent$/s, ({ errors }) => errors.tokenName],
   [/^not a usable token: its end/, ({ errors }) => errors.tokenEnd],
+  [/^--public-url of this server: not a usable address of a server/, ({ errors }) => errors.pairingAddress],
   [
     /^(?:not a valid attachment: .* is not a file name$|over a limit: the name or the media type)/s,
     ({ errors }) => errors.fileName,

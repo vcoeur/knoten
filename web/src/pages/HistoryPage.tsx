@@ -19,7 +19,7 @@ type View = (typeof views)[number];
 
 const agentPrefix = "agent:";
 
-function describeAuthor(author: string | null, texts: Texts, shownName: (name: string) => string): string {
+export function describeAuthor(author: string | null, texts: Texts, shownName: (name: string) => string): string {
   if (author === "owner") return texts.history.owner;
   if (author === "import") return texts.history.import;
   if (author === "sync") return texts.history.sync;

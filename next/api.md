@@ -22,7 +22,7 @@ Each call says what it needs: **nobody** (no login), **read**, **append**, **wri
 - A change answers with the note without its body, and `changed`. It is false if the note was already like that.
 - A list is `{"data": [...], "total": n}`, with `total` on all pages. Notes in lists have no body.
 - Dates are in UTC. An id stays for good. `revision` changes with each change of the note.
-- **Requests of agents take turns**, so that they cannot keep the owner waiting. This is for every call that reads more than one note or revision, such as lists, the search, links and the graph. One of them runs at a time for all agents together, and up to four for the owner. Each token waits with one request at a time, so many requests of one agent do not keep another one waiting. After 30 seconds without a turn, a request gets `in_use`.
+- **Requests of agents take turns**, so that they cannot keep the owner waiting. This is for every call that reads more than one note or revision, such as lists, the search, links and the graph, and for the lookup of a title. One of them runs at a time for all agents together, and up to four for the owner. Each token waits with one request at a time, so many requests of one agent do not keep another one waiting. After 30 seconds without a turn, a request gets `in_use`.
 - **The work of these calls is given up with `too_slow`**, after 5 seconds for an agent and a minute for the owner. There is never a part of the answer.
 - **Each token has at most four requests at work**, and four uploads or downloads apart from these. You can send more at once: the others wait, and get `in_use` after 30 seconds. An upload or a download waits longer, up to 5 minutes. A token that is revoked meanwhile gets `unauthorized`.
 - **Each device has one request at work**, and all devices together have two that read or send revisions. The others wait, and get `in_use` after 30 seconds. Apart from these, each device can send or get one file at a time, and another one waits up to 5 minutes. So a large file on a slow line keeps no note waiting.
@@ -262,7 +262,7 @@ Content-Type: application/json
 
 Needs: **read**
 
-Where a link with this `title` leads: to the note with this title or alias. `note` is null if that is nowhere, also for a title that no note can have. This is quicker than the list with `title`, and looks for no similar titles.
+Where a link with this `title` leads: to the note with this title or alias. `note` is null if that is nowhere, also for a title that no note can have. This is quicker than the list with `title`, and looks for no similar titles. It takes a turn as a search does, so it can wait and then answer `in_use`.
 
 ```http
 GET /api/v1/resolve?title=trees

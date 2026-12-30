@@ -4,24 +4,28 @@ import type { ErrorDocument } from "../src/api/documents";
 import { describeFailure } from "../src/failures";
 import { en } from "../src/texts/en";
 import { fr } from "../src/texts/fr";
-import { logIn, openSetting } from "./visitor";
+import { startKnoten } from "./knoten";
+import { logIn, newVisitor, openSetting } from "./visitor";
 
 // src/failures.ts knows the sentences of the server by their words. If one changes there, this test fails.
 
 const here = openSetting();
 
-/** Sends something that is refused, and gives the error. Text goes as a file. */
-const refused = (path: string, sent: object | string): Promise<{ status: number; document: ErrorDocument }> =>
-  here.page.evaluate(
+/** Sends something that is refused, and gives the error. Text goes as a file, and null means no body. */
+const refused = (
+  path: string,
+  sent: object | string | null,
+  page = here.page,
+): Promise<{ status: number; document: ErrorDocument }> =>
+  page.evaluate(
     async ([path, sent]) => {
       const form = new FormData();
       if (typeof sent === "string") form.set("file", new File(["x"], sent));
-      const response = await fetch(`/api/v1/${path}`, {
-        method: "POST",
-        ...(typeof sent === "string"
+      const body =
+        typeof sent === "string"
           ? { body: form }
-          : { body: JSON.stringify(sent), headers: { "Content-Type": "application/json" } }),
-      });
+          : { body: JSON.stringify(sent), headers: { "Content-Type": "application/json" } };
+      const response = await fetch(`/api/v1/${path}`, { method: "POST", ...(sent !== null && body) });
       return { status: response.status, document: await response.json() };
     },
     [path, sent] as const,
@@ -75,4 +79,20 @@ it("has an own sentence for each error of the server that a person can cause", a
     }
   }
   expect(wrong).toEqual([]);
+});
+
+it("has an own sentence when no pairing code can hold the address of the server", async () => {
+  // Only a server says this whose own name has other letters than a to z.
+  const knoten = await startKnoten({ isEncrypted: false, publicUrl: "https://nötes.example.org" });
+  try {
+    const { page, context } = await newVisitor(here.browser, knoten.url);
+    await logIn(page);
+    const { status, document } = await refused("devices/code", null, page);
+    await context.close();
+    const failure = new ApiError(status, document, 0);
+    const said = [describeFailure(en, failure), describeFailure(fr, failure)];
+    expect(said, document.message.slice(0, 200)).toEqual([en.errors.pairingAddress, fr.errors.pairingAddress]);
+  } finally {
+    await knoten.stop();
+  }
 });

@@ -66,6 +66,8 @@ export const en = {
     fileName: "This file name is too long or has a sign that is not allowed. Rename the file.",
     tokenName: "This name cannot be used. Choose a shorter one, with letters and digits.",
     tokenEnd: "The last day must be in the future.",
+    pairingAddress:
+      "A pairing code cannot hold the address of this server. Its name can only have the letters a to z, digits, dots and hyphens. Start the server with another `--public-url`: a name with other letters has a form that starts with `xn--`.",
     atMost: (what: string, most: string) => `This is too large. ${what}: at most ${most}.`,
   },
   login: {
@@ -205,7 +207,7 @@ export const en = {
     owner: "You",
     import: "Import",
     sync: "Sync",
-    conflict: "Conflict between two devices",
+    conflict: "Conflict during sync",
     agent: (name: string) => `Agent ${named(name)}`,
     unknownAuthor: "Unknown",
   },
@@ -280,7 +282,7 @@ export const en = {
     actions: { save: "Save", search: "Search", today: "Note of today", insertDate: "Insert the date of today" },
     sessions: "Logins",
     sessionsHelp:
-      "A login that you do not know can be someone else. End it, set another password, and look at the tokens.",
+      "A login that you do not know can be someone else. End it, set another password, and look at the tokens and the devices.",
     byPassword: "By password",
     byLink: "By link",
     thisOne: "This one",
@@ -316,6 +318,19 @@ export const en = {
     revoked: (date: string) => `Revoked on ${date}`,
     lastUsed: (date: string) => `Last used on ${date}`,
     neverUsed: "Never used",
+    devices: "Devices",
+    devicesHelp:
+      "A device is a computer of yours with a knoten database of its own, which exchanges notes with this server. It can read and change every note, also hidden ones. knoten has no command yet that pairs a device: `knoten connect` is not in this version.",
+    noDevices: "No devices",
+    paired: (date: string) => `Paired on ${date}`,
+    deviceRemoved: (date: string) => `Removed on ${date}`,
+    addDevice: "Add a device",
+    newPairingCode: (date: string) =>
+      `This is the pairing code for one device. It is shown only now. It works once and for 10 minutes, until ${date}, and a new code ends it.`,
+    pairingCodeWarning:
+      "Do not send it to anyone: whoever uses it first is a device of yours, which can read and change every note, also hidden ones.",
+    removeDevice: "Remove",
+    removeDeviceQuestion: "Its access stops at once. The notes that are on it stay there. This cannot be undone.",
     server: "Server",
     database: "Database",
     encrypted: "Encrypted",
