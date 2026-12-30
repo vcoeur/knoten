@@ -1,5 +1,6 @@
 // Package browser shows a web address in a browser of this computer: in a window of its own if a browser of the Chromium family
-// is installed, and with the usual opener of the system otherwise. It starts programs from fixed places, never through a shell.
+// is installed, and with the usual opener of the system otherwise. It starts programs from fixed places on macOS and Windows and
+// from the search path on Linux, never through a shell.
 package browser
 
 import (
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,17 +22,25 @@ var ErrNoBrowser = errors.New("no browser was found")
 // ErrNoDisplay means that the program runs without a screen, for example over SSH.
 var ErrNoDisplay = errors.New("there is no display here")
 
-// Show opens an address in a browser, and tells whether it has a window of its own there. The address can hold a secret: it is
-// passed on as one argument, and no error repeats it.
-func Show(address string) (hasOwnWindow bool, err error) {
+// Program is a program of this computer that can show a web address: a browser, or the opener of the system.
+type Program struct {
+	path         string
+	arguments    []string // Those before the address.
+	HasOwnWindow bool     // False if the usual browser shows the address, in a tab.
+}
+
+// Find looks for the program and starts nothing, so that a caller learns that nothing can be shown before it prepares an
+// address to show.
+func Find() (Program, error) {
+	return thisComputer().find()
+}
+
+// Show opens an address in the program. The address can hold a secret: it is passed on as one argument, and no error repeats it.
+func (p Program) Show(address string) error {
 	if parsed, err := url.Parse(address); err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" {
-		return false, errors.New("only an address that starts with http:// or https:// can be shown")
+		return errors.New("only an address that starts with http:// or https:// can be shown")
 	}
-	found, err := thisComputer().find(address)
-	if err != nil {
-		return false, err
-	}
-	return found.hasOwnWindow, found.start()
+	return p.start(address)
 }
 
 // computer is what finding a browser needs to know. Tests describe other systems with it.
@@ -58,36 +68,37 @@ var (
 	programFoldersOnWindows = []string{"ProgramFiles", "ProgramFiles(x86)", "LocalAppData"}
 )
 
-// command is a program to start.
-type command struct {
-	program      string
-	arguments    []string
-	hasOwnWindow bool
-}
-
-func (c computer) find(address string) (command, error) {
+func (c computer) find() (Program, error) {
 	if c.system != "windows" && c.system != "darwin" && c.variable("DISPLAY") == "" && c.variable("WAYLAND_DISPLAY") == "" {
-		return command{}, ErrNoDisplay // The opener would start a browser for terminals.
+		return Program{}, ErrNoDisplay // The opener would start a browser for terminals.
 	}
 	if program, isFound := c.findWithAppMode(); isFound {
-		return command{program, []string{"--app=" + address}, true}, nil
+		return Program{path: program, HasOwnWindow: true}, nil
 	}
 	switch c.system {
 	case "windows":
 		root := c.variable("SystemRoot")
 		if root == "" {
-			return command{}, fmt.Errorf("%w: SystemRoot is not set", ErrNoBrowser)
+			return Program{}, fmt.Errorf("%w: SystemRoot is not set", ErrNoBrowser)
 		}
 		// What the shell of Windows does with a link, without the rules of cmd.exe for special characters.
-		return command{filepath.Join(root, "System32", "rundll32.exe"), []string{"url.dll,FileProtocolHandler", address}, false}, nil
+		return Program{path: filepath.Join(root, "System32", "rundll32.exe"), arguments: []string{"url.dll,FileProtocolHandler"}}, nil
 	case "darwin":
-		return command{"/usr/bin/open", []string{address}, false}, nil
+		return Program{path: "/usr/bin/open"}, nil
 	}
 	opener, err := c.findInPath("xdg-open")
 	if err != nil {
-		return command{}, fmt.Errorf("%w: neither a browser of the Chromium family nor xdg-open is installed", ErrNoBrowser)
+		return Program{}, fmt.Errorf("%w: neither a browser of the Chromium family nor xdg-open is installed", ErrNoBrowser)
 	}
-	return command{opener, []string{address}, false}, nil
+	return Program{path: opener}, nil
+}
+
+// argumentsFor puts the address in one argument: a browser with a window of its own takes it in --app.
+func (p Program) argumentsFor(address string) []string {
+	if p.HasOwnWindow {
+		return []string{"--app=" + address}
+	}
+	return append(slices.Clone(p.arguments), address)
 }
 
 func (c computer) findWithAppMode() (string, bool) {
@@ -127,8 +138,8 @@ func (c computer) findWithAppMode() (string, bool) {
 var earlyEnd = 2 * time.Second
 
 // start does not wait for the browser to close. An opener ends at once, and a browser that was not running stays.
-func (c command) start() error {
-	process := exec.Command(c.program, c.arguments...)
+func (p Program) start(address string) error {
+	process := exec.Command(p.path, p.argumentsFor(address)...)
 	process.Env = withoutKnoten(os.Environ())
 	process.SysProcAttr = apartFromTerminal()
 	if err := process.Start(); err != nil {
@@ -139,7 +150,7 @@ func (c command) start() error {
 	select {
 	case err := <-ended:
 		if err != nil {
-			return fmt.Errorf("%w: %s failed: %w", ErrNoBrowser, filepath.Base(c.program), err)
+			return fmt.Errorf("%w: %s failed: %w", ErrNoBrowser, filepath.Base(p.path), err)
 		}
 	case <-time.After(earlyEnd):
 	}

@@ -28,7 +28,8 @@ import (
 // Tests replace these: none of them opens a window, and they need no built pages.
 var (
 	embeddedPages = web.Embedded
-	showInBrowser = browser.Show
+	findBrowser   = browser.Find
+	showInBrowser = browser.Program.Show
 )
 
 // servingRecord is what a server leaves in the file <name>.address beside its database, so that `knoten open` finds it. The file
@@ -60,8 +61,8 @@ func (r servingRecord) mayGetLogin() bool {
 		address.User == nil && address.Path == "" && address.RawQuery == "" && address.Fragment == ""
 }
 
-// startServer is server.Start, and writes the record. A record of a server that has ended is removed while this program holds the
-// reservation, so whoever finds the database served and a record beside it can trust that they belong together.
+// startServer is server.Start, and writes the record once the server listens. Before that it removes the record of a server that
+// has ended. For an instant before the removal, the database counts as served while the old record is still there.
 func (v *vault) startServer(ctx context.Context, options server.Options) (*server.Server, error) {
 	recordPath, err := servingRecordPath(v.path)
 	if err != nil {
@@ -145,18 +146,23 @@ func (v *vault) showInWindow(ctx context.Context, pages web.Pages, listen string
 	if err != nil {
 		return result{}, err
 	}
+	// Before a server is started or a login link is made: an `open` that can show nothing must change nothing.
+	found, err := findBrowser()
+	if err != nil {
+		return result{}, noBrowser(err)
+	}
 	options := server.Options{Store: v.store, Notes: v.notes, Access: v.entrance(), Pages: pages, Database: v.path, Encrypted: isEncrypted,
 		Listen: listen, MaxUpload: server.UsualMaxUpload, Log: v.program.errors}
 	for end := time.Now().Add(recordPatience); ; {
 		running, err := v.startServer(ctx, options)
 		if err == nil {
-			return v.showStarted(ctx, running)
+			return v.showStarted(ctx, running, found)
 		}
 		if !errors.Is(err, store.ErrServed) {
 			return result{}, explainTakenAddress(err)
 		}
 		if record, isThere := readServingRecord(recordPath); isThere {
-			return v.showRunning(ctx, record)
+			return v.showRunning(ctx, record, found)
 		}
 		if !time.Now().Before(end) {
 			return result{}, extend(err, "That server did not write where it listens, so it cannot be used. Stop it, and run `knoten open` again", nil)
@@ -184,14 +190,13 @@ func noBrowser(err error) error {
 }
 
 // showStarted serves until the command is stopped. The server answers before the browser is started, so the window never waits.
-func (v *vault) showStarted(ctx context.Context, running *server.Server) (result, error) {
+func (v *vault) showStarted(ctx context.Context, running *server.Server, found browser.Program) (result, error) {
 	serving, stop := context.WithCancel(ctx)
 	defer stop()
 	ended := make(chan error, 1)
 	go func() { ended <- running.Run(serving) }()
-	document := openDocument{URL: running.URL(), Started: true, Process: os.Getpid()}
-	var err error
-	if document.OwnWindow, err = showInBrowser(running.LoginLink); err != nil {
+	document := openDocument{URL: running.URL(), Started: true, OwnWindow: found.HasOwnWindow, Process: os.Getpid()}
+	if err := showInBrowser(found, running.LoginLink); err != nil {
 		stop() // The link is useless without a server, and the next server replaces it.
 		return result{}, errors.Join(noBrowser(err), <-ended)
 	}
@@ -208,7 +213,7 @@ func (v *vault) showStarted(ctx context.Context, running *server.Server) (result
 }
 
 // showRunning logs in at a server that another process runs for the same database. The new link ends the one before it.
-func (v *vault) showRunning(ctx context.Context, record servingRecord) (result, error) {
+func (v *vault) showRunning(ctx context.Context, record servingRecord, found browser.Program) (result, error) {
 	if !record.mayGetLogin() {
 		return result{}, usageError("the server of this database runs at %s, which is not only for this computer. `knoten open` sends no login there: "+
 			"open that address in a browser, and log in with the password", notes.Shorten(record.URL))
@@ -220,8 +225,8 @@ func (v *vault) showRunning(ctx context.Context, record servingRecord) (result, 
 	if err != nil {
 		return result{}, err
 	}
-	document := openDocument{URL: record.URL, Process: record.Process}
-	if document.OwnWindow, err = showInBrowser(record.URL + "/login?code=" + code); err != nil {
+	document := openDocument{URL: record.URL, OwnWindow: found.HasOwnWindow, Process: record.Process}
+	if err := showInBrowser(found, record.URL+"/login?code="+code); err != nil {
 		return result{}, errors.Join(noBrowser(err), v.entrance().RemoveLinks(ctx, v.viewer)) // Nobody will use the link.
 	}
 	return result{data: document, text: fmt.Sprintf("knoten already runs at %s, as process %d\n%s\nTo stop it, press Ctrl+C where it was started, or end that process\n",

@@ -15,33 +15,41 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/vcoeur/knoten/internal/browser"
 	"github.com/vcoeur/knoten/internal/web"
 )
 
 const (
 	browserVariable      = "KNOTEN_CLI_TEST_BROWSER" // The file in which knoten writes what it would show in a browser.
 	browserFailsVariable = "KNOTEN_CLI_TEST_BROWSER_FAILS"
-	pagesVariable        = "KNOTEN_CLI_TEST_PAGES" // Set if knoten is to have web pages.
+	noBrowserVariable    = "KNOTEN_CLI_TEST_NO_BROWSER" // Set if knoten is to find no browser, as over SSH.
+	pagesVariable        = "KNOTEN_CLI_TEST_PAGES"      // Set if knoten is to have web pages.
 )
 
 // The program of the tests never starts a browser and never has the built pages, also when it runs as knoten.
 func init() {
-	showInBrowser = func(address string) (bool, error) {
+	findBrowser = func() (browser.Program, error) {
+		if os.Getenv(noBrowserVariable) != "" {
+			return browser.Program{}, browser.ErrNoDisplay
+		}
+		return browser.Program{HasOwnWindow: true}, nil
+	}
+	showInBrowser = func(_ browser.Program, address string) error {
 		record := os.Getenv(browserVariable)
 		if record == "" {
-			return false, errors.New("this test expects no browser")
+			return errors.New("this test expects no browser")
 		}
 		file, err := os.OpenFile(record, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
-			return false, err
+			return err
 		}
 		if _, err := file.WriteString(address + "\n"); err != nil {
-			return false, err
+			return err
 		}
 		if os.Getenv(browserFailsVariable) != "" {
-			return false, errors.Join(errors.New("exit status 3"), file.Close())
+			return errors.Join(errors.New("exit status 3"), file.Close())
 		}
-		return true, file.Close()
+		return file.Close()
 	}
 	embeddedPages = func() web.Pages {
 		if os.Getenv(pagesVariable) == "" {
@@ -294,6 +302,43 @@ func TestOpenWhenNoBrowserStarts(t *testing.T) {
 		t.Errorf("the link that no browser got gives %d", status)
 	}
 	s.stop()
+}
+
+// An `open` that finds no browser changes nothing: it starts no server, and the login link of a running one still works.
+func TestOpenWhenNoBrowserIsFound(t *testing.T) {
+	h := newVault(t).withBrowser()
+	withoutBrowser := h.with(noBrowserVariable + "=1")
+	message := withoutBrowser.requireFailure("system", "open", "--listen", "127.0.0.1:0").text("message")
+	if !strings.Contains(message, "no display") || !strings.Contains(message, "knoten serve") {
+		t.Errorf("got %s", message)
+	}
+	for _, left := range []string{"notes.db.serving", "notes.db.address"} {
+		if _, err := os.Stat(h.path(left)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a server was started, %s is there: %v", left, err)
+		}
+	}
+
+	s := h.serve()
+	record := h.readFile(h.path("notes.db.address"))
+	withoutBrowser.requireFailure("system", "open")
+	h.requireLogin(s.start.text("login_link"))
+	if after := h.readFile(h.path("notes.db.address")); after != record {
+		t.Errorf("the record of the running server changed from %s to %s", record, after)
+	}
+	s.stop()
+	if shown := h.shown(); len(shown) > 0 {
+		t.Errorf("the browser got %q", shown)
+	}
+}
+
+// The record of a server that has ended is removed before the next server starts, also if that start then fails.
+func TestOpenRecordIsRemovedBeforeAServerStarts(t *testing.T) {
+	h := newVault(t)
+	h.write("notes.db.address", `{"url":"http://127.0.0.1:1","only_this_computer":true,"process":1}`)
+	h.requireFailure("usage", "serve", "--listen", "192.0.2.1:7979") // An address of another computer, refused after the removal.
+	if _, err := os.Stat(h.path("notes.db.address")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the record of a server that has ended is still there: %v", err)
+	}
 }
 
 func TestOpenIsOnlyForThisComputer(t *testing.T) {

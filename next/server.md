@@ -21,9 +21,11 @@ knoten open
 This does all of it in one step: it starts the server, logs you in and shows your notes in a browser window. If a server already runs for the database, also one from `knoten serve`, it uses that one and ends at once. It prints no link.
 
 - **The window.** If Chrome, Chromium, Edge or Brave is installed, the notes get a window of their own, without tabs and without an address bar. Otherwise your usual browser shows them in a tab.
-- **Closing the window does not stop the server**, so the next `knoten open` is quick, and agents go on working. Ctrl+C stops it in the terminal where it was started. Without a terminal, end its process: `knoten open` shows its number when it finds the server running.
+- **Closing the window does not stop the server**, so the next `knoten open` is quick, and agents go on working. Ctrl+C stops it in the terminal where it was started. Without a terminal, end its process: `knoten open` shows its number when it finds the server running. Closing the terminal ends the server too, and requests that run may not get the 10 seconds that Ctrl+C gives them. The window stays open.
 - **It is only for this computer.** `--listen` takes only an address of this computer, such as `127.0.0.1:7980` for a second database. It refuses a server that was started with `--public-url https://…`: open that address in a browser and use the password. It needs a screen: over SSH, use `knoten serve`.
-- **Each `knoten open` makes a new login link**, which works once and for 10 minutes, and gives it to the browser. A link or a pairing code that was not used yet stops working, as when the server starts.
+- **Do not use it on a computer that people you do not trust also use.** The login link is an argument of the browser, which other users can usually read on Linux and macOS, and use before your browser does. There, use `knoten serve`, and paste its link into a browser that already runs.
+- **Each `knoten open` makes a new login link**, which works once and for 10 minutes, and gives it to the browser. A link or a pairing code that was not used yet stops working, as when the server starts. If no browser can be found, it makes no link and starts no server.
+- **`knoten open` and `knoten serve` started at the same moment: either can become the server.** If `open` is first, `serve` fails with `in_use` until that `open` is stopped.
 - A server writes its address to `<name>.address`, beside the database, and `knoten open` reads it there. The file stays when the server has ended, and holds nothing secret.
 
 ## Agents

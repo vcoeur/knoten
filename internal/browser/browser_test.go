@@ -61,23 +61,25 @@ func TestFind(t *testing.T) {
 	braveOfUser := "/Users/someone/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
 	inOwnWindow, inATab := []string{"--app=" + address}, []string{address}
 	for name, test := range map[string]struct {
-		computer computer
-		want     command
+		computer     computer
+		path         string
+		arguments    []string // With the address.
+		hasOwnWindow bool
 	}{
-		"Linux with Chromium":            {describe("linux", screen, "xdg-open", "chromium"), command{"/usr/bin/chromium", inOwnWindow, true}},
-		"Linux with Chrome and Chromium": {describe("linux", map[string]string{"DISPLAY": ":0"}, "chromium", "google-chrome"), command{"/usr/bin/google-chrome", inOwnWindow, true}},
-		"Linux with another browser":     {describe("linux", screen, "xdg-open", "firefox"), command{"/usr/bin/xdg-open", inATab, false}},
-		"macOS with Chrome":              {describe("darwin", nil, chromeOnMac), command{chromeOnMac, inOwnWindow, true}},
-		"macOS with Brave of one user":   {describe("darwin", map[string]string{"HOME": "/Users/someone"}, braveOfUser), command{braveOfUser, inOwnWindow, true}},
-		"macOS with another browser":     {describe("darwin", nil), command{"/usr/bin/open", inATab, false}},
-		"Windows with Edge":              {describe("windows", windows, edge), command{edge, inOwnWindow, true}},
-		"Windows with Chrome and Edge":   {describe("windows", windows, edge, chromeOfUser), command{chromeOfUser, inOwnWindow, true}},
+		"Linux with Chromium":            {describe("linux", screen, "xdg-open", "chromium"), "/usr/bin/chromium", inOwnWindow, true},
+		"Linux with Chrome and Chromium": {describe("linux", map[string]string{"DISPLAY": ":0"}, "chromium", "google-chrome"), "/usr/bin/google-chrome", inOwnWindow, true},
+		"Linux with another browser":     {describe("linux", screen, "xdg-open", "firefox"), "/usr/bin/xdg-open", inATab, false},
+		"macOS with Chrome":              {describe("darwin", nil, chromeOnMac), chromeOnMac, inOwnWindow, true},
+		"macOS with Brave of one user":   {describe("darwin", map[string]string{"HOME": "/Users/someone"}, braveOfUser), braveOfUser, inOwnWindow, true},
+		"macOS with another browser":     {describe("darwin", nil), "/usr/bin/open", inATab, false},
+		"Windows with Edge":              {describe("windows", windows, edge), edge, inOwnWindow, true},
+		"Windows with Chrome and Edge":   {describe("windows", windows, edge, chromeOfUser), chromeOfUser, inOwnWindow, true},
 		"Windows with another browser": {describe("windows", windows),
-			command{filepath.Join(`C:\Windows`, "System32", "rundll32.exe"), []string{"url.dll,FileProtocolHandler", address}, false}},
+			filepath.Join(`C:\Windows`, "System32", "rundll32.exe"), []string{"url.dll,FileProtocolHandler", address}, false},
 	} {
-		got, err := test.computer.find(address)
-		if err != nil || got.program != test.want.program || !slices.Equal(got.arguments, test.want.arguments) || got.hasOwnWindow != test.want.hasOwnWindow {
-			t.Errorf("%s: got %+v, %v, want %+v", name, got, err, test.want)
+		got, err := test.computer.find()
+		if err != nil || got.path != test.path || !slices.Equal(got.argumentsFor(address), test.arguments) || got.HasOwnWindow != test.hasOwnWindow {
+			t.Errorf("%s: got %+v with %q, %v, want %s with %q", name, got, got.argumentsFor(address), err, test.path, test.arguments)
 		}
 	}
 	for name, test := range map[string]struct {
@@ -88,7 +90,7 @@ func TestFind(t *testing.T) {
 		"Linux without an opener":   {describe("linux", screen, "firefox"), ErrNoBrowser},
 		"Windows without its place": {describe("windows", nil), ErrNoBrowser},
 	} {
-		if got, err := test.computer.find(address); !errors.Is(err, test.want) || strings.Contains(err.Error(), "SECRETCODE") {
+		if got, err := test.computer.find(); !errors.Is(err, test.want) {
 			t.Errorf("%s: got %+v, %v, want %v", name, got, err, test.want)
 		}
 	}
@@ -96,10 +98,15 @@ func TestFind(t *testing.T) {
 
 // What is not a web address never reaches a program: it could be read as an option or as a file.
 func TestShowRefusesOtherAddresses(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "shown")
+	t.Setenv(actAsBrowser, record)
 	for _, refused := range []string{"", "--version", "file:///etc/passwd", "/etc/passwd", "127.0.0.1:7979", "javascript:alert(1)", "http://", "http://%zz/SECRETCODE"} {
-		if _, err := Show(refused); err == nil || strings.Contains(err.Error(), "SECRETCODE") {
+		if err := (Program{path: os.Args[0]}).Show(refused); err == nil || strings.Contains(err.Error(), "SECRETCODE") {
 			t.Errorf("%q: got %v", refused, err)
 		}
+	}
+	if _, err := os.Stat(record); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a program was started: %v", err)
 	}
 }
 
@@ -109,8 +116,8 @@ func TestStart(t *testing.T) {
 	t.Setenv(actAsBrowser, record)
 	t.Setenv("KNOTEN_KEY", "the key of the notes")
 	t.Setenv("KNOTEN_DATABASE", "/somewhere/notes.db")
-	shown := command{os.Args[0], []string{"--app=" + address}, true}
-	if err := shown.start(); err != nil {
+	shown := Program{path: os.Args[0], HasOwnWindow: true}
+	if err := shown.Show(address); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(record); err != nil || string(got) != "--app="+address+"\nenvironment:" {
@@ -118,18 +125,18 @@ func TestStart(t *testing.T) {
 	}
 
 	t.Setenv(exitCode, "3")
-	err := shown.start()
+	err := shown.Show(address)
 	if !errors.Is(err, ErrNoBrowser) || !strings.Contains(err.Error(), "exit status 3") || strings.Contains(err.Error(), "SECRETCODE") {
 		t.Errorf("a browser that fails: got %v", err)
 	}
-	err = command{filepath.Join(t.TempDir(), "missing"), []string{address}, false}.start()
+	err = Program{path: filepath.Join(t.TempDir(), "missing")}.Show(address)
 	if !errors.Is(err, ErrNoBrowser) || strings.Contains(err.Error(), "SECRETCODE") {
 		t.Errorf("a browser that is not there: got %v", err)
 	}
 
 	t.Setenv(stayOpen, "1")
 	started := time.Now()
-	if err := shown.start(); err != nil || time.Since(started) > 30*time.Second {
+	if err := shown.Show(address); err != nil || time.Since(started) > 30*time.Second {
 		t.Errorf("a browser that stays open: got %v after %v", err, time.Since(started))
 	}
 }
