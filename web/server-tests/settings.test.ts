@@ -7,7 +7,10 @@ const here = openSetting();
 const tokens = () => here.page.getByRole("region", { name: "Tokens for agents" });
 const logins = () => here.page.getByRole("region", { name: "Logins" });
 const devices = () => here.page.getByRole("region", { name: "Devices", exact: true });
-const pairingCode = () => devices().getByRole("alert").locator("code");
+const pairingCode = () =>
+  devices()
+    .getByRole("alert")
+    .locator("code", { hasText: /^knoten_pair_/ });
 /** What the page holds right after the browser has told it that it is left or shown again, before anything else can run. */
 const pageRightAfter = (event: "pagehide" | "pageshow") =>
   here.page.evaluate((event) => {
@@ -292,13 +295,14 @@ it("says so when there is no device", async () => {
 it("pairs a device with the code that it shows once, and removes it", async () => {
   const { page, knoten } = here;
   await logIn(page, "/settings");
-  await devices().getByText("knoten connect is not in this version.").waitFor();
+  await devices().getByText("run knoten connect on the device, which asks for the code").waitFor();
   await devices().getByRole("button", { name: "Add a device" }).click();
   const code = await pairingCode().innerText();
   expect(code).toMatch(/^knoten_pair_/);
   const said = await devices().getByRole("alert").innerText();
   expect(said).toMatch(/It works once and for 10 minutes, until .*, and a new code ends it\./);
   expect(said).toContain("Do not send it to anyone");
+  expect(said).toContain("On the device, run knoten connect and paste the code there.");
   const laptop = await pairDevice(knoten.url, code, "laptop");
   expect(await statusOfDevice(knoten.url, laptop.token)).toBe(200);
   await devices().getByRole("button", { name: "Close" }).click();
@@ -476,7 +480,7 @@ it("shows the devices and a pairing code in French", async () => {
   const frenchPage = await french.newPage();
   await frenchPage.goto("/settings");
   const section = frenchPage.getByRole("region", { name: "Appareils", exact: true });
-  await section.getByText("knoten connect n’est pas dans cette version.").waitFor();
+  await section.getByText("lancez knoten connect sur l’appareil, qui demande le code").waitFor();
   const entry = section.getByRole("listitem").filter({ hasText: "portable" });
   await entry.getByText(/Associé le/).waitFor();
   await entry.getByText("Jamais utilisé").waitFor();
@@ -484,6 +488,7 @@ it("shows the devices and a pairing code in French", async () => {
   const said = await section.getByRole("alert").innerText();
   expect(said).toMatch(/Il sert une seule fois et pendant 10 minutes, jusqu’au .*, et un nouveau code l’annule\./);
   expect(said).toContain("Ne l’envoyez à personne");
+  expect(said).toContain("Sur l’appareil, lancez knoten connect et collez-y le code.");
   await entry.getByRole("button", { name: "Retirer portable" }).click();
   await section.getByText("Son accès s’arrête aussitôt. Les notes qui sont sur l’appareil y restent.").waitFor();
   await french.close();

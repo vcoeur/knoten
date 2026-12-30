@@ -86,6 +86,8 @@ These addresses are for browsers. A page holds no notes: its script asks for the
 | `GET /notes/{id}/graph` | The notes around a note |
 | `GET /inbox` | The inbox |
 | `GET /trash` | The trash |
+| `GET /conflicts` | The conflicts of sync that are not settled |
+| `GET /conflicts/{id}` | The two versions of a conflict, by the id of its conflict note |
 | `GET /settings` | The settings |
 | `GET /assets/{name}` | A file of the pages with a hash in its name. Browsers keep it for good |
 | `GET /static/{name}` | Another file of the pages |
@@ -760,6 +762,44 @@ GET /api/v1/trash
 }
 ```
 
+### `GET /api/v1/conflicts`
+
+Needs: **owner**
+
+The [conflict notes](README.md#merging-two-versions) that the owner has not settled yet, the last received first. `conflict` is the note that keeps the version of a device, and `first` the note with the version of the server, also from the trash. `first` is null if that one was removed for good. Moving the conflict note to the trash or giving it another title settles the conflict. `note` keeps the conflicts of one note, by the id of either note; the one that this note was made for comes first. `limit` (50, at most 200) and `offset` choose the page.
+
+```http
+GET /api/v1/conflicts?note=$NOTE
+```
+
+```json
+{
+  "data": [
+    {
+      "conflict": {
+        "id": "01a2b0dd-91c4-7d02-9a1e-2f5b7c3d8e60",
+        "title": "Tree (conflict, 2026-12-26, tablet)",
+        "kind": "topic",
+        "hidden": false,
+        "created": "2026-12-26T05:40:40.516Z",
+        "updated": "2026-12-26T05:40:40.516Z",
+        "deleted": null
+      },
+      "first": {
+        "id": "01a2b0dd-7b6f-77f1-8472-ac6df55e9b42",
+        "title": "Tree",
+        "kind": "topic",
+        "hidden": false,
+        "created": "2026-12-26T05:40:34.799Z",
+        "updated": "2026-12-26T05:40:40.516Z",
+        "deleted": null
+      }
+    }
+  ],
+  "total": 1
+}
+```
+
 ## History
 
 ### `GET /api/v1/notes/{id}/revisions`
@@ -976,6 +1016,66 @@ GET /api/v1/status
   "inbox": 1,
   "agent": null,
   "access": "owner"
+}
+```
+
+### `GET /api/v1/connection`
+
+Needs: **owner**
+
+How this database syncs with the server that it is [connected to](README.md#sync). It is about this database as a device, while the calls [under `sync/`](#sync) are for the devices of this server. It asks nothing of the other server, and never waits for a sync. The token is never in the answer.
+
+`state` is one of:
+
+| State | What it means |
+|---|---|
+| `not_connected` | The database is not connected to a server |
+| `bad_connection` | The file with the connection is damaged, or others can read it |
+| `starting` | No sync has ended yet, since the start or since `knoten connect` |
+| `works` | Everything went across |
+| `waits` | Sync works, but some notes or files wait for a later one |
+| `needs_owner` | Sync works, but some notes or files need the owner |
+| `failed` | The last sync failed. Another one follows by itself |
+| `stopped` | No sync can work with this connection any more |
+
+- `message` says it in the words of the log. After an error, it also has the reason and what to do, and can name an address. `error` is the kind of the error, also one that only [the commands](commands.md#output-for-programs) have, or `null`.
+- `last_success` is when the last sync that worked ended. `waiting`, `more_waiting` and `need_owner` are what it left, as in the answer of [`knoten sync`](commands.md#sync), and stay after an error. `waiting` lists 100 at most, `more_waiting` counts the others, and `need_owner` counts in both. Only what this server did is there, not a `knoten sync` beside it.
+- The other fields are those of `knoten sync status`, as the database is now. `notes_to_hide` counts notes that agents can perhaps still read on the other server.
+
+```http
+GET /api/v1/connection
+```
+
+```json
+{
+  "state": "needs_owner",
+  "error": null,
+  "message": "sync works, but some notes or files need the owner. `knoten sync` lists them",
+  "last_success": "2026-12-26T05:40:32.962Z",
+  "waiting": [
+    {
+      "id": null,
+      "file": "8a1a2e2a9ab1c1ff3b0f1d5a3ed1d5f6cb0b7a4c0e7a4e6d3c1b9f8e7d6c5b4a",
+      "to_server": true,
+      "error": "over_limit",
+      "message": "the file is too large for the server",
+      "needs_owner": true
+    }
+  ],
+  "more_waiting": 0,
+  "need_owner": 1,
+  "connection": {
+    "address": "https://notes.example.org",
+    "name": "laptop",
+    "device_id": "6LGSPR3Z2APHEJRNAHUY5SLJ4E"
+  },
+  "has_synced": true,
+  "notes_to_send": 1,
+  "notes_to_hide": 0,
+  "notes_to_receive": 0,
+  "files_to_receive": 0,
+  "problems": [],
+  "more_problems": 0
 }
 ```
 
@@ -1217,11 +1317,11 @@ A device keeps its own copy of all notes. [The README](README.md#sync) tells how
 
 **So a note comes to the server after its files, and to a device before them.** Only a change that hides a note comes before its files, and a note whose files do not all fit in one round.
 
-**In steps 5 and 7, a device begins no other file after 30 seconds each**, and goes on with the next step. If files are left, another round follows at once, for as long as new files come across. If none does for five rounds, the device takes its usual pause. So a change waits for about a minute at most, or until a file that has begun is through.
+**In steps 5 and 7, a device begins no other file after 30 seconds each**, and goes on with the next step. If files are left, another round follows at once, for as long as new files come across and the server keeps those that it took. Otherwise the device takes its usual pause after five such rounds at most. So a change waits for about a minute at most, or until a file that has begun is through.
 
-A file that cannot be sent or fetched stops no note, and nothing else. The device tries that file again later, after longer and longer pauses, and goes on with the notes and the other files as usual. It does the same with a file that the server takes and then calls missing again, and with one that `sync/files/missing` does not name and that then gets `content_missing` or `not_found`: otherwise a server that is wrong about its files would keep the device busy for ever.
+A file that cannot be sent or fetched stops no note, and nothing else. The device tries that file again later, after longer and longer pauses, and goes on with the notes and the other files as usual. It does the same with a file that the server takes and then still calls missing, and with one that `sync/files/missing` does not name and that then gets `content_missing` or `not_found`: otherwise a server that is wrong about its files would keep the device busy for ever.
 
-**A device never relies on the server having a file**, because a restored server can have lost it, and a clean-up can remove a file that no note there uses yet. So it asks about the files of all its notes when it starts, when it compares everything, and once a day. In between, it asks about the notes that still wait to be sent, and about those that changed after the **start** of the last round in which every file arrived. That is the newest change on the device at the moment when it began to list the files, not when the last one had arrived: a note that hides something can be created meanwhile, and the next round sends it before its files.
+**A device never relies on the server having a file**, because a restored server can have lost it, and a clean-up can remove a file that no note there uses yet. So it asks about the files of all its notes when it starts, when it compares everything, and once a day. In between, it asks about the notes that still wait to be sent, and about those that changed after the **start** of the last round in which every file arrived. That is the newest change on the device at the moment when it began to list the files, not when the last one had arrived: a note that hides something can be created meanwhile, and the next round sends it before its files. **A file has arrived only when `sync/files/missing` does not name it any more**, so a device asks once more after it has sent files.
 
 **A position** is a place in the changes of the server, such as `"14-0123456789abcdef"`: a number, and a random mark that a restored server does not know. `"0"` is the place before the first change. A device keeps two: `after`, up to where it has read the changes, and `proof`, the newest one that an answer gave it as `newest`. **It sends the proof with every call.** If the server does not know a position, the whole request gets `unknown_position`, nothing is accepted, and the device compares everything from `"0"`.
 

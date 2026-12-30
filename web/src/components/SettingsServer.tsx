@@ -8,7 +8,7 @@ import { Failure, Loading, Rich } from "./basics";
 import { Name } from "./Name";
 import { useAnswer } from "./useAnswer";
 
-function Facts({ facts }: { facts: [name: string, value: ReactNode][] }) {
+export function Facts({ facts }: { facts: [name: string, value: ReactNode][] }) {
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
       {facts.map(([name, value]) => (

@@ -41,6 +41,8 @@ var routes = []route{
 	page("/notes/{id}/graph"),
 	page("/inbox"),
 	page("/trash"),
+	page("/conflicts"),
+	page("/conflicts/{id}"),
 	page("/settings"),
 	{method: get, path: "/assets/{name...}", who: anyone, run: sendAsset},
 	{method: get, path: "/static/{name...}", who: anyone, run: sendStatic},
@@ -77,6 +79,7 @@ var routes = []route{
 	{method: get, path: "/api/v1/unresolved", who: reader, query: pageParameters, run: reply(inTurn(listUnresolved))},
 	{method: get, path: "/api/v1/duplicates", who: reader, query: pageParameters, run: reply(inTurn(listDuplicates))},
 	{method: get, path: "/api/v1/trash", who: reader, query: pageParameters, run: reply(inTurn(listTrash))},
+	{method: get, path: "/api/v1/conflicts", who: owner, query: append([]string{"note"}, pageParameters...), run: reply(inTurn(listConflicts))},
 
 	{method: get, path: "/api/v1/inbox", who: reader, query: pageParameters, run: reply(inTurn(listInbox))},
 	withBody(post, "/api/v1/inbox", appender, large, addToInbox),
@@ -96,6 +99,7 @@ var routes = []route{
 	withBody(post, "/api/v1/devices/code", owner, small, makePairingCode),
 	{method: remove, path: "/api/v1/devices/{device}", who: owner, run: reply(removeDevice)},
 	{method: get, path: "/api/v1/status", who: owner, run: reply(showStatus)},
+	{method: get, path: "/api/v1/connection", who: owner, run: reply(inTurn(showConnection))},
 	{method: get, path: "/api/v1/check", who: owner, isLong: true, run: reply(checkNotes)},
 
 	{method: get, path: "/api/v1/sync", who: device, run: reply(describeSync)},

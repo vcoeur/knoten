@@ -37,6 +37,7 @@ vi.mock("../api/client", () => ({
   api: { upload: () => new Promise((resolve) => (world.finish = resolve)) },
 }));
 vi.mock("../notes/editing", () => ({ isReadOnly: () => false, isUncertain: () => false }));
+vi.mock("../components/ConflictLinks", () => ({ ConflictsOfNote: () => null }));
 vi.mock("../components/LeftBehind", () => ({ TextsLeftForNote: () => null, TextsLeftForLostNote: () => null }));
 vi.mock("../components/NoteDetails", () => ({ NoteDetails: () => null }));
 vi.mock("../components/SaveNotices", () => ({ SaveNotices: () => null }));

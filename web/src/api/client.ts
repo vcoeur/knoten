@@ -14,6 +14,7 @@ import type {
   NoteDocument,
   NoteLink,
   NoteSummary,
+  OpenConflict,
   Page,
   PairingCode,
   PurgedNote,
@@ -24,6 +25,7 @@ import type {
   SearchResult,
   Session,
   Status,
+  SyncState,
   TagCount,
   Token,
   TrashedSummary,
@@ -175,6 +177,7 @@ export const api = {
   me: () => ask<Caller>("GET", "/api/v1/me"),
   limits: () => ask<Limits>("GET", "/api/v1/limits"),
   status: () => ask<Status>("GET", "/api/v1/status"),
+  connection: () => ask<SyncState>("GET", "/api/v1/connection"),
   check: (signal: AbortSignal) => ask<Health>("GET", "/api/v1/check", { signal, mayTakeLong: true }),
 
   list: (choice: NoteChoice, signal?: AbortSignal) =>
@@ -185,6 +188,9 @@ export const api = {
   tags: (offset: number) => ask<Page<TagCount>>("GET", withQuery("/api/v1/tags", { limit: 200, offset })),
   trash: (offset: number, limit: number) =>
     ask<Page<TrashedSummary>>("GET", withQuery("/api/v1/trash", { offset, limit })),
+  /** With `note`, only the conflicts of this note. The one that it was made for comes first. */
+  conflicts: (offset: number, limit: number, note?: string, signal?: AbortSignal) =>
+    ask<Page<OpenConflict>>("GET", withQuery("/api/v1/conflicts", { offset, limit, note }), { signal }),
   inbox: (offset: number, limit: number) =>
     ask<Page<NoteSummary>>("GET", withQuery("/api/v1/inbox", { offset, limit })),
   /** With the same `id` and text again, it makes nothing new. */

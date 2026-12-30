@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, api } from "../api/client";
 import { ConfirmButton, Dialog, Failure, Loading, useIsShown, usePageTitle } from "../components/basics";
+import { ConflictsOfNote } from "../components/ConflictLinks";
 import { editorQuestions, useUploads } from "../components/editorLinks";
 import { TextsLeftForLostNote, TextsLeftForNote } from "../components/LeftBehind";
 import { NoteDetails } from "../components/NoteDetails";
@@ -132,6 +133,7 @@ function OpenNote({ editing }: { editing: NoteEditing }) {
     <>
       <TextsLeftForNote editing={editing} />
       <SaveNotices editing={editing} view={view} editor={editor} />
+      <ConflictsOfNote note={base.summary} />
       {error !== null && <Failure error={error} />}
       {isInTrash && (
         <div className="notice flex flex-wrap items-center gap-2">

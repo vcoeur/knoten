@@ -102,6 +102,22 @@ func NewTrash(found notes.TrashList) List[RevisedSummary] {
 	return list
 }
 
+// OpenConflict is a note that keeps a version which sync could not merge, and the note that it is a version of.
+type OpenConflict struct {
+	Conflict Summary  `json:"conflict"`
+	First    *Summary `json:"first"` // Nil if it was removed for good.
+}
+
+// NewOpenConflict describes a conflict.
+func NewOpenConflict(open notes.OpenConflict) OpenConflict {
+	described := OpenConflict{Conflict: NewSummary(open.Conflict)}
+	if open.First != nil {
+		first := NewSummary(*open.First)
+		described.First = &first
+	}
+	return described
+}
+
 // Saved answers a change. It leaves out the body, which the caller has just written.
 type Saved struct {
 	RevisedSummary

@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { poorContrast } from "./contrast";
+import { connectDevice } from "./device";
 import { inEditor } from "./inEditor";
 import { diagramOf, drawingOf, shown } from "./pictureSetting";
 import { logIn, newVisitor, openSetting } from "./visitor";
@@ -345,6 +346,8 @@ it("has enough contrast in both themes, and lists the keys for formatting", asyn
   here.create("Contrasts", "Another garden");
   await here.page.goto("/");
   const { id } = here.read("Contrast");
+  const device = await connectDevice(here.page, here.knoten.url, "laptop");
+  const conflict = await device.sendConflict(id, { title: "Contrast", body: "# Two\n", hidden: true });
   const french = await frenchVisitor("/");
   for (const page of [here.page, french.page]) {
     for (const address of [
@@ -355,6 +358,8 @@ it("has enough contrast in both themes, and lists the keys for formatting", asyn
       "/settings",
       "/inbox",
       "/trash",
+      "/conflicts",
+      `/conflicts/${conflict.id}`,
       `/notes/${id}/history`,
       `/notes/${id}/graph`,
       "/nowhere",

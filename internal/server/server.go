@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vcoeur/knoten/internal/access"
+	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
 	"github.com/vcoeur/knoten/internal/store"
 	"github.com/vcoeur/knoten/internal/turns"
@@ -49,6 +50,8 @@ type Options struct {
 	MaxUpload int64
 	// Log receives a line for each request, without anything about its content or its sender.
 	Log io.Writer
+	// SyncState tells the owner how this database syncs with another server. It is nil if nothing does that, and can be set until Run.
+	SyncState func(context.Context) (exchange.SyncState, error)
 }
 
 // Server is a server that already listens. Run makes it answer.

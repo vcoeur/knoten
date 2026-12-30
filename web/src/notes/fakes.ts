@@ -36,6 +36,9 @@ export class FakeServer {
     properties: [["height", "1.50"]],
   };
   private now = "r1";
+
+  constructor(readonly id = "oak") {}
+
   private number = 1;
   private readonly earlier = new Map<string, NoteContent>();
 
@@ -57,7 +60,7 @@ export class FakeServer {
 
   private get summary() {
     const { title, kind, hidden } = this.content;
-    return { id: "oak", title, kind, hidden, created: "", updated: "", deleted: this.deleted ? "now" : null };
+    return { id: this.id, title, kind, hidden, created: "", updated: "", deleted: this.deleted ? "now" : null };
   }
   private saved = (): SavedNote => ({ ...this.summary, revision: this.now, changed: true });
 
@@ -93,6 +96,23 @@ export class FakeServer {
     this.arrivals.push(() => this.apply(from, changes, newRevision));
     await this.before.shift()?.();
     const saved = this.apply(from, changes, newRevision);
+    await this.after.shift()?.();
+    return saved;
+  };
+
+  private moveToTrash(from: string): SavedNote {
+    if (this.isPurged) throw refusal(404, "not_found");
+    if (from !== this.now) throw refusal(409, "conflict");
+    if (this.deleted) throw refusal(409, "in_trash");
+    this.deleted = true;
+    this.advance(this.content, `r${this.number + 1}`);
+    return this.saved();
+  }
+
+  remove = async (_id: string, from: string): Promise<SavedNote> => {
+    this.arrivals.push(() => this.moveToTrash(from));
+    await this.before.shift()?.();
+    const saved = this.moveToTrash(from);
     await this.after.shift()?.();
     return saved;
   };

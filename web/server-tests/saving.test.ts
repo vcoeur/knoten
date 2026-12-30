@@ -162,7 +162,8 @@ it("warns after a reload until no request can show the note, although a typed te
   expect(await warning(later).isVisible()).toBe(true); // The barrier was lost.
   expect(await hiddenBox(later).isChecked()).toBe(true);
   await later.getByRole("button", { name: "Save", exact: true }).click();
-  await warning(later).waitFor({ state: "detached" });
+  // The hint to save goes away when the save begins, and this sentence only when no request can arrive any more.
+  await later.getByText("Agents may still be able to read this note.").waitFor({ state: "detached" });
   await expect(call(later, "PATCH", `/api/v1/notes/${id}`, lost)).rejects.toThrow("conflict");
   expect(readNote(id)).toMatchObject({ hidden: true, body: "one" });
   expect(await offers(later).count()).toBe(1);

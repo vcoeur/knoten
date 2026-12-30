@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
@@ -107,6 +109,9 @@ func requireExample(t *testing.T, name, section string, key store.Key) {
 		t.Fatal("there is no example")
 	}
 	r, variables := newExampleServer(t, key)
+	if name == "GET /api/v1/conflicts" { // Only here: it would appear in the lists of the other examples.
+		r.conflict(r.syncDevice("tablet"), variables.Replace("$NOTE"), "An oak.", "An elm.")
+	}
 	lines, body, _ := strings.Cut(variables.Replace(example[1]), "\n\n")
 	head := strings.Split(lines, "\n")
 	method, path, _ := strings.Cut(head[0], " ")
@@ -135,9 +140,22 @@ func requireExample(t *testing.T, name, section string, key store.Key) {
 	}
 }
 
+func exampleSyncState(context.Context) (exchange.SyncState, error) {
+	state := exchange.NewSyncState("needs_owner", "sync works, but some notes or files need the owner. `knoten sync` lists them")
+	state.LastSuccess = new(exchange.Moment(time.Now()))
+	state.Waiting = append(state.Waiting, exchange.SyncWaiting{File: new("8a1a2e2a9ab1c1ff3b0f1d5a3ed1d5f6cb0b7a4c0e7a4e6d3c1b9f8e7d6c5b4a"), ToServer: true,
+		Error: new(exchange.KindOverLimit), Message: "the file is too large for the server", NeedsOwner: true})
+	state.NeedOwner, state.HasSynced, state.NotesToSend = 1, true, 1
+	state.Connection = &exchange.Connection{Address: "https://notes.example.org", Name: "laptop", DeviceID: "6LGSPR3Z2APHEJRNAHUY5SLJ4E"}
+	return state, nil
+}
+
 func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer) {
 	t.Helper()
-	r := newServerWith(t, key, func(s *settings) { s.options.Database = "/srv/knoten/knoten.db" })
+	r := newServerWith(t, key, func(s *settings) {
+		s.options.Database = "/srv/knoten/knoten.db"
+		s.options.SyncState = exampleSyncState
+	})
 	create := func(viewer notes.Viewer, content notes.Content, isHidden bool) notes.Note {
 		t.Helper()
 		note, err := r.Notes.Create(t.Context(), viewer, content, isHidden)

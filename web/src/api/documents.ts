@@ -14,6 +14,12 @@ export interface TrashedSummary extends NoteSummary {
   revision: string;
 }
 
+/** `conflict` keeps the version of `first` that sync could not merge. `first` is null if it was removed for good. */
+export interface OpenConflict {
+  conflict: NoteSummary;
+  first: NoteSummary | null;
+}
+
 export interface SavedNote extends NoteSummary {
   revision: string;
   changed: boolean;
@@ -163,6 +169,35 @@ export interface Status {
   inbox: number;
   agent: string | null;
   access: string;
+}
+
+/** A note or a file that a sync has left, and why. `error` is null if the reason has no kind. */
+export interface SyncWaiting {
+  id: string | null;
+  file: string | null;
+  to_server: boolean;
+  error: string | null;
+  message: string;
+  needs_owner: boolean;
+}
+
+/** How this database syncs with another server. `waiting` is what the last sync that worked has left. */
+export interface SyncState {
+  state: string;
+  error: string | null;
+  message: string;
+  last_success: string | null;
+  waiting: SyncWaiting[];
+  more_waiting: number;
+  need_owner: number;
+  connection: { address: string; name: string; device_id: string } | null;
+  has_synced: boolean;
+  notes_to_send: number;
+  notes_to_hide: number;
+  notes_to_receive: number;
+  files_to_receive: number;
+  problems: { id: string; to_server: boolean; message: string }[];
+  more_problems: number;
 }
 
 export interface Health {

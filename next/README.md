@@ -58,7 +58,7 @@ A key is 32 random bytes, written as 64 hexadecimal digits. It comes from an ord
 
 ## Notes
 
-The code is in `internal/notes/`. It holds every rule about notes. The command line in `internal/cli/` and the server in `internal/server/` call it and add no rules of their own. [Sync](#sync) will do the same.
+The code is in `internal/notes/`. It holds every rule about notes. The command line in `internal/cli/` and the server in `internal/server/` call it and add no rules of their own. [Sync](#sync) does the same.
 
 ### What a note is
 
@@ -257,6 +257,8 @@ If the two contradict each other, or if the result would be over a limit, the se
 - It is in the trash if the version of the device was there.
 - **It is hidden if one of the two versions is, and also when the first note is hidden later**, on any side. The owner can show it again.
 
+**A conflict is open until its note gets another title or goes to the trash** (`OpenConflicts` in `internal/notes/`). Nothing else is stored about it, so the server and all devices agree.
+
 The server and the devices each hide conflict notes by themselves. The revision for that depends only on the one before it, so all make the same one, with the same id, and there is nothing to merge. The id starts with `HIDDENBY` and follows from the content. No other revision can have such an id, so nobody can take it first and keep the note visible.
 
 A purge removes a note only from the database where it is done. To remove it everywhere, purge it on each device and on the server. As long as the server or a device still has the note, it can come back: when it is changed there, and also unchanged when a device compares everything, for example after the server was restored. No list of changes names the purge, but its number is the newest one, so a device that has synced since notices when the server is put back to a backup from before the purge.
@@ -285,6 +287,7 @@ A purge removes a note only from the database where it is done. To remove it eve
 The source is in `web/`: React and TypeScript, with CodeMirror as the editor. `make web` builds it into `internal/web/dist`, which is not in Git, and `internal/web/` puts these files into the program. `internal/server/pages.go` sends them, with a policy that allows scripts only from the server itself.
 
 - **A note is saved only through `web/src/notes/`.** It keeps the open notes outside of the pages, so leaving a page or an answer that comes late loses nothing. Every change names the revision that was loaded, and a conflict is never decided without the user.
+- The pages settle a conflict of sync in `web/src/notes/conflicts.ts`, always about the two versions that they have shown. The version that is not kept is in the trash or in the history afterwards. If a change had no answer, the next choice in this tab first makes a new revision without changes, so that the server refuses the earlier request if it arrives late.
 - Text that is not saved is kept in the IndexedDB of the browser, less than a second after it was typed. Each browser tab has its own. If a tab is closed, the others offer its text.
 - A property is sent as the JSON that the server gave, unless the user has changed it. So a number keeps its digits. What the form cannot show is edited as JSON.
 - The types of the answers are written by hand in `web/src/api/documents.ts`. `make web-test` compares them with the answers of the real program.

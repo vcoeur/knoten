@@ -16,6 +16,9 @@ import (
 // mostFileFailures is after how many files in a row without a usable answer a round stops to send or fetch files.
 const mostFileFailures = 2
 
+// tookAndLacks is what the owner reads of a file that was sent and is missing again.
+const tookAndLacks = "the server took the file, and then said that it lacks it"
+
 var errNoSpace = errors.New("this device has too little free space for the file")
 
 func sendFileKey(contentHash string) string { return "send file " + contentHash }
@@ -85,17 +88,17 @@ func (r *round) skipStopped(work *fileWork, contentHash string) bool {
 
 // postpone leaves a file alone after err, longer each time that it fails in a row. So a large file does not use the line in every round.
 func (r *round) postpone(key string, waiting Waiting, err error) {
-	r.leaveAlone(key, waiting, pauseAfter(r.leftAlone[key].failures+1, longestPause, err))
+	r.leaveAlone(key, waiting, pauseAfter(r.leftAlone[key].tries+1, longestPause, err))
 }
 
-// distrust gives a file a pause although nothing failed, because the server said something else about it than before. Once can be chance,
-// so the file is listed only if the server says the same again.
-func (r *round) distrust(key string, waiting Waiting) {
-	if r.leftAlone[key].failures > 0 {
-		r.postpone(key, waiting, nil)
-		return
+// distrust gives a file a pause although nothing failed, because only a later answer of the server tells what became of it. If isWaiting is
+// not set, the file is listed only if a later round finds it missing.
+func (r *round) distrust(key string, waiting Waiting, isWaiting bool) {
+	tries := r.leftAlone[key].tries + 1
+	r.leftAlone[key] = leftAlone{r.now().Add(pauseAfter(tries, longestPause, nil)), tries, waiting}
+	if isWaiting {
+		r.wait(waiting)
 	}
-	r.leftAlone[key] = leftAlone{r.now().Add(firstPause), 1, waiting}
 }
 
 // waitForAnswer lists files as waiting because the server did not say which of them it lacks. The next round asks again, and no note
@@ -106,9 +109,9 @@ func (r *round) waitForAnswer(hashes []string, toServer bool, err error) {
 	}
 }
 
-// fewestFailuresFirst keeps files that fail again and again from taking the turn of those behind them.
-func (r *round) fewestFailuresFirst(hashes []string, key func(contentHash string) string) {
-	slices.SortStableFunc(hashes, func(one, other string) int { return r.leftAlone[key(one)].failures - r.leftAlone[key(other)].failures })
+// fewestTriesFirst keeps files that fail again and again from taking the turn of those behind them.
+func (r *round) fewestTriesFirst(hashes []string, key func(contentHash string) string) {
+	slices.SortStableFunc(hashes, func(one, other string) int { return r.leftAlone[key(one)].tries - r.leftAlone[key(other)].tries })
 }
 
 // askMissing asks which of some files the server lacks.
@@ -131,7 +134,8 @@ func (r *round) askMissing(hashes []string) (missing exchange.SyncMissing, isMis
 	return missing, isMissing, nil
 }
 
-// sendFiles sends the files that the server lacks, of the notes that changed since every file had arrived. A file that cannot be sent
+// sendFiles sends the files that the server lacks, of the notes that changed since every file had arrived. A file has arrived when the
+// server no longer names it as missing, so a round that sends files leaves that question to the next one. A file that cannot be sent
 // stops no note, so the only errors are those that end the round.
 func (r *round) sendFiles() error {
 	now := r.now()
@@ -151,7 +155,7 @@ func (r *round) sendFiles() error {
 			break
 		}
 		after = page.Hashes[len(page.Hashes)-1]
-		missing, _, err := r.askMissing(page.Hashes)
+		missing, isMissing, err := r.askMissing(page.Hashes)
 		if err != nil {
 			if r.endsRound(err) {
 				return err
@@ -159,13 +163,21 @@ func (r *round) sendFiles() error {
 			r.waitForAnswer(page.Hashes, true, err)
 			return nil
 		}
-		r.fewestFailuresFirst(missing.Data, sendFileKey)
+		for _, contentHash := range page.Hashes {
+			key := sendFileKey(contentHash)
+			switch waiting := r.leftAlone[key].waiting; {
+			case isMissing[contentHash]:
+				r.result.lacksTaken = r.result.lacksTaken || waiting.Reason == tookAndLacks
+			case waiting != (Waiting{}): // It has arrived, so it has no pause. It would not be new if the server lost it.
+				r.leftAlone[key] = leftAlone{until: now, tries: 1}
+			}
+		}
+		haveAllArrived = haveAllArrived && len(missing.Data) == 0
+		r.fewestTriesFirst(missing.Data, sendFileKey)
 		for _, contentHash := range missing.Data {
-			hasArrived, err := r.sendFile(work, contentHash, missing.MaxSize)
-			if err != nil {
+			if err := r.sendFile(work, contentHash, missing.MaxSize); err != nil {
 				return err
 			}
-			haveAllArrived = haveAllArrived && hasArrived
 		}
 		if work.isCut {
 			return nil
@@ -181,7 +193,7 @@ func (r *round) sendFiles() error {
 
 // sendFile sends one file, unless it has a pause, the work has stopped or its time is over. What is wrong with the file is recorded, so
 // the only errors are those that end the round.
-func (r *round) sendFile(work *fileWork, contentHash string, maxSize int64) (hasArrived bool, err error) {
+func (r *round) sendFile(work *fileWork, contentHash string, maxSize int64) error {
 	owner, key := notes.Owner(), sendFileKey(contentHash)
 	waiting := Waiting{FileHash: contentHash, ToServer: true}
 	needOwner := func(kind, reason string) Waiting {
@@ -189,22 +201,22 @@ func (r *round) sendFile(work *fileWork, contentHash string, maxSize int64) (has
 		return waiting
 	}
 	if r.skips(key) {
-		return false, nil
+		return nil
 	}
 	file, err := r.notes.SharedFile(r.ctx, owner, contentHash)
 	switch {
 	case r.ctx.Err() != nil:
-		return false, r.ctx.Err()
+		return r.ctx.Err()
 	case errors.Is(err, notes.ErrNotFound): // Removed since it was listed.
-		return true, nil
+		return nil
 	case err != nil:
 		r.wait(needOwner(kindOf(err), err.Error()))
-		return false, nil
+		return nil
 	case file.Size > maxSize:
 		r.wait(needOwner(exchange.KindOverLimit, fmt.Sprintf("the file has %d bytes, and the server takes at most %d: its owner can start it with a higher limit", file.Size, maxSize)))
-		return false, nil
+		return nil
 	case r.skipStopped(work, contentHash), !r.hasTime(work):
-		return false, nil
+		return nil
 	}
 	readErr, err := r.server.sendFile(r.ctx, file, func(content io.Writer) error {
 		_, err := r.notes.ReadAttachment(r.ctx, owner, contentHash, content)
@@ -212,26 +224,23 @@ func (r *round) sendFile(work *fileWork, contentHash string, maxSize int64) (has
 	})
 	switch {
 	case r.ctx.Err() != nil:
-		return false, r.ctx.Err()
+		return r.ctx.Err()
 	case readErr != nil: // The content cannot be read here, so the server got a part of it at most.
 		errors.As(readErr, &r.result.fault) // If it was a panic, for the log.
 		r.leaveAlone(key, needOwner(kindOf(readErr), readErr.Error()), refusalLasts)
-		return false, nil
+		return nil
 	case err == nil:
 		work.failures = 0
 		r.result.FilesSent++
-		_, wasTaken := r.taken[contentHash]
-		r.taken[contentHash] = r.now()
-		if wasTaken { // So it has not arrived before the server says that it has it.
-			waiting.Reason = "the server took the file, and then said that it lacks it"
-			r.distrust(key, waiting)
-			return false, nil
+		before := r.leftAlone[key]
+		if before.tries == 0 {
+			r.result.newFiles++
 		}
-		delete(r.leftAlone, key)
-		r.result.newFiles++
-		return true, nil
+		waiting.Reason = tookAndLacks
+		r.distrust(key, waiting, before.waiting == waiting)
+		return nil
 	case r.endsRound(err):
-		return false, err
+		return err
 	case isKind(err, exchange.KindOverLimit), isKind(err, exchange.KindInvalid): // The server will say the same in each round.
 		r.leaveAlone(key, needOwner(kindOf(err), forOwnerOf(err).Error()), refusalLasts)
 	default:
@@ -239,7 +248,7 @@ func (r *round) sendFile(work *fileWork, contentHash string, maxSize int64) (has
 		r.postpone(key, waiting, err)
 	}
 	work.fileTrouble(err, waiting)
-	return false, nil
+	return nil
 }
 
 // fetchFiles gets the files that notes name and that this device lacks, if the server has them.
@@ -262,7 +271,7 @@ func (r *round) fetchFiles() error {
 			r.waitForAnswer(wanted, false, err)
 			return nil
 		}
-		r.fewestFailuresFirst(wanted, fetchFileKey)
+		r.fewestTriesFirst(wanted, fetchFileKey)
 		for _, contentHash := range wanted {
 			if isMissing[contentHash] { // A text can name a file that nobody has.
 				continue
@@ -314,7 +323,7 @@ func (r *round) fetchFile(work *fileWork, contentHash string) error {
 	case isKind(err, exchange.KindNotFound), isKind(err, "content_missing"): // The server has lost it since it was asked, or lies.
 		work.failures = 0
 		waiting.Kind, waiting.Reason = kindOf(err), "the server said that it has the file, and then did not give it"
-		r.distrust(key, waiting)
+		r.distrust(key, waiting, r.leftAlone[key].tries > 0) // Once can be chance.
 		return nil
 	case errors.Is(err, errNoSpace):
 		waiting.Kind, waiting.Reason, waiting.NeedsOwner = exchange.KindDiskFull, errNoSpace.Error(), true

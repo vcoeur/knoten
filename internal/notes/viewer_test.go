@@ -74,6 +74,12 @@ var steps = []step{
 	{"Trash", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Trash(ctx, v, Page{})
 	}},
+	{"OpenConflicts", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.OpenConflicts(ctx, v, "", Page{})
+	}},
+	{"OpenConflicts", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.OpenConflicts(ctx, v, e.visible.ID, Page{})
+	}},
 	{"Search", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Search(ctx, v, "alpha", Filter{}, Page{Limit: 3})
 	}},
@@ -184,7 +190,7 @@ var steps = []step{
 		return n.Accept(ctx, v, "laptop", e.hidden.ID, e.hidden.RevisionID, Position{})
 	}},
 	{"Merge", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return nil, n.Merge(ctx, v, WantedNote{NoteID: e.hidden.ID}, e.hidden.RevisionID, "laptop", Position{})
+		return n.Merge(ctx, v, WantedNote{NoteID: e.hidden.ID}, e.hidden.RevisionID, "laptop", Position{})
 	}},
 	{"Confirm", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return nil, n.Confirm(ctx, v, e.hidden.ID, e.hidden.RevisionID, Position{})
@@ -394,6 +400,7 @@ func twoNotebooks(t *testing.T) (without, with *Notebook, e example) {
 		Body: "alpha beta secret #secret #common [[Open plan]] [[Nowhere]] attachment:" + e.hiddenFile}, true)
 	createAs(t, with, Owner(), Content{Title: "Hidden twin"}, true)
 	createAs(t, with, Owner(), Content{Title: "Trashed"}, true)
+	createConflictNote(t, with, e.visible.ID, Content{Title: "Open plan (conflict, 2026-12-26, laptop)", Body: "alpha #common"}, true)
 	for number := range 12 { // Enough to change what is a rare word and a long note.
 		createAs(t, with, Owner(), Content{Title: fmt.Sprint("Hidden filler ", number), Body: strings.Repeat("alpha gamma ", 200)}, true)
 	}
@@ -482,7 +489,7 @@ func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
 	needs := map[string]role{"Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
-		"Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
+		"OpenConflicts": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
 		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner,
 		"SharedFile": owner, "MissingFiles": owner, "WantedFiles": owner, "FilesToSend": owner, "ReceiveFile": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {

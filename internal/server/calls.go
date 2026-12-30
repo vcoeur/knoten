@@ -479,6 +479,15 @@ func listTrash(q *request) (any, error) {
 	return exchange.NewTrash(found), err
 }
 
+func listConflicts(q *request) (any, error) {
+	page, err := q.page()
+	if err != nil {
+		return nil, err
+	}
+	found, err := q.notes().OpenConflicts(q.Context(), q.visitor.viewer, strings.ToLower(q.query.Get("note")), page)
+	return exchange.PageOf(found, exchange.NewOpenConflict), err
+}
+
 func listInbox(q *request) (any, error) {
 	page, err := q.page()
 	if err != nil {
@@ -517,6 +526,14 @@ func showStatus(q *request) (any, error) {
 	document := exchange.Status{Database: q.server.Database, Encrypted: q.server.Encrypted, Access: "owner"}
 	err := document.Count(q.Context(), q.notes(), q.visitor.viewer)
 	return document, err
+}
+
+// showConnection is about this database as a device of another server. The calls under /api/v1/sync are for the devices of this one.
+func showConnection(q *request) (any, error) {
+	if q.server.SyncState == nil {
+		return exchange.NotConnected(), nil
+	}
+	return q.server.SyncState(q.Context())
 }
 
 func checkNotes(q *request) (any, error) {

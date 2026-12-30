@@ -59,9 +59,10 @@ func TestDevicesExchangeFiles(t *testing.T) {
 		t.Error("the server has a file that no note names")
 	}
 	s.requireSame(a, b)
+	a.requireQuiet() // It asks once more, because only that tells that the files arrived.
 	a.requireQuiet()
 	b.requireQuiet()
-	if asked := a.line.all(); len(asked) != 2 { // The files are only asked about again when a note changes.
+	if asked := a.line.all(); len(asked) != 2 { // From then on, the files are only asked about again when a note changes.
 		t.Errorf("the laptop asked %v", asked)
 	}
 
@@ -76,6 +77,8 @@ func TestDevicesExchangeFiles(t *testing.T) {
 		t.Errorf("the laptop got %+v with %v", result, a.line.all())
 	}
 	s.requireSame(a, b)
+
+	b.requireQuiet() // It asks whether its file arrived.
 
 	// A text can name a file that nobody has. That is no error, and it is asked about in each round.
 	createIn(t, a.book, "Lost", "See [gone](attachment:"+hashOf("gone")+").")
@@ -236,6 +239,16 @@ func TestAFileThatIsTooLargeForTheServer(t *testing.T) {
 	s.requireSameNotes(a, b)
 }
 
+// requireNoPause requires that nothing has a pause any more, after a round has found that everything arrived.
+func (d *device) requireNoPause() {
+	d.Helper()
+	for key, left := range d.leftAlone {
+		if d.now().Before(left.until) {
+			d.Errorf("%s: %s still has a pause of %v", d.name, key, left.until.Sub(d.now()))
+		}
+	}
+}
+
 // refuseLargeFiles makes the line answer as a proxy that takes no body of more than 1000 bytes.
 func (d *device) refuseLargeFiles() {
 	d.line.set(func(_ int, request *http.Request) (*http.Response, error) {
@@ -281,10 +294,11 @@ func TestAPostponedFileSlowsNothing(t *testing.T) {
 	}
 	a.line.calm()
 	a.goForward(longestPause)
-	if result := a.sync(); result.FilesSent != 1 || len(a.leftAlone) != 0 {
-		t.Errorf("once the proxy lets it pass, the sync did %+v, and the device remembers %v", result, a.leftAlone)
+	if result := a.sync(); result.FilesSent != 1 {
+		t.Errorf("once the proxy lets it pass, the sync did %+v", result)
 	}
 	a.requireQuiet()
+	a.requireNoPause()
 	s.requireSame(a)
 }
 
@@ -317,7 +331,8 @@ func TestAPostponedFileWaitsAsLongAsTheServerAsks(t *testing.T) {
 	s.requireSame(a, b)
 }
 
-// Several large files do not hold back a small one either. Their pauses are about one server as it was, like a refusal.
+// Several large files do not hold back a small one either. Their pauses are about one server as it was, like a refusal, and so is what was
+// sent.
 func TestPostponedFilesAndAnotherServer(t *testing.T) {
 	first, second := newSite(t), newSite(t)
 	a := first.device("laptop")
@@ -333,9 +348,11 @@ func TestPostponedFilesAndAnotherServer(t *testing.T) {
 	a.line.calm()
 	check(a.Disconnect())(t)
 	check(a.Connect(t.Context(), second.pairingCode(), "laptop"))(t)
-	if result := a.sync(); result.FilesSent != 5 || len(a.leftAlone) != 0 {
-		t.Errorf("the sync with the second server did %+v, and the device remembers %v", result, a.leftAlone)
+	if result := a.sync(); result.FilesSent != 5 {
+		t.Errorf("the sync with the second server did %+v", result)
 	}
+	a.requireQuiet()
+	a.requireNoPause()
 }
 
 // The content is read in a goroutine of its own, where nobody else could catch a panic.
