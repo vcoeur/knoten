@@ -68,6 +68,8 @@ export const fr: Texts = {
     fileName: "Ce nom de fichier est trop long ou contient un signe interdit. Renommez le fichier.",
     tokenName: "Ce nom ne peut pas être utilisé. Choisissez-en un plus court, avec des lettres et des chiffres.",
     tokenEnd: "Le dernier jour doit être dans le futur.",
+    pairingAddress:
+      "Un code d’association ne peut pas contenir l’adresse de ce serveur. Son nom ne peut comporter que les lettres a à z, des chiffres, des points et des tirets. Lancez le serveur avec un autre `--public-url` : un nom avec d’autres lettres a une forme qui commence par `xn--`.",
     atMost: (what, most) => `C’est trop grand. ${what} : au plus ${most}.`,
   },
   login: {
@@ -142,7 +144,7 @@ export const fr: Texts = {
       unknown: "Cette note a été modifiée ailleurs, par un agent ou dans une autre fenêtre.",
       owner: "Vous avez modifié cette note ailleurs, dans une autre fenêtre ou sur un autre appareil.",
       agent: (name) => `L’agent « ${named(name)} » a modifié cette note.`,
-      sync: "La synchronisation a modifié cette note, par exemple avec des changements d’un autre appareil.",
+      sync: "La synchronisation a modifié cette note, par exemple avec des modifications venues d’un autre appareil.",
     },
     nothingLost: "Aucune des deux versions n’est perdue.",
     waiting: "En attente du serveur…",
@@ -209,7 +211,7 @@ export const fr: Texts = {
     owner: "Vous",
     import: "Importation",
     sync: "Synchronisation",
-    conflict: "Conflit entre deux appareils",
+    conflict: "Conflit de synchronisation",
     agent: (name) => `Agent ${named(name)}`,
     unknownAuthor: "Inconnu",
   },
@@ -290,7 +292,7 @@ export const fr: Texts = {
     },
     sessions: "Connexions",
     sessionsHelp:
-      "Une connexion que vous ne reconnaissez pas peut être celle d’un autre. Terminez-la, changez le mot de passe et vérifiez les jetons.",
+      "Une connexion que vous ne reconnaissez pas peut être celle d’un autre. Terminez-la, changez le mot de passe et vérifiez les jetons et les appareils.",
     byPassword: "Par mot de passe",
     byLink: "Par lien",
     thisOne: "Celle-ci",
@@ -331,6 +333,19 @@ export const fr: Texts = {
     revoked: (date) => `Révoqué le ${date}`,
     lastUsed: (date) => `Utilisé le ${date}`,
     neverUsed: "Jamais utilisé",
+    devices: "Appareils",
+    devicesHelp:
+      "Un appareil est un de vos ordinateurs, avec sa propre base knoten, qui échange des notes avec ce serveur. Il peut lire et modifier toutes les notes, y compris les notes cachées. knoten n’a pas encore de commande pour associer un appareil : `knoten connect` n’est pas dans cette version.",
+    noDevices: "Aucun appareil",
+    paired: (date) => `Associé le ${date}`,
+    deviceRemoved: (date) => `Retiré le ${date}`,
+    addDevice: "Ajouter un appareil",
+    newPairingCode: (date) =>
+      `Voici le code d’association, pour un seul appareil. Il n’est affiché que maintenant. Il sert une seule fois et pendant 10 minutes, jusqu’au ${date}, et un nouveau code l’annule.`,
+    pairingCodeWarning:
+      "Ne l’envoyez à personne : le premier qui s’en sert devient un de vos appareils, qui peut lire et modifier toutes les notes, y compris les notes cachées.",
+    removeDevice: "Retirer",
+    removeDeviceQuestion: "Son accès s’arrête aussitôt. Les notes qui sont sur l’appareil y restent. C’est définitif.",
     server: "Serveur",
     database: "Base de données",
     encrypted: "Chiffrée",

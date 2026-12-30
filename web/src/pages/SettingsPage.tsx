@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { usePageTitle } from "../components/basics";
-import { Logins, Tokens } from "../components/SettingsAccess";
+import { Devices, Logins, Tokens } from "../components/SettingsAccess";
 import { Appearance, Formatting, Shortcuts } from "../components/SettingsAppearance";
 import { Check, ServerStatus } from "../components/SettingsServer";
 import { useTexts } from "../preferences";
@@ -25,6 +25,9 @@ export function SettingsPage() {
       </Section>
       <Section title={texts.settings.tokens}>
         <Tokens />
+      </Section>
+      <Section title={texts.settings.devices}>
+        <Devices />
       </Section>
       <Section title={texts.settings.server}>
         <ServerStatus />

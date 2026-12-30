@@ -47,6 +47,24 @@ export async function startKnoten({ isEncrypted }: { isEncrypted: boolean }): Pr
   }
 }
 
+const send = globalThis.fetch; // A test can put its own in the place of `fetch` later.
+const secretLength = 64;
+
+/** Does what a device does with a pairing code: it sends the secret at its start with a name, and gets its token. */
+export async function pairDevice(url: string, code: string, name: string): Promise<{ id: string; token: string }> {
+  const response = await send(`${url}/api/v1/pair`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ secret: code.slice(0, secretLength), name }),
+  });
+  if (!response.ok) throw new Error(`the server has answered the pairing with ${response.status}`);
+  return response.json();
+}
+
+/** The status that a device with this token gets when it asks to sync. */
+export const statusOfDevice = async (url: string, token: string): Promise<number> =>
+  (await send(`${url}/api/v1/sync`, { headers: { Authorization: `Bearer ${token}` } })).status;
+
 /** Reads what the server prints as soon as it listens. */
 function firstDocument(server: ChildProcess): Promise<{ url: string; login_link: string }> {
   return new Promise((resolve, reject) => {

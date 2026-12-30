@@ -129,6 +129,19 @@ export interface NewToken extends Token {
   token: string;
 }
 
+export interface Device {
+  id: string;
+  name: string;
+  created: string;
+  removed: string | null;
+  last_used: string | null;
+}
+
+export interface PairingCode {
+  code: string;
+  expires: string;
+}
+
 export interface Limits {
   body_bytes: number;
   body_different_words: number;

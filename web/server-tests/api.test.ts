@@ -7,7 +7,7 @@ import { ApiError, api } from "../src/api/client";
 import { NoteEditing } from "../src/notes/editing";
 import { newNoteId } from "../src/notes/newIds";
 import type { UnsavedStore } from "../src/notes/unsaved";
-import { password, type RunningKnoten, startKnoten } from "./knoten";
+import { pairDevice, password, type RunningKnoten, startKnoten } from "./knoten";
 
 const noStore: UnsavedStore = { put: async () => {}, remove: async () => {}, all: async () => [] };
 
@@ -99,6 +99,10 @@ describe.each([
     await recorded("NewToken", api.createToken({ name: "reader", access: "read", expires: "2099-01-31T00:00:00Z" }));
     await recorded("Page<Token>", api.tokens());
     await recorded("Token", api.revokeToken("reader"));
+    const { code } = await recorded("PairingCode", api.createPairingCode());
+    const paired = await pairDevice(knoten.url, code, "laptop");
+    expect((await recorded("Page<Device>", api.devices())).data).toMatchObject([{ id: paired.id, removed: null }]);
+    expect((await recorded("Device", api.removeDevice(paired.id))).removed).not.toBe(null);
     await recorded("Health", api.check(new AbortController().signal));
     await recorded("Page<Session>", api.sessions());
 
