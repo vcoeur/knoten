@@ -15,7 +15,8 @@ import (
 
 // Result tells what one round did, also if it ended with an error.
 type Result struct {
-	// How many notes and files went to the server and came from it. A note that was merged here counts in both.
+	// How many notes and files went to the server and came from it. A note that was merged here counts in both, and a file each time
+	// that the server took it.
 	NotesSent, NotesReceived, FilesSent, FilesReceived int
 	// Waiting are the notes and files that this round could not bring across, and MoreWaiting counts those that the list leaves out.
 	// Files that only wait for the next round at once are in neither.
@@ -36,8 +37,10 @@ type Result struct {
 
 	// filesLeft means that the time for files was over before the last one.
 	filesLeft bool
-	// newFiles counts the files that came across, and leaves out those that the server had taken before.
+	// newFiles counts the files that were fetched, and those that the server took at the first try.
 	newFiles int
+	// lacksTaken means that the server lacked a file that it had taken, so what it takes may not stay there.
+	lacksTaken bool
 	// fault is a panic while a file was read, or nil. Only Follow has a log for it.
 	fault *fault
 }
@@ -104,10 +107,14 @@ type round struct {
 
 // Sync runs rounds until nothing is left that another round at once can do, and adds up what they did. A program that runs for long
 // calls it now and then, and waits for at least RetryAfter in between.
+//
+// It has an end whatever the server says about the same files: only new ones let it go on without a limit, and unless everything must be
+// compared, each file is new once at most in one Sync.
 func (d *Device) Sync(ctx context.Context) (Result, error) {
 	var total Result
+	began := d.now()
 	for counted := 0; counted < mostRounds; {
-		result, err := d.Round(ctx)
+		result, err := d.roundOfSync(ctx, began)
 		total.NotesSent += result.NotesSent
 		total.NotesReceived += result.NotesReceived
 		total.FilesSent += result.FilesSent
@@ -115,7 +122,8 @@ func (d *Device) Sync(ctx context.Context) (Result, error) {
 		total.newFiles += result.newFiles
 		total.ComparedAll = total.ComparedAll || result.ComparedAll
 		total.Waiting, total.MoreWaiting, total.NeedOwner = result.Waiting, result.MoreWaiting, result.NeedOwner
-		total.Again, total.RetryAfter, total.filesLeft = result.Again, result.RetryAfter, result.filesLeft
+		total.Again, total.RetryAfter = result.Again, result.RetryAfter
+		total.filesLeft, total.lacksTaken = result.filesLeft, result.lacksTaken
 		if result.fault != nil {
 			total.fault = result.fault
 		}
@@ -129,9 +137,12 @@ func (d *Device) Sync(ctx context.Context) (Result, error) {
 	return total, nil
 }
 
-// bringsFilesForward tells whether files are left and new ones have moved, so that going on at once is worth it. A server that lacks
-// the same files again and again does not count, because the work would have no end.
-func (r Result) bringsFilesForward() bool { return r.filesLeft && r.newFiles > 0 }
+// bringsFilesForward tells whether files are left and new ones have moved, so that going on at once is worth it. It is not if the server
+// lacks what it took: the owner must learn that before all other files are sent too. After everything had to be compared, all files
+// count as new again, so a server that asks for that each time would give work without end.
+func (r Result) bringsFilesForward() bool {
+	return r.filesLeft && r.newFiles > 0 && !r.lacksTaken && !r.ComparedAll
+}
 
 // Round runs one round of sync with the server: it sends what changed here, takes over what changed there, and exchanges the files.
 // It can be stopped through ctx at any moment, and a later round goes on from there. A second round on the same database, in this
@@ -141,7 +152,11 @@ func (r Result) bringsFilesForward() bool { return r.filesLeft && r.newFiles > 0
 // ErrUnreachable, ErrRedirected, ErrBadAnswer, a *ServerError for another refusal of a whole request, such as disk_full and in_use, a
 // *DatabaseError, and the one of ctx. If the server asks to compare everything in two rounds in a row, the second one ends with
 // notes.ErrUnknownPosition or notes.ErrMissingParent. What is wrong with one note or one file is no error: it is in Result.Waiting.
-func (d *Device) Round(ctx context.Context) (Result, error) {
+func (d *Device) Round(ctx context.Context) (Result, error) { return d.roundOfSync(ctx, d.now()) }
+
+// roundOfSync is Round in a sync that began at some moment. What was not too old then is remembered until the sync ends, however long it
+// takes. Otherwise files that were sent at its start could be new again before its end.
+func (d *Device) roundOfSync(ctx context.Context, began time.Time) (Result, error) {
 	release, err := d.lock()
 	if err != nil {
 		return Result{}, err
@@ -155,14 +170,9 @@ func (d *Device) Round(ctx context.Context) (Result, error) {
 		d.forgetServer()
 		d.remembered = current
 	}
-	for key, left := range d.leftAlone { // Kept for a day after its pause, so that the next failure of the same file gets a longer one.
-		if d.now().Sub(left.until) >= refusalLasts {
+	for key, left := range d.leftAlone { // Kept for a day after its pause, so that the next try of the same file does not count as the first.
+		if began.Sub(left.until) >= refusalLasts {
 			delete(d.leftAlone, key)
-		}
-	}
-	for contentHash, when := range d.taken {
-		if d.now().Sub(when) >= refusalLasts {
-			delete(d.taken, contentHash)
 		}
 	}
 	r := &round{Device: d, ctx: ctx, connection: connection, refusals: map[string]int{}, isListed: map[Waiting]bool{},
@@ -183,7 +193,6 @@ func (r *round) finish(err error) (Result, error) {
 		// What was refused says nothing about the server as it is now.
 		r.filesSentUntil = 0
 		clear(r.leftAlone)
-		clear(r.taken)
 		r.result.ComparedAll = true
 		// A server that works needs this once. One that asks for it again and again shall not keep the device busy, and the caller
 		// learns why nothing arrives.
@@ -415,7 +424,7 @@ func sendKey(note notes.UnsentNote) string { return "send " + note.NoteID + " " 
 
 // leaveAlone lists a note or a file as waiting, and lets no round try it before the end of a pause.
 func (r *round) leaveAlone(key string, waiting Waiting, pause time.Duration) {
-	r.leftAlone[key] = leftAlone{r.now().Add(pause), r.leftAlone[key].failures + 1, waiting}
+	r.leftAlone[key] = leftAlone{r.now().Add(pause), r.leftAlone[key].tries + 1, waiting}
 	r.wait(waiting)
 }
 

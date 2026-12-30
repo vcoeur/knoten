@@ -163,7 +163,7 @@ func (d *device) makeServerLack(contents []string) {
 	}, nil)
 }
 
-// A server can take a file and say again that it lacks it. That brings nothing forward, so the sync ends.
+// A server can take a file and say again that it lacks it. That brings nothing forward, and each file has a pause, so the sync ends.
 func TestAServerThatAlwaysLacksTheSameFiles(t *testing.T) {
 	a := newSite(t).device("laptop")
 	a.makeServerLack(a.createWithFiles("Leaf", 3))
@@ -173,8 +173,8 @@ func TestAServerThatAlwaysLacksTheSameFiles(t *testing.T) {
 		}
 		return nil, nil
 	})
-	// A file that was taken twice has a pause, so each of the three has its turn. Only what is new does not count as a round.
-	if result, err := a.Sync(t.Context()); err != nil || !result.Again || result.FilesSent != 3+mostRounds {
+	// The first pause of each file is over when the others had their turn, and the second one is not.
+	if result, err := a.Sync(t.Context()); err != nil || result.Again || result.FilesSent != 6 || len(result.Waiting) != 3 || result.NeedOwner != 0 {
 		t.Errorf("the sync did %+v, %v", result, err)
 	}
 }
@@ -259,21 +259,16 @@ func TestFollowWithAServerThatIsWrongAboutFiles(t *testing.T) {
 		if len(tried) != files {
 			d.Errorf("after 4 syncs, %d of %d files had their turn", len(tried), files)
 		}
-		wentOn := follows.atOnce
-		if isSending != (wentOn > 0) { // While it takes files for the first time, they seem to come across.
-			d.Errorf("the loop went on at once after %d syncs", wentOn)
-		}
 		follows.syncs(56)
 		before := tries
 		follows.syncs(60) // An hour, which is the longest pause of a file.
-		if follows.atOnce != wentOn || tries-before > files {
-			d.Errorf("in the second hour, files were tried %d times, and the loop went on at once after %d syncs", tries-before, follows.atOnce-wentOn)
+		if tries-before > files {
+			d.Errorf("in the second hour, files were tried %d times", tries-before)
 		}
-		states := []string{"wait and are tried again later", fmt.Sprintf("count=%d", files)}
-		if isSending { // During the first sync, nothing tells it from the first one with a server that works.
-			states = append([]string{`msg="sync works"`}, states...)
+		if follows.atOnce != 0 { // The second round knows already that the server lacks what it took, so new files are no reason to go on.
+			d.Errorf("the loop went on at once after %d syncs", follows.atOnce)
 		}
-		follows.log.requireLog(d.private("Leaf", hashOf(contents[0])), states...)
+		follows.log.requireLog(d.private("Leaf", hashOf(contents[0])), "wait and are tried again later", fmt.Sprintf("count=%d", files))
 
 		d.line.calm()
 		d.goForward(longestPause)
@@ -299,8 +294,188 @@ func TestFilesThatTheServerDoesNotGiveAreOneState(t *testing.T) {
 	follows.log.requireLog(nil, `msg="sync works"`, "count=3") // The first time, the server can have lost them since it was asked.
 }
 
-// A file that was taken twice has not arrived. Otherwise the device would not ask about it for a day, and the log would say that all is
-// well.
+// A server that takes every file and keeps none is noticed at the next sync, and gets each file less and less often. A file that was only
+// taken has not arrived: otherwise the device would not ask about it for a day, and the log would say that all is well.
+func TestAServerThatKeepsNoFile(t *testing.T) {
+	s := newSite(t)
+	a := s.device("laptop")
+	a.makeServerLack(a.createWithFiles("Leaf", 2))
+	follows := a.followByHand()
+	follows.syncs(2)
+	follows.log.requireLog(nil, `msg="sync works"`, "count=2")
+	sent := a.line.count(filePath)
+	if sent != 4 {
+		t.Errorf("in the first minute, %d files were sent", sent)
+	}
+	var sentAfter []int
+	for minute := range 128 {
+		follows.syncs(1)
+		if now := a.line.count(filePath); now != sent {
+			sentAfter, sent = append(sentAfter, minute+2), now
+		}
+	}
+	if want := []int{3, 7, 15, 31, 63, 123}; !slices.Equal(sentAfter, want) {
+		t.Errorf("the files were sent again after %v minutes, want %v", sentAfter, want)
+	}
+	follows.log.requireLog(nil, `msg="sync works"`, "count=2")
+	result := check(a.Round(t.Context()))(t)
+	if len(result.Waiting) != 2 || result.NeedOwner != 0 || !strings.Contains(result.Waiting[0].Reason, "then said that it lacks it") {
+		t.Errorf("a round did %+v", result)
+	}
+
+	a.line.calm()
+	a.goForward(longestPause)
+	follows.syncs(2)
+	follows.log.requireLog(nil, `msg="sync works"`, "count=2", `msg="sync works"`)
+	s.requireSame(a)
+}
+
+// The owner learns of such a server before all files were sent to it, which can take hours.
+func TestAServerThatKeepsNoneOfManyFiles(t *testing.T) {
+	const files, soon = 60, 5 * time.Minute
+	a := newSite(t).device("laptop")
+	a.makeServerLack(a.createWithFiles("Leaf", files))
+	a.onSlowFile(passes)
+	began, follows := a.now(), a.followByHand()
+	follows.syncs(1)
+	if took := a.now().Sub(began); took > soon {
+		t.Errorf("the first sync took %v", took)
+	}
+	follows.log.requireLog(nil, "wait and are tried again later")
+}
+
+// The memory of a file lasts for a day. A sync that takes longer still has an end, because no file becomes new again while it runs.
+func TestASyncOfMoreThanADayHasAnEnd(t *testing.T) {
+	const files = 30 // Each takes an hour.
+	for name, keepsFor := range map[string]time.Duration{"the server keeps nothing": 0, "the server keeps each file for a day": 25 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			a := newSite(t).device("laptop")
+			a.fileTime = time.Hour
+			contents := a.createWithFiles("Leaf", files)
+			takenAt := map[string]time.Time{}
+			a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
+				if request.URL.Path != "/api/v1/sync/files/missing" {
+					return nil, nil
+				}
+				missing := exchange.SyncMissing{Data: []string{}, MaxSize: 1000}
+				for _, content := range contents {
+					if taken, isTaken := takenAt[content]; !isTaken || a.now().Sub(taken) >= keepsFor {
+						missing.Data = append(missing.Data, hashOf(content))
+					}
+				}
+				return answerWith(request, http.StatusOK, inJSON(missing)), nil
+			}, nil)
+			a.onSlowFile(func(number int, request *http.Request) (*http.Response, error) {
+				if number > files+mostRounds {
+					t.Fatal("the sync has no end")
+				}
+				takenAt[contents[slices.IndexFunc(contents, func(content string) bool { return isAbout(request, content) })]] = a.now()
+				return nil, nil
+			})
+			if result, err := a.Sync(t.Context()); err != nil || !result.Again || result.newFiles > files {
+				t.Errorf("the sync did %+v, %v", result, err)
+			}
+		})
+	}
+}
+
+// With a server that works, a sync goes on for as long as it takes, and moves each file once.
+func TestASyncOfMoreThanADayIsNotCutShort(t *testing.T) {
+	const files = 30 // Each takes an hour.
+	inBothDirections(t, files, func(s *site, d *device, _ []string, moved func(Result) int) {
+		d.fileTime = time.Hour
+		d.onSlowFile(passes)
+		result := d.sync()
+		if tried := d.line.count(filePath) + d.countFetched(); moved(result) != files || tried != files {
+			d.Errorf("files were tried %d times, and the sync did %+v", tried, result)
+		}
+		s.requireSame(d)
+		d.requireQuiet()
+	})
+}
+
+// liesAboutFiles makes the server take files and then say that it lacks some of them: others each time with isVaried, or all. With
+// comparesAll, it also asks to compare everything in every second round, after the files.
+func (d *device) liesAboutFiles(contents []string, isVaried, comparesAll bool) {
+	d.refuseEveryNoteAs("changed_meanwhile", "changed all the time") // So each round has something to send after the files.
+	others, questions, pushes := d.line.before, 0, 0
+	d.line.set(func(number int, request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case "/api/v1/sync/files/missing":
+			lacking := contents
+			if half := len(contents) / 2; isVaried {
+				questions++
+				lacking = contents[questions%2*half:][:half]
+			}
+			missing := exchange.SyncMissing{MaxSize: 1000}
+			for _, content := range lacking {
+				missing.Data = append(missing.Data, hashOf(content))
+			}
+			return answerWith(request, http.StatusOK, inJSON(missing)), nil
+		case "/api/v1/sync/push":
+			if pushes++; comparesAll && pushes%2 == 1 {
+				return answerWith(request, http.StatusConflict, `{"error":"unknown_position","message":"the changes are not known"}`), nil
+			}
+		}
+		return others(number, request)
+	}, nil)
+}
+
+// However a server lies about its files, one sync has an end, and the loop comes to rest.
+func TestAServerThatLiesAboutFilesGivesNoEndlessWork(t *testing.T) {
+	const files, mostSent = 4, 100
+	for _, lies := range []struct{ isVaried, comparesAll bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("%+v", lies), func(t *testing.T) {
+			a := newSite(t).device("laptop")
+			a.liesAboutFiles(a.createWithFiles("Leaf", files), lies.isVaried, lies.comparesAll)
+			sent := 0
+			a.onSlowFile(func(int, *http.Request) (*http.Response, error) {
+				if sent++; sent > mostSent {
+					t.Fatalf("%d files were sent without a rest", sent)
+				}
+				return nil, nil
+			})
+			follows := a.followByHand()
+			for range 20 {
+				sent = 0
+				follows.syncs(1)
+			}
+			if follows.atOnce > 1 { // Only while it takes files for the first time, they seem to come across.
+				t.Errorf("the loop went on at once after %d of 20 syncs", follows.atOnce)
+			}
+		})
+	}
+}
+
+// A server can remove a file that no note needs any more. If a note needs it again on the same day, it goes at once, and nothing says that
+// it waits.
+func TestAFileThatIsNeededAgain(t *testing.T) {
+	s := newSite(t)
+	a := s.device("laptop")
+	follows := a.followByHand()
+	note := createIn(t, a.book, "Tree", attachIn(t, a.book, "bark.txt", "Brown"))
+	follows.syncs(1)
+	trashIn(t, a.book, note.ID)
+	follows.syncs(1)
+	trashed := check(s.notes.Get(t.Context(), notes.Owner(), note.ID))(t)
+	if err := s.notes.Purge(t.Context(), notes.Owner(), note.ID, trashed.RevisionID); err != nil {
+		t.Fatal(err)
+	}
+	if removed := check(s.notes.RemoveUnusedAttachments(t.Context(), notes.Owner(), time.Now().Add(time.Hour)))(t); removed != 1 {
+		t.Fatalf("the server removed %d files", removed)
+	}
+	createIn(t, a.book, "Leaf", attachIn(t, a.book, "bark.txt", "Brown"))
+	a.line.calm()
+	follows.syncs(1)
+	if got := contentIn(t, s.notes, hashOf("Brown")); got != "Brown" || a.line.count(filePath) != 1 {
+		t.Errorf("after the next sync, the server has %q", got)
+	}
+	follows.syncs(3)
+	follows.log.requireLog(nil, `msg="sync works"`)
+	a.requireQuiet()
+}
+
+// A file that was taken twice has not arrived either.
 func TestFilesThatTheServerLacksAgainStayWaiting(t *testing.T) {
 	a := newSite(t).device("laptop")
 	a.makeServerLack(a.createWithFiles("Leaf", 2))
@@ -318,7 +493,7 @@ func TestFilesThatTheServerLacksAgainStayWaiting(t *testing.T) {
 }
 
 // Files that fail slowly use the line for five rounds, and then the loop rests. A file behind them still has its turn, because each of
-// them has a pause and fewer failures go first.
+// them has a pause and what was tried less often goes first.
 func TestFollowRestsWhileFilesFailSlowly(t *testing.T) {
 	const files = 2*mostRounds + 1
 	inBothDirections(t, files, func(s *site, d *device, contents []string, _ func(Result) int) {
@@ -370,8 +545,8 @@ func TestAServerThatIsRestoredWhileFilesAreSent(t *testing.T) {
 	s.requireSame(a)
 	a.goForward(2 * refusalLasts) // A program can run for months.
 	check(a.Round(t.Context()))(t)
-	if len(a.taken) != 0 {
-		t.Errorf("after two days, the device still remembers %d files that were taken", len(a.taken))
+	if len(a.leftAlone) != 0 {
+		t.Errorf("after two days, the device still remembers %d files", len(a.leftAlone))
 	}
 }
 
