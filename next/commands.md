@@ -167,6 +167,7 @@ A flag can lower what the environment gives, never raise it, and nothing turns a
 | Command | What it does |
 |---|---|
 | `knoten serve` | Offers the notes to a browser and to agents, until Ctrl+C. It listens on `127.0.0.1:7979`, or at `--listen ADDRESS`. `--public-url URL` is needed if other computers can reach it. `--trusted-proxy ADDRESS` is the address from which the reverse proxy connects, and `--max-upload MEGABYTES` is 100 |
+| `knoten open` | Shows the notes in a browser window on this computer, already logged in. It uses the server that runs for the database, and ends then. If none runs, it starts one on `127.0.0.1:7979`, or at `--listen ADDRESS`, and goes on like `serve` until Ctrl+C. It needs the web pages in the program, and refuses a server that other computers can reach |
 | `knoten password set` | Sets or changes the password for the server, and ends every session, login link and pairing code. It asks for it, or reads one line from standard input. It is never an argument |
 | `knoten password remove` | Removes the password, and ends every session, login link and pairing code |
 | `knoten token create NAME` | Makes a token for an agent, with `--access read`, `append` or `write`, and shows it once. `--expires DATE` is its last day |
@@ -180,9 +181,11 @@ Only the owner can use them.
 
 With `--json`, `knoten serve` prints one document as soon as it listens, with `url`, `login_link` and `password_is_set`. After Ctrl+C it prints `{"stopped":true}`, and the exit code is 0. Its log goes to standard error.
 
+With `--json`, `knoten open` prints one document once the browser was started: `url`, `started`, `own_window` and `process`. It never prints the login link. `started` is `false` if a server ran already, and `own_window` is `false` if the usual browser shows the notes in a tab. `process` is the number of the process of the server, to stop it. If `knoten open` started the server itself, it then goes on like `knoten serve`, and prints `{"stopped":true}` after Ctrl+C.
+
 ## Output for programs
 
-Every command takes `--json`, and then prints one JSON document on standard output. Only `export --watch` and `serve` print several.
+Every command takes `--json`, and then prints one JSON document on standard output. Only `export --watch`, `serve` and an `open` that started the server print several.
 
 - Names are in `snake_case`. Dates are in RFC 3339, in UTC, with milliseconds.
 - A list is `{"data": [...], "total": n}`. `total` counts all pages.

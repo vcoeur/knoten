@@ -267,7 +267,7 @@ A purge removes a note only from the database where it is done. To remove it eve
 - **One table, `routes`, has every call and who may use it.** The server does not start if a call does not say it.
 - The JSON comes from `internal/exchange/`, which the command line uses too. The kinds of errors are in one table there, each with its exit code and its HTTP status.
 - Passwords are stored with Argon2id, and everything else that lets someone in as the SHA-256 of a random value of 260 bits.
-- Only one server at a time can use a database. It keeps a lock on `<name>.serving`, an empty file that stays there. Commands do not need this lock and go on working beside the server.
+- Only one server at a time can use a database. It keeps a lock on `<name>.serving`, an empty file that stays there. Commands do not need this lock and go on working beside the server. While it holds the lock, the server writes its address to `<name>.address`, where `knoten open` finds it. That file stays too, and only counts while the lock is held.
 - A database has at most 16 connections in one program, and its changes wait for each other before they take one.
 - **What follows links or reads many notes is limited by time, not by a count** (`readBriefly` in `internal/notes/`), because no count of notes, links or aliases tells how long it takes. The limit is a minute, and 5 seconds for an agent on the server.
 - **A list keeps only the page that is asked for in the memory of Go** (`queryPage` in `internal/notes/`). Agents choose how many links, tags and titles there are and how long, and only the memory of SQLite has a limit of its own.
