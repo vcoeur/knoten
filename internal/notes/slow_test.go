@@ -102,6 +102,10 @@ func TestCallsWithALimitOfTime(t *testing.T) {
 		"Inbox": func(ctx context.Context) error { _, err := notebook.List(ctx, Owner(), Inbox, Page{}); return err },
 		"Trash": func(ctx context.Context) error { _, err := notebook.Trash(ctx, Owner(), Page{}); return err },
 		"Kinds": func(ctx context.Context) error { _, err := notebook.Kinds(ctx, Owner(), Page{}); return err },
+		"OpenConflicts": func(ctx context.Context) error {
+			_, err := notebook.OpenConflicts(ctx, Owner(), "", Page{})
+			return err
+		},
 	}
 	for name, call := range calls {
 		if err := call(t.Context()); err != nil {
