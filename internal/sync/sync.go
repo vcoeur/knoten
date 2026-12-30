@@ -114,21 +114,18 @@ type Device struct {
 	// filesSentUntil is the change of this device up to which the server has every file, or 0 to ask about the files of all notes.
 	filesSentUntil int64
 	allFilesAsked  time.Time
-	// leftAlone are the notes and files that are not tried again for some time, by what was refused or failed. It is empty after
-	// everything was compared.
+	// leftAlone are the notes that were refused and the files that were tried, none of which is tried again before its pause ends. It
+	// is empty after everything was compared.
 	leftAlone map[string]leftAlone
-	// taken are the files that the server took, with the last time that it did. One that it lacks again within a day is not new, so a
-	// server that lies does not keep the device busy. It is emptied together with leftAlone.
-	taken map[string]time.Time
 	// troubles counts the rounds in a row that have to be tried again later, and comparisons those that had to compare everything.
 	troubles, comparisons int
 }
 
-// leftAlone is a note or a file that is not tried again for some time.
+// leftAlone is a note or a file that is not tried again before a moment.
 type leftAlone struct {
-	until    time.Time
-	failures int     // In a row. A file gets a longer pause each time.
-	waiting  Waiting // What the owner reads of it meanwhile.
+	until   time.Time
+	tries   int     // In a row, until the file is known to be there. The pause of a file grows with them.
+	waiting Waiting // What the owner reads if it is still missing. Empty for a file that arrived.
 }
 
 // pairing tells one connection from every other one: the server gives a new device id each time.
@@ -145,7 +142,7 @@ func New(options Options) (*Device, error) {
 	}
 	return &Device{store: options.Store, notes: options.Notes, database: database, client: newClient(), now: time.Now,
 		partSize: usualPartSize, silence: usualSilence, freeSpace: usualFreeSpace, fileTime: usualFileTime,
-		leftAlone: map[string]leftAlone{}, taken: map[string]time.Time{}}, nil
+		leftAlone: map[string]leftAlone{}}, nil
 }
 
 // forgetServer drops what the device remembers between two rounds. After a new pairing, it says nothing about the new server.
@@ -153,7 +150,6 @@ func (d *Device) forgetServer() {
 	d.filesSentUntil, d.allFilesAsked = 0, time.Time{}
 	d.troubles, d.comparisons = 0, 0
 	clear(d.leftAlone)
-	clear(d.taken)
 }
 
 // lock makes this the only round on the database, also among other programs, until release is called.
