@@ -126,7 +126,7 @@ curl --cookie knoten-login --header "Origin: https://notes.example.org" --json '
 | `knoten password remove` | Removes it, and ends every login, login link and pairing code. Tokens and devices go on working |
 | `DELETE /api/v1/sessions` | Ends every login, login link and pairing code. Tokens and devices go on working |
 
-The settings of the web pages can end one login or all of them, and make and revoke tokens. They do not show devices: use `knoten device`.
+The settings of the web pages can end one login or all of them, make and revoke tokens, and list, add and remove devices. A pairing code from there holds the `--public-url` of the server, or its address on this computer if it has none.
 
 If you forget the password, set another one on the computer of the server.
 

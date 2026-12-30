@@ -1,9 +1,9 @@
-import { type FormEvent, type RefObject, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { api, everyPage } from "../api/client";
-import type { NewToken, Token } from "../api/documents";
+import type { Device, NewToken, PairingCode, Token } from "../api/documents";
 import { endOfDay, fullDate, lastMoment, today } from "../dates";
 import { usePreferences, useTexts } from "../preferences";
-import { ConfirmButton, Failure, Loading, useFocusAfterAnswer, useFocusBack } from "./basics";
+import { ConfirmButton, Failure, Loading, Rich, useFocusAfterAnswer, useFocusBack } from "./basics";
 import { EndLogins } from "./EndLogins";
 import { Name } from "./Name";
 import { useAnswer } from "./useAnswer";
@@ -152,31 +152,25 @@ function TokenEntry({ token, onRevoke }: { token: Token; onRevoke: () => Promise
   );
 }
 
-/** Shows a new token. It is nowhere else: the server only has its hash. */
-function CreatedToken({ created, onClose }: { created: NewToken; onClose: () => void }) {
+/** Shows a new token or pairing code under what `children` say about it. It is nowhere else: the server only has its hash. */
+function NewSecret({ secret, onClose, children }: { secret: string; onClose: () => void; children: ReactNode }) {
   const texts = useTexts();
-  const secret = useRef<HTMLElement>(null);
+  const shown = useRef<HTMLElement>(null);
   const [isCopied, setIsCopied] = useState(false);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(created.token);
+      await navigator.clipboard.writeText(secret);
       setIsCopied(true);
     } catch {
       // The browser refuses: the user can still copy what is selected now.
-      if (secret.current) window.getSelection()?.selectAllChildren(secret.current);
+      if (shown.current) window.getSelection()?.selectAllChildren(shown.current);
     }
   };
   return (
     <div role="alert" className="notice space-y-2">
-      <p>
-        <Name
-          name={created.name}
-          className="inline-block max-w-full overflow-hidden align-bottom font-mono font-medium break-all"
-        />
-        : {texts.settings.newToken}
-      </p>
-      <code ref={secret} className="block font-mono break-all select-all">
-        {created.token}
+      {children}
+      <code ref={shown} className="block font-mono break-all select-all">
+        {secret}
       </code>
       <div className="flex gap-2">
         <button type="button" className="button button-main" onClick={copy}>
@@ -187,6 +181,21 @@ function CreatedToken({ created, onClose }: { created: NewToken; onClose: () => 
         </button>
       </div>
     </div>
+  );
+}
+
+function CreatedToken({ created, onClose }: { created: NewToken; onClose: () => void }) {
+  const texts = useTexts();
+  return (
+    <NewSecret secret={created.token} onClose={onClose}>
+      <p>
+        <Name
+          name={created.name}
+          className="inline-block max-w-full overflow-hidden align-bottom font-mono font-medium break-all"
+        />
+        : {texts.settings.newToken}
+      </p>
+    </NewSecret>
   );
 }
 
@@ -253,5 +262,94 @@ function TokenForm({
         {texts.settings.createToken}
       </button>
     </form>
+  );
+}
+
+export function Devices() {
+  const texts = useTexts();
+  const { language } = usePreferences();
+  const { answer, error, askAgain } = useAnswer("", () => everyPage(api.devices));
+  const { failure, list, change, changeEntry } = useChange(answer, askAgain);
+  // The pairing code is only here, so it is gone when this part of the page is.
+  const [code, setCode] = useState<PairingCode | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const giveFocusBack = useFocusBack();
+  useEffect(() => {
+    // A browser can keep a page that was left, and show it again as it was.
+    const forget = () => setCode(null);
+    window.addEventListener("pagehide", forget);
+    return () => window.removeEventListener("pagehide", forget);
+  }, []);
+  const add = async () => {
+    setIsBusy(true);
+    setCode(null); // The new code ends this one, also if its answer is lost.
+    await change(async () => {
+      setCode(await api.createPairingCode());
+    });
+    setIsBusy(false);
+    giveFocusBack(addButton);
+  };
+  const close = () => {
+    setCode(null);
+    askAgain(); // The device may be paired by now.
+    giveFocusBack(addButton);
+  };
+  return (
+    <>
+      <p className="mb-2 text-sm text-muted-foreground">
+        <Rich text={texts.settings.devicesHelp} />
+      </p>
+      {failure !== null && <Failure error={failure} />}
+      {error !== null && <Failure error={error} onRetry={askAgain} />}
+      {!answer && error === null && <Loading />}
+      {answer?.length === 0 && <p className="mb-2 text-sm">{texts.settings.noDevices}</p>}
+      <ul ref={list} tabIndex={-1} aria-label={texts.settings.devices} className="mb-3 space-y-1 outline-none">
+        {answer?.map((device) => (
+          <DeviceEntry
+            key={device.id}
+            device={device}
+            onRemove={() => changeEntry(() => api.removeDevice(device.id))}
+          />
+        ))}
+      </ul>
+      {code && (
+        <NewSecret secret={code.code} onClose={close}>
+          <p>{texts.settings.newPairingCode(fullDate(code.expires, language))}</p>
+          <p>{texts.settings.pairingCodeWarning}</p>
+        </NewSecret>
+      )}
+      <button ref={addButton} type="button" className="button button-main" disabled={isBusy} onClick={add}>
+        {texts.settings.addDevice}
+      </button>
+    </>
+  );
+}
+
+function DeviceEntry({ device, onRemove }: { device: Device; onRemove: () => Promise<void> }) {
+  const texts = useTexts();
+  const { language } = usePreferences();
+  const { id, name, created, removed, last_used } = device;
+  return (
+    <li className={`${entry} ${removed ? "text-muted-foreground" : ""}`}>
+      <Name name={name} className="min-w-0 overflow-hidden font-medium wrap-anywhere" />
+      <span className="font-mono text-xs text-muted-foreground">{id}</span>
+      <span className="text-muted-foreground">{texts.settings.paired(fullDate(created, language))}</span>
+      <span className="text-muted-foreground">
+        {last_used ? texts.settings.lastUsed(fullDate(last_used, language)) : texts.settings.neverUsed}
+      </span>
+      {removed ? (
+        <span>{texts.settings.deviceRemoved(fullDate(removed, language))}</span>
+      ) : (
+        <span className="ml-auto">
+          <ConfirmButton
+            label={texts.settings.removeDevice}
+            title={texts.common.remove(name)}
+            question={texts.settings.removeDeviceQuestion}
+            onConfirm={onRemove}
+          />
+        </span>
+      )}
+    </li>
   );
 }

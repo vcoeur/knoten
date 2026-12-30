@@ -3,6 +3,7 @@ import { encodeChanges, encodeContent } from "../notes/content";
 import type {
   Attachment,
   Caller,
+  Device,
   Ended,
   ErrorDocument,
   Graph,
@@ -14,6 +15,7 @@ import type {
   NoteLink,
   NoteSummary,
   Page,
+  PairingCode,
   PurgedNote,
   ResolvedTitle,
   RevisionDocument,
@@ -243,6 +245,10 @@ export const api = {
   createToken: (token: { name: string; access: string; expires?: string }) =>
     ask<NewToken>("POST", "/api/v1/tokens", { json: JSON.stringify(token) }),
   revokeToken: (name: string) => ask<Token>("POST", "/api/v1/tokens/revoke", { json: JSON.stringify({ name }) }),
+  devices: (offset = 0) => ask<Page<Device>>("GET", withQuery("/api/v1/devices", { limit: 200, offset })),
+  /** The code is only in this answer, and the one from before no longer works. */
+  createPairingCode: () => ask<PairingCode>("POST", "/api/v1/devices/code"),
+  removeDevice: (id: string) => ask<Device>("DELETE", `/api/v1/devices/${encodeURIComponent(id)}`),
 };
 
 /** Asks for all pages of a list that is short as a rule. */
