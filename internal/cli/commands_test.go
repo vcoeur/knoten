@@ -76,6 +76,14 @@ var commandCases = []commandCase{
 	{"device list", fixed(), "There is no device", map[string]string{"total": "0"}},
 	{"device add", fixed("--public-url", "https://notes.example.org/"), "for 10 minutes", map[string]string{}},
 	{"device remove", func(h *home) []string { h.pair("laptop"); return []string{"laptop"} }, "The notes that are on it stay there", map[string]string{"name": "laptop"}},
+	// These four follow each other, with one server for each run of the list.
+	{"connect", func(h *home) []string {
+		return []string{newVault(h.T).serve().pairingCode(), "--yes", "--name", "laptop"}
+	}, "Nothing was exchanged yet", map[string]string{"name": "laptop"}},
+	{"sync", fixed(), "0 notes and 0 files received", map[string]string{"notes_received": "0", "compared_all": "false", "more_waiting": "0"}},
+	{"sync status", fixed(), "Has synced  yes", map[string]string{"connection.name": "laptop", "has_synced": "true", "notes_to_send": "0", "notes_to_hide": "0",
+		"notes_to_receive": "0", "files_to_receive": "0", "more_problems": "0"}},
+	{"disconnect", fixed(), "Every note stays here", map[string]string{"disconnected": "true", "connection.name": "laptop"}},
 	{"password remove", fixed(), "There was no password", map[string]string{"removed": "false"}},
 	{"init", fixed("--database", "another.db"), "Keep a copy of the key", map[string]string{"encrypted": "true", "key_created": "false"}},
 }

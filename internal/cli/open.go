@@ -194,7 +194,7 @@ func (v *vault) showStarted(ctx context.Context, running *server.Server, found b
 	serving, stop := context.WithCancel(ctx)
 	defer stop()
 	ended := make(chan error, 1)
-	go func() { ended <- running.Run(serving) }()
+	go func() { ended <- v.runServer(serving, running) }()
 	document := openDocument{URL: running.URL(), Started: true, OwnWindow: found.HasOwnWindow, Process: os.Getpid()}
 	if err := showInBrowser(found, running.LoginLink); err != nil {
 		stop() // The link is useless without a server, and the next server replaces it.

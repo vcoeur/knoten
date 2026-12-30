@@ -33,6 +33,7 @@ func TestAccessOfAgents(t *testing.T) {
 		{owners, []string{"attachments", "clean", "--yes"}}, {owners, []string{"backup", "copy.db"}}, {owners, []string{"backup", "restore", "copy.db", "--yes"}},
 		{owners, []string{"check"}}, {owners, []string{"repair"}}, {owners, []string{"compact"}}, {owners, []string{"init", "--database", "new.db"}},
 		{owners, []string{"import", "files"}}, {owners, []string{"export", "files", "--include-hidden"}},
+		{owners, []string{"connect", "x", "--yes"}}, {owners, []string{"sync"}}, {owners, []string{"sync", "status"}}, {owners, []string{"disconnect"}},
 		{owners, []string{"device", "add"}}, {owners, []string{"device", "list"}}, {owners, []string{"device", "remove", "laptop"}},
 	} {
 		for _, access := range accessNames {

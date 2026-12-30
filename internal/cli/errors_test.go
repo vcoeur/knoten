@@ -60,7 +60,8 @@ func TestEveryKindOfError(t *testing.T) {
 	fails(h, "invalid", "create", "--batch", h.path("bad.json"))
 	fails(h.with(agentVariable+"=helper"), "forbidden", "purge", "Old", "--yes")
 	fails(h, "confirmation_needed", "purge", trashed)
-	fails(h, "unavailable", "sync")
+	fails(h, "unavailable", "mcp")
+	makeSyncErrors(h, func(kind string, arguments ...string) document { t.Helper(); return fails(h, kind, arguments...) })
 	fails(h, "exists", "init")
 	fails(h, "exists", "backup", h.path("notes.key"))
 	fails(h, "file", "create", "A", "--body-file", "missing.md")
@@ -197,7 +198,7 @@ func TestMessagesHelp(t *testing.T) {
 		{"usage", "`knoten read`", []string{"show", "Tree", "--from", "R"}},
 		{"usage", "no command", []string{"help", "nosuch"}},
 		{"usage", "no command", []string{"help", "history", "nosuch"}},
-		{"unavailable", "synchronise", []string{"help", "sync"}},
+		{"unavailable", "knoten check", []string{"help", "verify"}},
 		{"usage", "--limit must be a whole number, not \"x\"", []string{"list", "--limit", "x"}},
 		{"usage", "`knoten create -- ", []string{"create", "--yes"}},
 		{"usage", "`knoten read -- ", []string{"read", "- a list"}},

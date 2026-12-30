@@ -28,6 +28,15 @@ const (
 	kindInUse        = exchange.KindInUse
 	kindStopped      = exchange.KindStopped
 	kindSystem       = exchange.KindSystem
+
+	kindUnauthorized     = exchange.KindUnauthorized
+	kindTooManyAttempts  = exchange.KindTooManyAttempts
+	kindDiskFull         = exchange.KindDiskFull
+	kindNotConnected     = exchange.KindNotConnected
+	kindAlreadyConnected = exchange.KindAlreadyConnected
+	kindWrongServer      = exchange.KindWrongServer
+	kindServerFailed     = exchange.KindServerFailed
+	kindUnreachable      = exchange.KindUnreachable
 )
 
 // errorKind is an exchange.ErrorKind that a command can end with.

@@ -215,7 +215,8 @@ func isSameAnswer(kind, got, documented string) bool {
 
 // onlyCommandLine are errors that cannot happen in a call, or only before the server listens, or on a device.
 var onlyCommandLine = []string{exchange.KindAmbiguous, exchange.KindConfirmation, exchange.KindUnavailable, exchange.KindKey, exchange.KindFile,
-	"no_database", "not_a_database", "restore_interrupted", "bad_changes"}
+	"no_database", "not_a_database", "restore_interrupted", "bad_changes", exchange.KindNotConnected, exchange.KindAlreadyConnected,
+	exchange.KindWrongServer, exchange.KindServerFailed, exchange.KindUnreachable}
 
 func TestErrorsAreDocumented(t *testing.T) {
 	_, all := callSections(t)

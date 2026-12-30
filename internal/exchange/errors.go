@@ -17,23 +17,28 @@ var ErrBadOptions = errors.New("the server cannot start like this")
 
 // Kinds of errors that no cause tells: a Failure names them.
 const (
-	KindUsage           = "usage"
-	KindAmbiguous       = "ambiguous"
-	KindInvalid         = "invalid"
-	KindOverLimit       = "over_limit"
-	KindForbidden       = "forbidden"
-	KindNotFound        = "not_found"
-	KindConfirmation    = "confirmation_needed"
-	KindUnavailable     = "unavailable"
-	KindKey             = "key"
-	KindFile            = "file"
-	KindExists          = "exists"
-	KindInUse           = "in_use"
-	KindStopped         = "stopped"
-	KindSystem          = "system"
-	KindUnauthorized    = "unauthorized"
-	KindTooManyAttempts = "too_many_attempts"
-	KindDiskFull        = "disk_full"
+	KindUsage            = "usage"
+	KindAmbiguous        = "ambiguous"
+	KindInvalid          = "invalid"
+	KindOverLimit        = "over_limit"
+	KindForbidden        = "forbidden"
+	KindNotFound         = "not_found"
+	KindConfirmation     = "confirmation_needed"
+	KindUnavailable      = "unavailable"
+	KindKey              = "key"
+	KindFile             = "file"
+	KindExists           = "exists"
+	KindInUse            = "in_use"
+	KindStopped          = "stopped"
+	KindSystem           = "system"
+	KindUnauthorized     = "unauthorized"
+	KindTooManyAttempts  = "too_many_attempts"
+	KindDiskFull         = "disk_full"
+	KindNotConnected     = "not_connected"
+	KindAlreadyConnected = "already_connected"
+	KindWrongServer      = "wrong_server"
+	KindServerFailed     = "server_failed"
+	KindUnreachable      = "unreachable"
 )
 
 // ErrorKind is a sort of failure that a program can tell from the others.
@@ -51,8 +56,13 @@ type ErrorKind struct {
 // ErrorKinds is in the order in which the causes are looked for. The last one is for everything else.
 var ErrorKinds = []ErrorKind{
 	{KindUsage, 1, http.StatusBadRequest, "the command line or an environment variable is wrong", []error{ErrBadOptions}},
-	{KindUnauthorized, 0, http.StatusUnauthorized, "a login or a token is needed, or the one given is not accepted", []error{access.ErrDenied}},
-	{KindTooManyAttempts, 0, http.StatusTooManyRequests, "too many wrong passwords, tokens or codes: wait for the seconds in Retry-After", nil},
+	{KindUnauthorized, 1, http.StatusUnauthorized, "a login or a token is needed, or the one given is not accepted, or a pairing code is not", []error{access.ErrDenied}},
+	{KindTooManyAttempts, 2, http.StatusTooManyRequests, "too many wrong passwords, tokens or codes: wait for the seconds in Retry-After", nil},
+	{KindNotConnected, 1, http.StatusConflict, "this database is not connected to a server: `knoten connect` does that", nil},
+	{KindAlreadyConnected, 1, http.StatusConflict, "this database is connected to a server already: `knoten disconnect` ends that", nil},
+	{KindWrongServer, 1, http.StatusBadGateway, "this database cannot sync with what is at the address of the server: another server, another version of sync, the same database, or a redirect", nil},
+	{KindServerFailed, 2, http.StatusBadGateway, "the server refused or failed: the message has its status and its error", nil},
+	{KindUnreachable, 2, http.StatusBadGateway, "the server cannot be reached, or the connection broke: try again later", nil},
 	// Before not_found, which it is too.
 	{"content_missing", 1, http.StatusNotFound, "a note names the attachment, but its content is not here: another device may still send it", []error{notes.ErrContentMissing}},
 	{KindNotFound, 1, http.StatusNotFound, "there is no such note, revision or attachment", []error{notes.ErrNotFound}},
@@ -69,8 +79,8 @@ var ErrorKinds = []ErrorKind{
 	{"outdated", 0, http.StatusConflict, "the note has changed on the server: get its new version and merge first", []error{notes.ErrOutdated}},
 	{"changed_meanwhile", 0, http.StatusConflict, "the note was changed on the server all the time: try again in the next round", []error{notes.ErrChangedMeanwhile}},
 	{"waiting_full", 0, http.StatusConflict, "too many revisions of other notes wait on the server for the rest of their notes: finish those, or try again later", []error{notes.ErrWaitingFull}},
-	{"bad_changes", 0, http.StatusBadGateway, "a device got an answer that cannot come from a knoten server that works", []error{notes.ErrBadChanges}},
-	{KindDiskFull, 0, http.StatusInsufficientStorage, "the disk of the server has too little free space", nil},
+	{"bad_changes", 2, http.StatusBadGateway, "a device got an answer that cannot come from a knoten server that works", []error{notes.ErrBadChanges}},
+	{KindDiskFull, 2, http.StatusInsufficientStorage, "the disk of the server has too little free space", nil},
 	{KindInvalid, 1, http.StatusBadRequest, "a title, a kind, a text, properties or a file name cannot be used",
 		[]error{notes.ErrBadTitle, notes.ErrBadKind, notes.ErrBadText, notes.ErrBadProperties, notes.ErrBadAttachment, notes.ErrBadID,
 			notes.ErrIncomplete, notes.ErrNothingToCapture, access.ErrBadPassword, access.ErrBadToken, access.ErrBadDeviceName, access.ErrBadPairingCode, access.ErrBadAddress}},

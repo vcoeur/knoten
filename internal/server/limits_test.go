@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -877,6 +878,26 @@ func TestStopping(t *testing.T) {
 	}
 	if _, err := net.DialTimeout("tcp", r.Address(), time.Second); err == nil {
 		t.Error("the server still listens")
+	}
+}
+
+// A server can be told to stop before it has begun to answer. The next one may need the port at once.
+func TestStoppingRightAfterTheStart(t *testing.T) {
+	database := openStore(t, filepath.Join(t.TempDir(), "notes.db"), store.Key{}, store.Create)
+	const starts = 50
+	taken := 0
+	for range starts {
+		r := serve(t, store.Key{}, database)
+		r.stop()
+		listener, err := net.Listen("tcp", r.Address())
+		if err != nil {
+			taken++
+			continue
+		}
+		listener.Close()
+	}
+	if taken > 0 {
+		t.Errorf("after %d of %d stops, the port was still taken", taken, starts)
 	}
 }
 
