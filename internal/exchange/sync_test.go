@@ -1,6 +1,7 @@
 package exchange
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -25,6 +26,24 @@ func TestPositionsAsText(t *testing.T) {
 		var read Position
 		if err := read.UnmarshalText([]byte(text)); err == nil {
 			t.Errorf("%q gives %+v", text, read)
+		}
+	}
+}
+
+// A device reads the description that the server writes.
+func TestDatesAreReadAsTheyAreWritten(t *testing.T) {
+	want := SyncServer{Protocol: SyncProtocol, ServerID: "id", Time: Moment(time.UnixMilli(1_800_000_000_123).UTC()), Device: "laptop"}
+	text, err := Encode(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read SyncServer
+	if err := json.Unmarshal([]byte(text), &read); err != nil || read != want {
+		t.Errorf("got %+v, %v", read, err)
+	}
+	for _, text := range []string{`"yesterday"`, `12`, `"2026-12-27"`} {
+		if err := json.Unmarshal([]byte(text), new(Moment)); err == nil {
+			t.Errorf("%s is read as a date", text)
 		}
 	}
 }

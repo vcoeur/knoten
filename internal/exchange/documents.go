@@ -20,6 +20,19 @@ func (m Moment) MarshalJSON() ([]byte, error) {
 	return []byte(time.Time(m).UTC().Format(`"2006-01-02T15:04:05.000Z"`)), nil
 }
 
+// UnmarshalJSON reads what MarshalJSON writes, for a device that reads an answer of the server.
+func (m *Moment) UnmarshalJSON(text []byte) error {
+	if string(text) == "null" {
+		return nil
+	}
+	date, err := time.Parse(`"`+time.RFC3339Nano+`"`, string(text))
+	if err != nil {
+		return fmt.Errorf("a date must be written like 2006-01-02T15:04:05.000Z")
+	}
+	*m = Moment(date.UTC())
+	return nil
+}
+
 func momentOrNil(date time.Time) *Moment {
 	if date.IsZero() {
 		return nil
