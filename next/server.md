@@ -14,6 +14,18 @@ It prints a link that logs you in. The link works once and for 10 minutes. It op
 
 A login lasts 7 days.
 
+```bash
+knoten open
+```
+
+This does all of it in one step: it starts the server, logs you in and shows your notes in a browser window. If a server already runs for the database, also one from `knoten serve`, it uses that one and ends at once. It prints no link.
+
+- **The window.** If Chrome, Chromium, Edge or Brave is installed, the notes get a window of their own, without tabs and without an address bar. Otherwise your usual browser shows them in a tab.
+- **Closing the window does not stop the server**, so the next `knoten open` is quick, and agents go on working. Ctrl+C stops it in the terminal where it was started. Without a terminal, end its process: `knoten open` shows its number when it finds the server running.
+- **It is only for this computer.** `--listen` takes only an address of this computer, such as `127.0.0.1:7980` for a second database. It refuses a server that was started with `--public-url https://…`: open that address in a browser and use the password. It needs a screen: over SSH, use `knoten serve`.
+- **Each `knoten open` makes a new login link**, which works once and for 10 minutes, and gives it to the browser. A link or a pairing code that was not used yet stops working, as when the server starts.
+- A server writes its address to `<name>.address`, beside the database, and `knoten open` reads it there. The file stays when the server has ended, and holds nothing secret.
+
 ## Agents
 
 ```bash
@@ -166,7 +178,7 @@ It must not replace `Content-Security-Policy` or `X-Frame-Options` either.
 
 One line for each request, on standard error: the time, the method, the pattern of the address such as `/api/v1/notes/{id}`, the status, how long it took and the kind of error. If a device asks for a damaged note, the line has the status 200 and `error=damaged`, because the other notes in the answer are good: `knoten check` finds out more. Never a title, a search, an id, a token, a pairing code, the name of a device, a cookie or the address of a visitor. If a request fails inside knoten, the log has the place in the program.
 
-The login link is on standard output. If a service manager keeps that, it keeps the link too, which is useless after 10 minutes.
+The login link is on standard output. If a service manager keeps that, it keeps the link too, which is useless after 10 minutes. `knoten open` prints no link and logs none: it gives the link to the browser.
 
 ## Limits
 
@@ -191,6 +203,7 @@ The login link is on standard output. If a service manager keeps that, it keeps 
 - **Text that is not saved yet.** The browser keeps it on the disk of your computer, so that a crash or a login that has ended loses nothing. **It is not encrypted there**, also if the database is. It is removed once the note is saved. If a text could not be saved, it stays until you bring it back or throw it away, also after the login has ended. On a computer that is not yours, log out in the settings: that saves what it can, says how many texts are left, and then removes them from the browser.
 - **The memory of your browser, for a moment.** A picture made for it can take several hundred MB until its 3 seconds are over. If you choose "Try again", it has 20 seconds, and took up to 2.6 GB in a test. The memory is free again afterwards. Only Chrome on a computer was tested: a browser that runs the frame in the same process as the page, perhaps also Chrome on a phone, can also stop for these seconds or longer.
 - **Floods of requests.** The server limits what one request can use, not how many come. That is for the proxy or the provider.
+- **The login link of `knoten open`, while the browser starts.** The link is an argument of the browser, and other programs on the computer can read the arguments of a program, on Linux and macOS also those of other users. A program that uses the link before your browser does is logged in as you for 7 days. Your window then says that the link does not work: if you see that for no reason, end every login in the settings, or with `knoten password set`. Once your browser has used the link, it is useless, also where it stays visible: in the list of processes, and in the history of the browser.
 - **Other servers on `127.0.0.1`.** Browsers send cookies to every port of a computer. Another program that listens there, and that you open in the browser, receives the cookie of a local knoten. Do not log in on a computer whose users you do not trust.
 - **What an agent does with what it reads.** Hide what it must not see, and give it an end date.
 - **Traces of hidden notes**, as [the README](README.md#what-agents-can-see) describes.

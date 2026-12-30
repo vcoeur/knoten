@@ -119,7 +119,7 @@ func TestCommandsInJSON(t *testing.T) {
 }
 
 func TestEveryCommandHasAJSONTest(t *testing.T) {
-	tested, existing := []string{"serve", "password set"}, []string{} // These have tests of their own.
+	tested, existing := []string{"serve", "open", "password set"}, []string{} // These have tests of their own.
 	for _, test := range commandCases {
 		tested = append(tested, test.command)
 	}
