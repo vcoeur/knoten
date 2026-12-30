@@ -2,6 +2,8 @@ module github.com/vcoeur/knoten
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/spf13/cobra v1.10.2

@@ -65,6 +65,7 @@ type Server struct {
 	log          *slog.Logger
 	limits       limits
 	listener     net.Listener
+	zone         string // Of a link-local IPv6 address, which names the network. The listener does not say it.
 	reservation  io.Closer
 
 	passwords, secrets *attempts
@@ -173,6 +174,7 @@ func start(ctx context.Context, options Options, limits limits) (started *Server
 			s.listener.Close()
 		}
 	}()
+	s.zone = place.listen.Zone
 	s.site = place.at(s.listener.Addr().(*net.TCPAddr).Port)
 	s.crossOrigin = http.NewCrossOriginProtection()
 	if err := s.crossOrigin.AddTrustedOrigin(s.site.origin); err != nil {
@@ -195,7 +197,11 @@ func (s *Server) offerLoginLink(ctx context.Context) error {
 func (s *Server) URL() string { return s.site.origin }
 
 // Address is where the server listens.
-func (s *Server) Address() string { return s.listener.Addr().String() }
+func (s *Server) Address() string {
+	address := *s.listener.Addr().(*net.TCPAddr)
+	address.Zone = s.zone
+	return address.String()
+}
 
 // Run answers requests until ctx is cancelled. It returns once no request runs any more, so the database can then be closed.
 func (s *Server) Run(ctx context.Context) error {

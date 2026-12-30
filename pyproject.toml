@@ -51,6 +51,12 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 source = "vcs"
 
+# The Go version is in the same repo, and release/wheels.py packs it. Without skip-excluded-dirs,
+# the files that .gitignore names with "!" come back.
+[tool.hatch.build.targets.sdist]
+skip-excluded-dirs = true
+exclude = ["/cmd", "/internal", "/release", "/web", "/go.mod", "/go.sum", "/Dockerfile", "/.dockerignore", "/compose.yaml"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["knoten"]
 

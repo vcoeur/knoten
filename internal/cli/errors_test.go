@@ -286,6 +286,24 @@ func TestKeys(t *testing.T) {
 	plain.succeed("backup", "restore", "plain-copy.db", "--yes")
 }
 
+func TestAMissingDatabaseBesideThePythonVersion(t *testing.T) {
+	const hint = "knoten import"
+	for _, place := range []string{"index.sqlite", ".env"} {
+		h := newHome(t)
+		python := h.with("KNOTEN_CACHE_DIR="+h.path("work"), "KNOTEN_CONFIG_DIR="+h.path("work"))
+		if message := python.requireFailure("no_database", "list").text("message"); strings.Contains(message, hint) {
+			t.Errorf("nothing of the Python version is there: %s", message)
+		}
+		h.write("work/"+place, "")
+		if message := python.requireFailure("no_database", "list").text("message"); !strings.Contains(message, "knoten init") || !strings.Contains(message, hint) {
+			t.Errorf("%s: %s", place, message)
+		}
+		if message := python.requireFailure("no_database", "list", "--database", "other.db").text("message"); strings.Contains(message, hint) {
+			t.Errorf("another database was meant: %s", message)
+		}
+	}
+}
+
 func TestInit(t *testing.T) {
 	h := newHome(t)
 	defaults := h.with(databaseVariable+"=", keyFileVariable+"=")

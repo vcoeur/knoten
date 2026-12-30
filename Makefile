@@ -58,11 +58,17 @@ go-gate: ## Go version: run the full data-safety gate
 	CGO_ENABLED=0 KNOTEN_SYNC_GATE=full go test -count=1 -timeout 30m -run 'TestRandomChangesOverHTTP' -v ./internal/sync
 
 go-lint: ## Go version: check the format and run go vet
-	@unformatted=$$(gofmt -l cmd internal); test -z "$$unformatted" || { echo "run gofmt on: $$unformatted"; exit 1; }
+	@unformatted=$$(gofmt -l cmd internal release); test -z "$$unformatted" || { echo "run gofmt on: $$unformatted"; exit 1; }
 	CGO_ENABLED=0 go vet ./...
 
 go-cross: ## Go version: compile for Windows and macOS
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false ./...
 	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...
 
-.PHONY: help install dev-install run sync sync-full test coverage lint format tool-install web web-check web-test go-build go-test go-gate go-lint go-cross
+go-notices: ## Go version: write the licenses of all libraries into the program. Needs `make web`
+	go run ./release/notices
+
+go-wheels: web ## Go version: build the web pages, and the packages for PyPI in dist-go/. Uploads nothing
+	python3 release/wheels.py
+
+.PHONY: help install dev-install run sync sync-full test coverage lint format tool-install web web-check web-test go-build go-test go-gate go-lint go-cross go-notices go-wheels

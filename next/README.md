@@ -2,7 +2,7 @@
 
 This is the next version of knoten, written in Go. It can be used from the terminal, by agents, over HTTP, and in a browser, and several devices can sync through a server of your own. Nothing is released: you build it yourself with `make web`, which needs Node, and then `make go-build`, which makes `bin/knoten`. Without `make web`, everything but the pages works. The released version is the Python package described in the [main README](../README.md).
 
-**[Commands](commands.md)** describes how to use it, **[Notes as Markdown files](markdown.md)** the export and the import, **[The server](server.md)** how to reach the notes over HTTP, and **[The HTTP API](api.md)** its calls. This page describes how it works.
+Start with **[Installing knoten](install.md)** and **[the guide](guide.md)**. **[Commands](commands.md)** has every command, **[Notes as Markdown files](markdown.md)** the export and the import, **[The server](server.md)** how to reach the notes over HTTP, and **[The HTTP API](api.md)** its calls. This page describes how it works.
 
 Both versions can be installed, because they use other files. The program has the same name, `knoten`, so call this one by its path.
 

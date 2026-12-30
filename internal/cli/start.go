@@ -101,27 +101,37 @@ func describeNewDatabase(document initDocument) string {
 }
 
 func (p *program) statusCommand() *cobra.Command {
-	return p.notesCommand("status", "Show which database is used, by whom, and how much is in it",
-		func(ctx context.Context, v *vault, _ []string) (result, error) {
-			isEncrypted, err := store.IsEncrypted(v.path)
-			if err != nil {
-				return result{}, err
+	var asksServer bool
+	command := p.command("status", "Show which database is used, by whom, and how much is in it",
+		func(ctx context.Context, caller caller, _ []string) (result, error) {
+			if asksServer {
+				return p.serverStatus(ctx)
 			}
-			document := exchange.Status{Database: v.path, Encrypted: isEncrypted, Access: v.access, Agent: exchange.NilIfEmpty(v.agent)}
-			if err := document.Count(ctx, v.notes, v.viewer); err != nil {
-				return result{}, err
-			}
-			who := "the owner"
-			if v.agent != "" {
-				who = fmt.Sprintf("the agent %q, with %s access", v.agent, v.access)
-			}
-			encryption := "not encrypted"
-			if isEncrypted {
-				encryption = "encrypted"
-			}
-			return result{data: document, text: fmt.Sprintf("Database  %s (%s)\nNotes     %d\nInbox     %d\nTrash     %d\nYou are   %s\n",
-				v.path, encryption, document.Notes, document.Inbox, document.Trash, who)}, nil
+			return p.withVault(ctx, caller, func(v *vault) (result, error) { return v.status(ctx) })
 		})
+	command.Flags().BoolVar(&asksServer, "server", false, "only ask the running server of the database whether it answers, without opening the database")
+	return command
+}
+
+func (v *vault) status(ctx context.Context) (result, error) {
+	isEncrypted, err := store.IsEncrypted(v.path)
+	if err != nil {
+		return result{}, err
+	}
+	document := exchange.Status{Database: v.path, Encrypted: isEncrypted, Access: v.access, Agent: exchange.NilIfEmpty(v.agent)}
+	if err := document.Count(ctx, v.notes, v.viewer); err != nil {
+		return result{}, err
+	}
+	who := "the owner"
+	if v.agent != "" {
+		who = fmt.Sprintf("the agent %q, with %s access", v.agent, v.access)
+	}
+	encryption := "not encrypted"
+	if isEncrypted {
+		encryption = "encrypted"
+	}
+	return result{data: document, text: fmt.Sprintf("Database  %s (%s)\nNotes     %d\nInbox     %d\nTrash     %d\nYou are   %s\n",
+		v.path, encryption, document.Notes, document.Inbox, document.Trash, who)}, nil
 }
 
 // builtVersion is set by make go-build, because Go cannot find the version in a worktree of git.

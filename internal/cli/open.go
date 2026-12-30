@@ -32,10 +32,12 @@ var (
 	showInBrowser = browser.Program.Show
 )
 
-// servingRecord is what a server leaves in the file <name>.address beside its database, so that `knoten open` finds it. The file
-// stays when the server has ended, and only counts while a server holds the reservation of the database.
+// servingRecord is what a server leaves in the file <name>.address beside its database, so that `knoten open` and
+// `knoten status --server` find it. The file stays when the server has ended, and only counts while a server holds the
+// reservation of the database.
 type servingRecord struct {
-	URL string `json:"url"`
+	URL    string `json:"url"`
+	Listen string `json:"listen"` // Unlike the URL, it never leads through a proxy.
 	// OnlyThisComputer means that the server made a login link, which it only does if no other computer reaches it.
 	OnlyThisComputer bool `json:"only_this_computer"`
 	Process          int  `json:"process"`
@@ -83,7 +85,7 @@ func (v *vault) startServer(ctx context.Context, options server.Options) (*serve
 	if err != nil {
 		return nil, err
 	}
-	content, err := json.Marshal(servingRecord{URL: running.URL(), OnlyThisComputer: running.LoginLink != "", Process: os.Getpid()})
+	content, err := json.Marshal(servingRecord{URL: running.URL(), Listen: running.Address(), OnlyThisComputer: running.LoginLink != "", Process: os.Getpid()})
 	if err == nil {
 		err = os.WriteFile(recordPath, content, 0o600)
 	}
@@ -218,7 +220,7 @@ func (v *vault) showRunning(ctx context.Context, record servingRecord, found bro
 		return result{}, usageError("the server of this database runs at %s, which is not only for this computer. `knoten open` sends no login there: "+
 			"open that address in a browser, and log in with the password", notes.Shorten(record.URL))
 	}
-	if !answersAt(ctx, record.URL) {
+	if !answersAt(ctx, record.URL, "") {
 		return result{}, failed(kindInUse, "the server of this database does not answer at %s. Stop it, and run `knoten open` again", notes.Shorten(record.URL))
 	}
 	code, _, err := v.entrance().ReplaceLink(ctx, v.viewer)
@@ -233,8 +235,35 @@ func (v *vault) showRunning(ctx context.Context, record servingRecord, found bro
 		document.URL, document.Process, document.describeWindow())}, nil
 }
 
-// answersAt tells whether a knoten server answers at an address of this computer. The request holds nothing secret.
-func answersAt(ctx context.Context, address string) bool {
+// serverStatus fails with the exit code 2 whatever the reason is, also without a database: there is no server then.
+func (p *program) serverStatus(ctx context.Context) (result, error) {
+	path, err := p.databasePath()
+	if err != nil {
+		return result{}, err
+	}
+	var record servingRecord
+	if recordPath, err := servingRecordPath(path); err == nil {
+		record, _ = readServingRecord(recordPath)
+	}
+	listen, err := netip.ParseAddrPort(record.Listen)
+	if err != nil {
+		return result{}, failed(kindUnreachable, "no server of this database has written where it listens. `knoten serve` starts one")
+	}
+	// The server knows this name whatever it listens on.
+	name := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), listen.Port())
+	if listen.Addr().IsUnspecified() {
+		listen = name
+	}
+	address := url.URL{Scheme: "http", Host: listen.String()} // Escapes the % before the name of a network in an IPv6 address.
+	if !answersAt(ctx, address.String(), name.String()) {
+		return result{}, failed(kindUnreachable, "no server answers at %s, where the last one of this database listened", listen)
+	}
+	return result{data: map[string]any{"answers": true, "listen": listen.String()}, text: fmt.Sprintf("The server answers at %s\n", listen)}, nil
+}
+
+// answersAt tells whether a knoten server answers at an address of this computer. The host is the name by which the server is
+// asked, or empty for the one in the address. The request holds nothing secret.
+func answersAt(ctx context.Context, address, host string) bool {
 	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, // Without the proxy of the environment.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
@@ -242,6 +271,7 @@ func answersAt(ctx context.Context, address string) bool {
 	if err != nil {
 		return false
 	}
+	request.Host = host
 	response, err := client.Do(request)
 	if err != nil {
 		return false
