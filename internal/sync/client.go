@@ -207,6 +207,10 @@ func (r *remote) send(ctx context.Context, method, path string, body payload, us
 	defer cancel(nil)
 	silence := newWatch(r.silence, func() { cancel(errSilent) })
 	defer silence.rest()
+	// The connection reads and closes the body of the request once more at the end, possibly after the answer has begun. That stops
+	// its timer, so the answer has one of its own.
+	answerSilence := newWatch(r.silence, func() { cancel(errSilent) })
+	defer answerSilence.rest()
 	request, err := http.NewRequestWithContext(ctx, method, r.address+path, nil)
 	if err != nil {
 		return fmt.Errorf("%w: its address cannot be asked", ErrUnreachable)
@@ -228,7 +232,7 @@ func (r *remote) send(ctx context.Context, method, path string, body payload, us
 		return broken(ctx, err)
 	}
 	defer answer.Body.Close()
-	answer.Body = &incoming{ctx, answer.Body, silence}
+	answer.Body = &incoming{ctx, answer.Body, answerSilence}
 	if answer.StatusCode != http.StatusOK {
 		return r.refusal(answer)
 	}
@@ -373,7 +377,7 @@ type outgoing struct {
 func (o *outgoing) Read(buffer []byte) (int, error) {
 	o.silence.rest()
 	length, err := o.source.Read(buffer)
-	if err == nil { // After the last piece, the time for the start of the answer follows.
+	if err == nil { // After the last piece, the connection reads again and that stops the timer: the start of the answer has answerTime.
 		o.silence.wait()
 	}
 	return length, err

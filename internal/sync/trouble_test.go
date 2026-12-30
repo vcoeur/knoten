@@ -156,6 +156,48 @@ func TestAServerThatStandsStill(t *testing.T) {
 	s.settle()
 }
 
+// lateClose is the body of an answer that never brings anything. When it is first read, it does to the body of the request what the
+// connection does after the last byte is sent, in a goroutine of its own: one more Read, and Close.
+type lateClose struct {
+	ctx     context.Context
+	request io.ReadCloser
+}
+
+func (l *lateClose) Read([]byte) (int, error) {
+	l.request.Read(make([]byte, 1))
+	l.request.Close()
+	<-l.ctx.Done()
+	return 0, l.ctx.Err()
+}
+
+func (l *lateClose) Close() error { return nil }
+
+// The end of a request must not switch off the limit for the answer, if the answer has begun before the connection closes the request.
+func TestALateCloseOfTheRequest(t *testing.T) {
+	s := newSite(t)
+	a := s.device("laptop")
+	createIn(t, a.book, "Tree", "An oak.")
+	a.silence = 300 * time.Millisecond
+	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
+		if request.URL.Path != "/api/v1/sync/push" {
+			return nil, nil
+		}
+		check(io.CopyN(io.Discard, request.Body, request.ContentLength))(t) // Without the Read that finds the end.
+		answer := answerWith(request, http.StatusOK, "")
+		answer.Body, answer.ContentLength = &lateClose{request.Context(), request.Body}, -1
+		return answer, nil
+	}, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	result, err := a.Round(ctx)
+	if !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "too long") || a.line.count(pushPath) != 1 {
+		t.Errorf("the round ended with %+v, %v after %v", result, err, a.line.all())
+	}
+	a.line.calm()
+	a.sync()
+	s.requireSame(a)
+}
+
 // A server that takes a request without reading it, or reads it without answering, does not hold a round either.
 func TestAServerThatDoesNotReadOrAnswer(t *testing.T) {
 	s := newSite(t)
@@ -506,6 +548,48 @@ func TestARefusalDoesNotOutliveTheServer(t *testing.T) {
 	if _, err := second.notes.Get(t.Context(), notes.Owner(), root.ID); err != nil {
 		t.Errorf("the second server does not have the note that the first one refused: %v", err)
 	}
+	second.requireSame(a)
+}
+
+// A program that keeps running notices that another one has paired the database again, with another server or as another device.
+func TestAnotherProgramPairsAgain(t *testing.T) {
+	first, second := newSite(t), newSite(t)
+	a := first.device("laptop")
+	other := check(New(Options{Store: a.database, Notes: a.book, Database: a.path}))(t)
+	pairAgain := func(name string) {
+		t.Helper()
+		check(other.Disconnect())(t)
+		check(other.Connect(t.Context(), second.pairingCode(), name))(t)
+	}
+	tree := createIn(t, a.book, "Tree", "An oak.")
+	a.refuseEveryNote("the revision breaks a rule")
+	if result := check(a.Round(t.Context()))(t); result.NotesSent != 0 || len(result.Waiting) != 1 || !result.Waiting[0].NeedsOwner {
+		t.Fatalf("the round with the refusal did %+v", result)
+	}
+	a.line.calm()
+	pairAgain("laptop")
+	if result := check(a.Round(t.Context()))(t); result.NotesSent != 1 || len(result.Waiting) != 0 {
+		t.Errorf("the first round with the second server did %+v", result)
+	}
+	if _, err := second.notes.Get(t.Context(), notes.Owner(), tree.ID); err != nil {
+		t.Errorf("the second server does not have the note that the first one refused: %v", err)
+	}
+
+	// The first comparison with a server is no error, also if the pairing before had one.
+	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
+		if request.URL.Path == "/api/v1/sync/changes" {
+			return answerWith(request, http.StatusConflict, `{"error":"unknown_position","message":"the changes are not known"}`), nil
+		}
+		return nil, nil
+	}, nil)
+	for _, name := range []string{"the first pairing", "the second pairing"} {
+		if result, err := a.Round(t.Context()); err != nil || !result.ComparedAll || !result.Again {
+			t.Errorf("the first comparison after %s did %+v, %v", name, result, err)
+		}
+		pairAgain("laptop after " + name)
+	}
+	a.line.calm()
+	a.sync()
 	second.requireSame(a)
 }
 

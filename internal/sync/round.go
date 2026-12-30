@@ -122,6 +122,10 @@ func (d *Device) Round(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if current := (pairing{connection.DeviceID, connection.ServerID}); current != d.remembered { // Another program can pair too.
+		d.forgetServer()
+		d.remembered = current
+	}
 	for key, until := range d.leftAlone {
 		if !d.now().Before(until) {
 			delete(d.leftAlone, key)

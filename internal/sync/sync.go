@@ -76,7 +76,8 @@ type Options struct {
 }
 
 // Device is one database that syncs with a server. Keep one for as long as the program runs: it remembers between two rounds what
-// need not be asked again. It is safe for concurrent use, because only one round runs at a time.
+// need not be asked again. It forgets that when the connection names another device or server, also if another program paired. It is
+// safe for concurrent use, because only one round runs at a time.
 type Device struct {
 	store    *store.Store
 	notes    *notes.Notebook
@@ -91,6 +92,8 @@ type Device struct {
 
 	// What follows is only read and changed by the round that holds the lock.
 
+	// remembered is the pairing that the rest is about.
+	remembered pairing
 	// filesSentUntil is the change of this device up to which the server has every file, or 0 to ask about the files of all notes.
 	filesSentUntil int64
 	allFilesAsked  time.Time
@@ -99,6 +102,9 @@ type Device struct {
 	// troubles counts the rounds in a row that have to be tried again later, and comparisons those that had to compare everything.
 	troubles, comparisons int
 }
+
+// pairing tells one connection from every other one: the server gives a new device id each time.
+type pairing struct{ deviceID, serverID string }
 
 // New returns the device of a database that exists.
 func New(options Options) (*Device, error) {
