@@ -9,6 +9,10 @@ import { Marked, Name } from "./Name";
 /** The address of a note for someone who uses the keyboard. */
 export const toRead = ({ id }: Pick<NoteSummary, "id">) => `/notes/${id}?focus=start`;
 
+export function HiddenMark() {
+  return <EyeOff size={14} className="shrink-0 text-muted-foreground" role="img" aria-label={useTexts().list.hidden} />;
+}
+
 /** One note in a list. */
 export function NoteRow({
   note,
@@ -21,7 +25,6 @@ export function NoteRow({
   isChosen?: boolean;
   onOpen?: () => void;
 }) {
-  const texts = useTexts();
   const { language } = usePreferences();
   const navigate = useNavigate();
   const { background, text } = coloursOf(note.kind);
@@ -46,9 +49,7 @@ export function NoteRow({
           <Name name={note.title} query={query} />
         </span>
         <span className="flex shrink-0 items-center gap-2">
-          {note.hidden && (
-            <EyeOff size={14} className="text-muted-foreground" role="img" aria-label={texts.list.hidden} />
-          )}
+          {note.hidden && <HiddenMark />}
           <time
             className="hidden text-xs text-muted-foreground sm:inline"
             dateTime={note.updated}

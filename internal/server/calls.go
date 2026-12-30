@@ -479,6 +479,15 @@ func listTrash(q *request) (any, error) {
 	return exchange.NewTrash(found), err
 }
 
+func listConflicts(q *request) (any, error) {
+	page, err := q.page()
+	if err != nil {
+		return nil, err
+	}
+	found, err := q.notes().OpenConflicts(q.Context(), q.visitor.viewer, strings.ToLower(q.query.Get("note")), page)
+	return exchange.PageOf(found, exchange.NewOpenConflict), err
+}
+
 func listInbox(q *request) (any, error) {
 	page, err := q.page()
 	if err != nil {

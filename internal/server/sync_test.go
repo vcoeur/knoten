@@ -310,6 +310,20 @@ func writeIn(t *testing.T, notebook *notes.Notebook, id, body string) notes.Note
 	return changeIn(t, notebook, id, notes.Change{Body: &body})
 }
 
+// conflict lets the server and a device write different texts into a note, and returns the note that keeps the one of the device.
+func (r *running) conflict(d *syncDevice, id, ofServer, ofDevice string) (kept notes.Summary) {
+	r.Helper()
+	d.sync()
+	writeIn(r.T, r.Notes, id, ofServer)
+	writeIn(r.T, d.Notebook, id, ofDevice)
+	d.sync()
+	found, err := r.Notes.OpenConflicts(r.Context(), notes.Owner(), id, notes.Page{Limit: 1})
+	if check(r.T, found, err); len(found.Items) != 1 {
+		r.Fatalf("sync made no conflict note")
+	}
+	return found.Items[0].Conflict
+}
+
 func revisionsOf(t *testing.T, notebook *notes.Notebook) map[string]string {
 	t.Helper()
 	list, err := notebook.Changes(t.Context(), notes.Owner(), notes.Position{}, notes.Position{}, notes.MaxPageSize)

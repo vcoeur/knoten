@@ -14,6 +14,12 @@ export interface TrashedSummary extends NoteSummary {
   revision: string;
 }
 
+/** `conflict` keeps the version of `first` that sync could not merge. `first` is null if it was removed for good. */
+export interface OpenConflict {
+  conflict: NoteSummary;
+  first: NoteSummary | null;
+}
+
 export interface SavedNote extends NoteSummary {
   revision: string;
   changed: boolean;

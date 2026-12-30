@@ -44,7 +44,13 @@ export function useListPage<Item>(ask: (offset: number, limit: number) => Promis
   const lastPage = answer && Math.max(1, Math.ceil(answer.total / pageSize));
   const isPastEnd = isCurrent && lastPage !== null && page > lastPage;
   useEffect(() => {
-    if (isPastEnd) setParameters({ page: String(lastPage) }, { replace: true });
+    if (!isPastEnd) return;
+    const toLastPage = (before: URLSearchParams) => {
+      const next = new URLSearchParams(before);
+      next.set("page", String(lastPage));
+      return next;
+    };
+    setParameters(toLastPage, { replace: true });
   }, [isPastEnd, lastPage, setParameters]);
   return { ...list, pageSize };
 }

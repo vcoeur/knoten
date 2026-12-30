@@ -86,6 +86,8 @@ These addresses are for browsers. A page holds no notes: its script asks for the
 | `GET /notes/{id}/graph` | The notes around a note |
 | `GET /inbox` | The inbox |
 | `GET /trash` | The trash |
+| `GET /conflicts` | The conflicts of sync that are not settled |
+| `GET /conflicts/{id}` | The two versions of a conflict, by the id of its conflict note |
 | `GET /settings` | The settings |
 | `GET /assets/{name}` | A file of the pages with a hash in its name. Browsers keep it for good |
 | `GET /static/{name}` | Another file of the pages |
@@ -754,6 +756,44 @@ GET /api/v1/trash
       "updated": "2026-12-26T05:40:39.479Z",
       "deleted": "2026-12-26T05:40:39.479Z",
       "revision": "Q3ZK7M2XWB5NHT6RDYPC4JAVEU"
+    }
+  ],
+  "total": 1
+}
+```
+
+### `GET /api/v1/conflicts`
+
+Needs: **owner**
+
+The [conflict notes](README.md#merging-two-versions) that the owner has not settled yet, the last received first. `conflict` is the note that keeps the version of a device, and `first` the note with the version of the server, also from the trash. `first` is null if that one was removed for good. Moving the conflict note to the trash or giving it another title settles the conflict. `note` keeps the conflicts of one note, by the id of either note; the one that this note was made for comes first. `limit` (50, at most 200) and `offset` choose the page.
+
+```http
+GET /api/v1/conflicts?note=$NOTE
+```
+
+```json
+{
+  "data": [
+    {
+      "conflict": {
+        "id": "01a2b0dd-91c4-7d02-9a1e-2f5b7c3d8e60",
+        "title": "Tree (conflict, 2026-12-26, tablet)",
+        "kind": "topic",
+        "hidden": false,
+        "created": "2026-12-26T05:40:40.516Z",
+        "updated": "2026-12-26T05:40:40.516Z",
+        "deleted": null
+      },
+      "first": {
+        "id": "01a2b0dd-7b6f-77f1-8472-ac6df55e9b42",
+        "title": "Tree",
+        "kind": "topic",
+        "hidden": false,
+        "created": "2026-12-26T05:40:34.799Z",
+        "updated": "2026-12-26T05:40:40.516Z",
+        "deleted": null
+      }
     }
   ],
   "total": 1

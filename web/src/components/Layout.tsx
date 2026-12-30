@@ -6,6 +6,7 @@ import { useRecentNotes } from "../recentNotes";
 import { openNotes } from "../session";
 import { showShortcut, useAction, useShortcuts } from "../shortcuts";
 import { Failure } from "./basics";
+import { ConflictsLink } from "./ConflictLinks";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { FailedUploads } from "./FailedUploads";
 import { coloursOf } from "./kinds";
@@ -49,6 +50,7 @@ export function Layout() {
           >
             <Search size={18} />
           </button>
+          <ConflictsLink className={navigationItem} />
           <Link
             to="/inbox"
             aria-label={texts.nav.inbox}

@@ -1,6 +1,7 @@
 import { api } from "./api/client";
 import { writeOpenDrawing } from "./editor/openDrawing";
 import { Capture } from "./notes/capture";
+import { Conflicts } from "./notes/conflicts";
 import { OpenNotes } from "./notes/openNotes";
 import { answerOtherTabs, claimTab, logOutOtherTabs, openTabs, thisTab, unsavedInOtherTabs } from "./notes/tab";
 import { browserStore } from "./notes/unsaved";
@@ -10,6 +11,7 @@ import { uploads } from "./notes/uploads";
 
 const store = browserStore();
 export const openNotes = new OpenNotes(api, store, thisTab, openTabs);
+export const conflicts = new Conflicts(api, (id) => openNotes.settle(id));
 export const capture = new Capture(api, store, thisTab);
 
 export function protectUnsavedText(): void {

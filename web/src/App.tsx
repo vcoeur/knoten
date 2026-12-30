@@ -5,6 +5,8 @@ import { api } from "./api/client";
 import { Failure, Loading, Rich, usePageTitle } from "./components/basics";
 import { Layout } from "./components/Layout";
 import { LoginWindow } from "./components/LoginWindow";
+import { ConflictPage } from "./pages/ConflictPage";
+import { ConflictsPage } from "./pages/ConflictsPage";
 import { GraphPage } from "./pages/GraphPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { InboxPage } from "./pages/InboxPage";
@@ -25,6 +27,8 @@ const router = createBrowserRouter([
       { path: "/notes/:id/graph", element: <GraphPage /> },
       { path: "/inbox", element: <InboxPage /> },
       { path: "/trash", element: <TrashPage /> },
+      { path: "/conflicts", element: <ConflictsPage /> },
+      { path: "/conflicts/:id", element: <ConflictPage /> },
       { path: "/settings", element: <SettingsPage /> },
       { path: "*", element: <Unknown /> },
     ],

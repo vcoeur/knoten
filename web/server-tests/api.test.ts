@@ -7,6 +7,7 @@ import { ApiError, api } from "../src/api/client";
 import { NoteEditing } from "../src/notes/editing";
 import { newNoteId } from "../src/notes/newIds";
 import type { UnsavedStore } from "../src/notes/unsaved";
+import { TestDevice } from "./device";
 import { pairDevice, password, type RunningKnoten, startKnoten } from "./knoten";
 
 const noStore: UnsavedStore = { put: async () => {}, remove: async () => {}, all: async () => [] };
@@ -102,6 +103,15 @@ describe.each([
     const { code } = await recorded("PairingCode", api.createPairingCode());
     const paired = await pairDevice(knoten.url, code, "laptop");
     expect((await recorded("Page<Device>", api.devices())).data).toMatchObject([{ id: paired.id, removed: null }]);
+    const device = new TestDevice(knoten.url, paired.token, "laptop");
+    const separate = await device.sendConflict(leaf.id, { title: "Leaf", body: "Red" });
+    expect(await recorded("Page<OpenConflict>", api.conflicts(0, 1, leaf.id))).toMatchObject({
+      data: [{ conflict: { id: separate.id }, first: { id: leaf.id } }],
+      total: 1,
+    });
+    const { summary, revision: last } = await api.read(leaf.id);
+    await api.purge(leaf.id, (await api.remove(summary.id, last)).revision);
+    expect((await recorded("Page<OpenConflict>", api.conflicts(0, 50))).data[0]?.first).toBe(null);
     expect((await recorded("Device", api.removeDevice(paired.id))).removed).not.toBe(null);
     await recorded("Health", api.check(new AbortController().signal));
     await recorded("Page<Session>", api.sessions());
