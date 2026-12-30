@@ -117,6 +117,7 @@ const (
 	groupMarkdown = "markdown"
 	groupAgents   = "agents"
 	groupServer   = "server"
+	groupSync     = "sync"
 )
 
 func (p *program) commands() *cobra.Command {
@@ -169,6 +170,7 @@ func (p *program) commands() *cobra.Command {
 	add(groupMarkdown, "Markdown", p.exportCommand(), p.importCommand())
 	add(groupAgents, "Agents", p.skillCommand())
 	add(groupServer, "Server", p.serveCommand(), p.openCommand(), p.passwordCommand(), p.tokenCommand(), p.deviceCommand())
+	add(groupSync, "Sync with your server", p.connectCommand(), p.syncCommand(), p.disconnectCommand())
 	root.AddCommand(leftOutCommands()...)
 	return root
 }
@@ -260,8 +262,8 @@ func checkArguments(command *cobra.Command, given []string) error {
 			return usageError("`%s` needs %s", command.CommandPath(), strings.Join(wanted[position:], " "))
 		}
 	}
-	if len(given) > len(wanted) {
-		return usageError("`%s` cannot use %q. Put quotes around a title with spaces", command.CommandPath(), given[len(wanted)])
+	if len(given) > len(wanted) { // Without the text that is too much: it can be a pairing code, or a part of one.
+		return usageError("`%s` has too many arguments: %d instead of %d. Put quotes around a title with spaces", command.CommandPath(), len(given), len(wanted))
 	}
 	return nil
 }
@@ -309,7 +311,6 @@ func (p *program) groupCommand(name, short string, children ...*cobra.Command) *
 
 // leftOut says what to do instead of the commands of the Python version that this one does not have.
 var leftOut = map[string]string{
-	"sync":      "this version of knoten works on one computer and does not synchronise",
 	"verify":    "use `knoten check`",
 	"reindex":   "use `knoten repair`",
 	"reset":     "there is no copy to reset: the database is the only place of your notes",

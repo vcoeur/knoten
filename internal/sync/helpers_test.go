@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vcoeur/knoten/internal/access"
 	"github.com/vcoeur/knoten/internal/notes"
@@ -226,6 +227,12 @@ func (s *site) device(name string) *device {
 	return d
 }
 
+// goForward puts the clock of a device forward, such as to the end of the pause of a file.
+func (d *device) goForward(by time.Duration) {
+	before := d.now
+	d.now = func() time.Time { return before().Add(by) }
+}
+
 // sync runs rounds until nothing is left to do, and requires that nothing went wrong.
 func (d *device) sync() Result {
 	d.Helper()
@@ -349,7 +356,7 @@ func (s *site) requireSameNotes(devices ...*device) (books map[string]*notes.Not
 }
 
 // requireNothingPrivate requires that an error can be logged: it holds no token, no id or title of a note, no name of a device and
-// no address or host of a server. Every server of these tests listens on 127.0.0.1, so that is in each of their addresses.
+// no address or host of a server. Most servers of these tests listen on 127.0.0.1. For another address, private must have it.
 func requireNothingPrivate(t *testing.T, err error, private ...string) {
 	t.Helper()
 	if err == nil {

@@ -12,9 +12,9 @@ package sync
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/vcoeur/knoten/internal/access"
@@ -46,8 +46,15 @@ var (
 	// ErrRedirected means that the address sends requests elsewhere. They are never followed: the secrets would go to another place.
 	ErrRedirected = errors.New("the address of the server redirects to another one, which is never followed")
 	// ErrBadAnswer means that an answer cannot come from a knoten server that works. It is also a notes.ErrBadChanges.
-	ErrBadAnswer = fmt.Errorf("%w: the answer of the server cannot be used", notes.ErrBadChanges)
+	ErrBadAnswer error = badAnswer{}
 )
+
+// badAnswer leaves out the words of notes.ErrBadChanges, which mean nothing to somebody who pairs a device.
+type badAnswer struct{}
+
+func (badAnswer) Error() string { return "the answer of the server cannot be used" }
+
+func (badAnswer) Unwrap() error { return notes.ErrBadChanges }
 
 const (
 	// mostNotes is how many notes one request names, and how many a page of changes has. The server takes no more.
@@ -62,6 +69,9 @@ const (
 	mostPages = 10_000
 	// usualFreeSpace is what a file from the server must leave free on the disk of the device.
 	usualFreeSpace = 256 << 20
+	// usualFileTime is after how long a round begins no other file to send, and the same again to fetch. A note that is hidden
+	// meanwhile stays readable on the server until the next round.
+	usualFileTime = 30 * time.Second
 	// refusalLasts is how long a note that one side refuses for good is left alone, unless it changes. Sending it again in every round
 	// would move up to 68 MB each time. It is also how often the server is asked about the files of all notes.
 	refusalLasts = 24 * time.Hour
@@ -89,6 +99,10 @@ type Device struct {
 	partSize  int64
 	silence   time.Duration
 	freeSpace uint64
+	fileTime  time.Duration
+
+	// working is held together with the lock of the file. Go does not count that one as an order between two goroutines.
+	working sync.Mutex
 
 	// What follows is only read and changed by the round that holds the lock.
 
@@ -97,10 +111,21 @@ type Device struct {
 	// filesSentUntil is the change of this device up to which the server has every file, or 0 to ask about the files of all notes.
 	filesSentUntil int64
 	allFilesAsked  time.Time
-	// leftAlone says until when a note or a file is not tried again, by what was refused. It is empty after everything was compared.
-	leftAlone map[string]time.Time
+	// leftAlone are the notes and files that are not tried again for some time, by what was refused or failed. It is empty after
+	// everything was compared.
+	leftAlone map[string]leftAlone
+	// taken are the files that the server took, with the last time that it did. One that it lacks again within a day is not new, so a
+	// server that lies does not keep the device busy. It is emptied together with leftAlone.
+	taken map[string]time.Time
 	// troubles counts the rounds in a row that have to be tried again later, and comparisons those that had to compare everything.
 	troubles, comparisons int
+}
+
+// leftAlone is a note or a file that is not tried again for some time.
+type leftAlone struct {
+	until    time.Time
+	failures int     // In a row. A file gets a longer pause each time.
+	waiting  Waiting // What the owner reads of it meanwhile.
 }
 
 // pairing tells one connection from every other one: the server gives a new device id each time.
@@ -116,7 +141,8 @@ func New(options Options) (*Device, error) {
 		return nil, err
 	}
 	return &Device{store: options.Store, notes: options.Notes, database: database, client: newClient(), now: time.Now,
-		partSize: usualPartSize, silence: usualSilence, freeSpace: usualFreeSpace, leftAlone: map[string]time.Time{}}, nil
+		partSize: usualPartSize, silence: usualSilence, freeSpace: usualFreeSpace, fileTime: usualFileTime,
+		leftAlone: map[string]leftAlone{}, taken: map[string]time.Time{}}, nil
 }
 
 // forgetServer drops what the device remembers between two rounds. After a new pairing, it says nothing about the new server.
@@ -124,15 +150,23 @@ func (d *Device) forgetServer() {
 	d.filesSentUntil, d.allFilesAsked = 0, time.Time{}
 	d.troubles, d.comparisons = 0, 0
 	clear(d.leftAlone)
+	clear(d.taken)
 }
 
 // lock makes this the only round on the database, also among other programs, until release is called.
 func (d *Device) lock() (release func(), err error) {
+	if !d.working.TryLock() {
+		return nil, ErrRoundRunning
+	}
 	file, err := lockFile(d.database + ".syncing")
 	if err != nil {
+		d.working.Unlock()
 		return nil, err
 	}
-	return func() { file.Close() }, nil
+	return func() {
+		file.Close()
+		d.working.Unlock()
+	}, nil
 }
 
 // identity returns what tells the database of this device from every other one.

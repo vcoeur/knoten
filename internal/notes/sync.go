@@ -24,10 +24,10 @@ import (
 //	send the rest of D Unsent
 //	for each of D WantedFiles that S has: S SharedFile and S ReadAttachment, then D ReceiveFile
 //
-// So a note comes to the server after its files, and to the device before them. Only a note that hides something comes before its files.
-// D FilesToSend still returns those, because it looks at what has changed and not only at what waits. For this the device goes on from
-// the newest change when it began to list the files, and only once every file of that round has arrived. A file that cannot be sent or
-// read stops no note.
+// So a note comes to the server after its files, and to the device before them. Only a note that hides something, or one whose files do
+// not all fit in one round, comes before its files. D FilesToSend still returns those, because it looks at what has changed and not only
+// at what waits. For this the device goes on from the newest change when it began to list the files, and only once every file of that
+// round has arrived. A file that cannot be sent or read stops no note.
 //
 // To send a note: D RevisionsAfter and S Receive for each part, S Accept, then D Confirm, or D SetSendProblem.
 //

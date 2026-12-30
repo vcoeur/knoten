@@ -135,7 +135,7 @@ func TestAServerThatStandsStill(t *testing.T) {
 			if !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "too long") || result.RetryAfter <= 0 {
 				t.Errorf("with a still %s: %+v, %v", path, result, err)
 			}
-		} else if err != nil || len(result.Waiting) != 1 || result.Waiting[0].FileHash != s.fetched || result.RetryAfter <= 0 {
+		} else if err != nil || len(result.Waiting) != 1 || result.Waiting[0].FileHash != s.fetched || result.RetryAfter != 0 {
 			t.Errorf("with a still file: %+v, %v", result, err) // Only this file waits.
 		}
 		requireNothingPrivate(t, err, s.private...)
@@ -148,6 +148,7 @@ func TestAServerThatStandsStill(t *testing.T) {
 		answer.Body = &slowly{answer.Body, 10 * time.Millisecond, 3000}
 		return answer, nil
 	})
+	a.goForward(firstPause)
 	start := time.Now()
 	result, err := a.Round(t.Context())
 	if err != nil || time.Since(start) < a.silence {
@@ -236,7 +237,7 @@ func TestAServerThatDoesNotReadOrAnswer(t *testing.T) {
 	start := time.Now()
 	result, err := a.Round(t.Context())
 	if err != nil || result.NotesSent != 1 || len(result.Waiting) != 1 || result.Waiting[0].FileHash != hashOf(content) || result.Waiting[0].NeedsOwner ||
-		!strings.Contains(result.Waiting[0].Reason, "moved for too long") || result.RetryAfter <= 0 {
+		!strings.Contains(result.Waiting[0].Reason, "moved for too long") || result.RetryAfter != 0 {
 		t.Errorf("with a server that does not read: %+v, %v", result, err) // The note goes without its file.
 	}
 	if took := time.Since(start); took > 20*time.Second {
@@ -256,6 +257,7 @@ func TestAServerThatDoesNotReadOrAnswer(t *testing.T) {
 		connection.Close()
 	}
 	a.line.calm()
+	a.goForward(firstPause)
 	if result := a.sync(); result.FilesSent != 1 {
 		t.Errorf("afterwards: %+v", result)
 	}
@@ -377,8 +379,8 @@ func TestAServerWithAFullDisk(t *testing.T) {
 		return nil, nil
 	}, nil)
 	result, err = a.Round(t.Context())
-	if err != nil || result.NotesSent != 4 || result.FilesSent != 0 || len(result.Waiting) != 1 || result.Waiting[0].Kind != exchange.KindDiskFull ||
-		result.RetryAfter != 2*firstPause || a.line.count(filePath) != 1 {
+	if err != nil || result.NotesSent != 4 || result.FilesSent != 0 || len(result.Waiting) != 2 || result.Waiting[1].Kind != exchange.KindDiskFull ||
+		result.RetryAfter != 0 || a.line.count(filePath) != 1 {
 		t.Errorf("the round with room for notes only did %+v, %v with %v", result, err, a.line.all())
 	}
 	s.settle()
@@ -463,7 +465,9 @@ func TestOneNoteWithAProblemStopsNoOther(t *testing.T) {
 }
 
 // refuseEveryNote makes the line answer each push by itself: the server refuses every note for good, and never gets one.
-func (d *device) refuseEveryNote(refusal string) {
+func (d *device) refuseEveryNote(refusal string) { d.refuseEveryNoteAs("bad_revision", refusal) }
+
+func (d *device) refuseEveryNoteAs(kind, refusal string) {
 	d.line.set(func(_ int, request *http.Request) (*http.Response, error) {
 		if request.URL.Path != "/api/v1/sync/push" {
 			return nil, nil
@@ -472,7 +476,6 @@ func (d *device) refuseEveryNote(refusal string) {
 		if err := json.Unmarshal(check(io.ReadAll(check(request.GetBody())(d.T)))(d.T), &pushed); err != nil {
 			d.Fatal(err)
 		}
-		kind := "bad_revision"
 		results := exchange.SyncResults[exchange.SyncPushed]{}
 		for _, accept := range pushed.Accept {
 			results.Data = append(results.Data, exchange.SyncPushed{ID: accept.ID, NoteFailure: exchange.NoteFailure{Error: &kind, Message: &refusal}})
@@ -759,4 +762,43 @@ func TestANoteThatIsPurgedOnTheServer(t *testing.T) {
 		t.Errorf("the status is %+v", status)
 	}
 	a.requireQuiet()
+}
+
+// A laptop can come back to a network at any time, so it asks more often than after other errors. The long time without a network does
+// not count in full for the error after it, such as that of a proxy that starts before the server.
+func TestThePauseOfAServerThatIsNotReached(t *testing.T) {
+	a := newSite(t).device("laptop")
+	for _, one := range []struct {
+		name    string
+		trouble func(int, *http.Request) (*http.Response, error)
+		pauses  []time.Duration
+	}{
+		{"a broken line", func(int, *http.Request) (*http.Response, error) { return nil, errCut },
+			[]time.Duration{firstPause, 2 * firstPause, 4 * firstPause, longestUnreachable, longestUnreachable}},
+		{"a server that fails", func(_ int, request *http.Request) (*http.Response, error) {
+			return answerWith(request, http.StatusInternalServerError, ""), nil
+		}, []time.Duration{8 * firstPause, 16 * firstPause, 32 * firstPause, longestPause, longestPause}},
+	} {
+		a.line.set(one.trouble, nil)
+		for position, want := range one.pauses {
+			if result, err := a.Round(t.Context()); err == nil || result.RetryAfter != want {
+				t.Errorf("round %d with %s asks for %v after %v, want %v", position+1, one.name, result.RetryAfter, err, want)
+			}
+		}
+	}
+}
+
+// A round tries to send what hides a note more than once.
+func TestANoteWaitsOnce(t *testing.T) {
+	s := newSite(t)
+	a := s.device("laptop")
+	tree := createIn(t, a.book, "Tree", "An oak.")
+	a.sync()
+	hideIn(t, a.book, tree.ID)
+	a.refuseEveryNote("the revision breaks a rule")
+	for round := range 2 {
+		if result := check(a.Round(t.Context()))(t); len(result.Waiting) != 1 || result.NeedOwner != 1 || a.line.count(pushPath) != 1 {
+			t.Errorf("round %d did %+v with %v", round, result, a.line.all())
+		}
+	}
 }

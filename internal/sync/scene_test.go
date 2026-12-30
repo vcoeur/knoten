@@ -81,6 +81,7 @@ func (s *scene) settle() {
 	s.phone.line.calm()
 	// After a restore, each device has to bring back what the other one waits for.
 	for _, d := range []*device{s.laptop, s.phone} {
+		d.goForward(longestPause) // A file that had trouble is tried again.
 		if _, err := d.Sync(s.Context()); err != nil {
 			s.Fatalf("the sync of %s after the trouble: %v", d.name, err)
 		}
@@ -307,6 +308,7 @@ func TestALineThatBreaksAllTheTime(t *testing.T) {
 					createIn(t, d.book, fmt.Sprintf("Late of %s %d", d.name, s.step), "Added later. "+s.attach(d, "late of "+d.name, 20_000))
 					s.count++
 				}
+				d.goForward(longestPause)
 				result, err := d.Round(t.Context())
 				requireNothingPrivate(t, err, s.private...)
 				if err != nil || result.Again || len(result.Waiting) > 0 || result.NotesSent+result.NotesReceived+result.FilesSent+result.FilesReceived > 0 {

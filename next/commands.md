@@ -128,7 +128,7 @@ A file is recognised because it exists, and a web address by `http://` or `https
 | `knoten repair` | Builds search, links and tags again |
 | `knoten compact` | Gives free space back to the disk |
 
-`purge`, `backup restore` and `attachments clean` ask first. Without a terminal, or with `--json`, they need `--yes`.
+`purge`, `backup restore`, `attachments clean` and [`connect`](#sync) ask first. Without a terminal, or with `--json`, they need `--yes`.
 
 ## Markdown files
 
@@ -156,7 +156,7 @@ With `--json`, `knoten export --watch` prints **one document on each line**: the
 | `KNOTEN_AGENT` or `--agent NAME` | Every command runs as this agent: it does not see hidden notes, and the history tells the owner what it changed |
 | `KNOTEN_AGENT_ACCESS` or `--access` | `read`, `append` or `write`, which is the usual one |
 
-A flag can lower what the environment gives, never raise it, and nothing turns an agent back into the owner. Only the owner can use `init`, `hide`, `unhide`, `purge`, `attachments clean`, `backup`, `backup restore`, `check`, `repair`, `compact`, `import` and the commands of the [server](#server), and `--include-hidden` of `export`. An `export` of an agent has only the notes that this agent can see.
+A flag can lower what the environment gives, never raise it, and nothing turns an agent back into the owner. Only the owner can use `init`, `hide`, `unhide`, `purge`, `attachments clean`, `backup`, `backup restore`, `check`, `repair`, `compact`, `import` and the commands of the [server](#server) and of [sync](#sync), and `--include-hidden` of `export`. An `export` of an agent has only the notes that this agent can see.
 
 **This is a rule of good conduct, not protection.** A program that runs as you can read the key, and then every note.
 
@@ -173,7 +173,7 @@ A flag can lower what the environment gives, never raise it, and nothing turns a
 | `knoten token create NAME` | Makes a token for an agent, with `--access read`, `append` or `write`, and shows it once. `--expires DATE` is its last day |
 | `knoten token list` | Lists the tokens, with their end and the hour of their last use |
 | `knoten token revoke NAME` | Makes a token useless for good. Its name cannot be used again |
-| `knoten device add` | Makes a code with which one of your own devices can be paired with the server, and shows it once. It works once and for 10 minutes, and a new one, a start of the server, another password or the end of every login ends it earlier. `--public-url URL` is the address of the server, as for `serve`. Without it, the code is for a server on the same computer. The side of the device is not in this version yet |
+| `knoten device add` | Makes a code with which one of your own devices can be paired with the server, and shows it once. It works once and for 10 minutes, and a new one, a start of the server, another password or the end of every login ends it earlier. `--public-url URL` is the address of the server, as for `serve`. Without it, the code is for a server on the same computer. [`knoten connect`](#sync) uses it on the device |
 | `knoten device list` | Lists the devices, also removed ones, with the hour of their last use |
 | `knoten device remove NAME-OR-ID` | Ends the access of a device at once. `device list` shows the ids. If a text is the id of one device and the name of another, it means the id. The notes that are on it stay there. Its name can be used again |
 
@@ -182,6 +182,33 @@ Only the owner can use them.
 With `--json`, `knoten serve` prints one document as soon as it listens, with `url`, `login_link` and `password_is_set`. After Ctrl+C it prints `{"stopped":true}`, and the exit code is 0. Its log goes to standard error.
 
 With `--json`, `knoten open` prints one document once the browser was started: `url`, `started`, `own_window` and `process`. It never prints the login link. `started` is `false` if a server ran already, and `own_window` is `false` if the usual browser shows the notes in a tab. `process` is the number of the process of the server, to stop it. If `knoten open` started the server itself, it then goes on like `knoten serve`, and prints `{"stopped":true}` after Ctrl+C.
+
+## Sync
+
+These commands are for the database of a device, such as a laptop, that syncs with [your own server](server.md#your-own-devices). They are only for the owner.
+
+| Command | What it does |
+|---|---|
+| `knoten connect CODE` | Connects this database to the server that made the code with `knoten device add`. It shows the address and what will go there, and asks before it sends anything. `--yes` answers that. `--name NAME` is the name of the device on the server, instead of the name of the computer |
+| `knoten sync` | Exchanges notes and files with the server now, and shows how many went each way and what waits, with the reason |
+| `knoten sync status` | Shows the server, the name of this device there, whether it has synced, how many notes and files wait, and the problems of the last try. It asks nothing of the server, and works while a sync runs |
+| `knoten disconnect` | Forgets the server. Every note stays. It also removes a damaged connection. The server still knows the device, so remove it there with `knoten device remove` |
+
+**The code is a secret for 10 minutes.** Without `CODE`, `knoten connect` asks for it and does not show it, or reads it from standard input. That is safer, because other programs can see arguments and shells keep them.
+
+`knoten connect` exchanges nothing yet. Run `knoten sync` after it. If `knoten serve` or `knoten open` runs for the database, it [syncs by itself](server.md#your-own-devices), and notices `connect` and `disconnect` without a new start.
+
+**If `connect` fails after the server has made the device**, the message says that the device exists there or may exist there. Remove it on the server: nothing can use it.
+
+Ctrl+C stops `knoten sync` at any moment. The next one goes on from there. A first sync can take hours, and shows nothing until its end. It goes on for as long as files come across, and takes over changes in between. While another sync of the database runs, `sync`, `connect` and `disconnect` fail with `in_use`. **To disconnect during a sync**, for example from the wrong server, stop `knoten serve`, `knoten open` or `knoten sync` with Ctrl+C, and then run `knoten disconnect` again.
+
+The exit code of `knoten sync` is 1 if something waits that needs you, for example a file that is too large for the server, also if the list is too long to show it. The rest was exchanged. What waits only for a later sync gives 0, however much it is. If the sync itself failed, there is an error, and its message says what was exchanged before.
+
+With `--json`:
+
+- `sync` has `notes_sent`, `notes_received`, `files_sent`, `files_received`, `waiting`, `more_waiting` and `again`, which is `true` if another sync at once can do more. Then `waiting` can lack files that had no turn yet. It also lacks a file that the server said it has and then did not give, until the server does so again: `files_to_receive` of `sync status` counts that one. A note that was merged counts as sent and as received. Each entry of `waiting` has the `id` of a note or the hash of a `file`, `to_server`, `error`, `message` and `needs_owner`. `error` can be one that only [the API](api.md) lists, or `null`. `compared_all` is `true` if the server did not know what this device had read, as after a restore.
+- `sync status` has `connection`, which is `null` without a server, `has_synced`, `notes_to_send`, `notes_to_hide`, `notes_to_receive`, `files_to_receive`, `problems` and `more_problems`. `notes_to_hide` counts those of `notes_to_send` that are hidden here, but not on the server yet. **Problems with sending a file are not there**: only `sync` finds them.
+- `connect` answers with `address`, `name` and `device_id`. The token of the device is never shown.
 
 ## Output for programs
 
@@ -209,6 +236,14 @@ A shell shows another code if the program is killed by a signal, for example 141
 | Error | Code | Meaning |
 |---|---|---|
 | `usage` | 1 | The command line or an environment variable is wrong |
+| `not_connected`, `already_connected` | 1 | This database is not connected to a server, or is connected already |
+| `unauthorized` | 1 | The server does not accept the pairing code, or not this device any more. The message says what to do |
+| `wrong_server` | 1 | This database cannot sync with what is at the address: another server than the one that was connected, another version of sync, a copy of the same database, or a redirect |
+| `too_many_attempts` | 2 | The server got too many wrong codes or tokens. The message says how long to wait |
+| `unreachable` | 2 | The server cannot be reached, or the connection broke. Try again later |
+| `disk_full` | 2 | The disk of the server has too little free space. What the server had for this device was still received |
+| `server_failed` | 2 | The server refused or failed in another way. The message has its status, its error and what it says |
+| `bad_changes` | 2 | The answer cannot come from a knoten server that works. Another site may be at this address |
 | `not_found` | 1 | There is no such note, revision, attachment, token or device. `close_titles` can help, and `in_trash` lists notes with this name in the trash |
 | `content_missing` | 1 | A note names this attachment, but its content is not here. It can still come from another device. Nothing is damaged |
 | `ambiguous` | 1 | Several notes in the trash have this name: see `candidates` |
@@ -216,19 +251,19 @@ A shell shows another code if the program is killed by a signal, for example 141
 | `title_taken` | 1 | Another note has this title: see `taken_by`, its id |
 | `in_trash`, `not_in_trash` | 1 | The note must be restored first, or is not in the trash |
 | `over_limit` | 1 | A note or a name is larger than allowed |
-| `invalid` | 1 | A title, a kind, a text, properties, a file name, a password or a token cannot be used |
+| `invalid` | 1 | A title, a kind, a text, properties, a file name, a password, a token, a pairing code or the name of a device cannot be used |
 | `forbidden` | 1 | This agent may not do that |
 | `confirmation_needed` | 1 | The command needs `--yes` |
 | `unavailable` | 1 | A command of the Python version that this one does not have |
 | `no_database` | 1 | There is no database at this place |
 | `not_a_database` | 1 | The file is not a knoten database |
 | `key` | 1 | The key is missing, wrong or badly protected |
-| `exists` | 1 | The file is already there, and knoten does not replace it. For a token: its name is or was in use |
-| `file` | 1 | A file or a folder cannot be read or written |
+| `exists` | 1 | The file is already there, and knoten does not replace it. For a token: its name is or was in use. For `connect`: another device has the name |
+| `file` | 1 | A file or a folder cannot be read or written, also the one with the connection to the server |
 | `newer_version` | 2 | A newer version of knoten has changed the database |
 | `restore_interrupted` | 2 | A restore was stopped halfway. The message says how to go on |
 | `too_slow` | 1 | Finding the answer takes more than a minute, for example because many notes share their aliases. Ask for less, such as a smaller `--depth` |
-| `in_use` | 2 | Another program uses the database, another server serves it, or another program uses the folder of an export or the Python index. Try again in a moment |
+| `in_use` | 2 | Another program uses the database, another server serves it, another sync of it runs, or another program uses the folder of an export or the Python index. Try again in a moment |
 | `damaged` | 2 | The database or an attachment is damaged |
 | `stopped` | 2 | The command was stopped, for example with Ctrl+C |
 | `system` | 2 | Anything else |
@@ -237,4 +272,4 @@ After `stopped` or `system`, look before you repeat a command that adds somethin
 
 ## Not in this version
 
-The commands `sync`, `verify`, `reindex`, `reset`, `path`, `config`, `mcp`, `similar`, `citekeys` and `reference` of the Python version are left out, and each says what to use instead, if there is something.
+The commands `verify`, `reindex`, `reset`, `path`, `config`, `mcp`, `similar`, `citekeys` and `reference` of the Python version are left out, and each says what to use instead, if there is something. `sync` is there, but it is another one: it works with a server of this version only.

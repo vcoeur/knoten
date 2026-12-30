@@ -1,6 +1,6 @@
 # knoten, Go version (in progress)
 
-This is the next version of knoten, written in Go. It can be used from the terminal, by agents, over HTTP, and in a browser. Sync has no command yet, and nothing is released: you build it yourself with `make web`, which needs Node, and then `make go-build`, which makes `bin/knoten`. Without `make web`, everything but the pages works. The released version is the Python package described in the [main README](../README.md).
+This is the next version of knoten, written in Go. It can be used from the terminal, by agents, over HTTP, and in a browser, and several devices can sync through a server of your own. Nothing is released: you build it yourself with `make web`, which needs Node, and then `make go-build`, which makes `bin/knoten`. Without `make web`, everything but the pages works. The released version is the Python package described in the [main README](../README.md).
 
 **[Commands](commands.md)** describes how to use it, **[Notes as Markdown files](markdown.md)** the export and the import, **[The server](server.md)** how to reach the notes over HTTP, and **[The HTTP API](api.md)** its calls. This page describes how it works.
 
@@ -224,7 +224,7 @@ This is a rule that knoten applies, not encryption: a program that can open the 
 
 One server keeps the notes that all devices of the owner share. A device takes over what is new there, merges it with its own changes, and sends the result. **The server never merges: it accepts a change only if it continues from the revision that it has.** So its history only moves forward, also when its own pages and agents change notes.
 
-The rules for both sides are in `internal/notes/`: the comment at the start of `sync.go` shows one round. The server offers them to paired devices with [a few calls](api.md#sync). The side of the device is the library `internal/sync/`: it pairs a database with a server, and runs one round over HTTP. No command uses it yet.
+The rules for both sides are in `internal/notes/`: the comment at the start of `sync.go` shows one round. The server offers them to paired devices with [a few calls](api.md#sync). The side of the device is the library `internal/sync/`: it pairs a database with a server, and runs one round over HTTP. [The commands for sync](commands.md#sync) use it, and `knoten serve` runs a round by itself after a change and every minute.
 
 ### What each side knows
 
@@ -300,7 +300,7 @@ You need Go 1.26 or later, and no C compiler. The web pages also need Node 22.22
 |---|---|
 | `make go-build` | Builds `bin/knoten` |
 | `make go-test` | All tests, with a short version of the data-safety gate |
-| `make go-gate` | The full data-safety gate, and longer random tests of the notes, of sync and of merging. `KNOTEN_NOTES_SEED` repeats those of sync |
+| `make go-gate` | The full data-safety gate, and longer random tests of the notes, of sync and of merging. `KNOTEN_NOTES_SEED` repeats those of sync, and `KNOTEN_SYNC_SEED` the one with three devices over HTTP |
 | `make go-lint` | Format check and `go vet` |
 | `make go-cross` | Compiles for Windows and macOS |
 | `make web` | Builds the web pages. Run `make go-build` after it |

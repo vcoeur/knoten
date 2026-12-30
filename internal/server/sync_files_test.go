@@ -382,6 +382,22 @@ func TestFilesLeaveRoomOnTheDisk(t *testing.T) {
 	r.ask("POST", "/api/v1/sync/files", body, laptop.login).require(http.StatusOK)
 }
 
+// fillsTheDisk is a body after whose first bytes the server has no space left. The request itself changes that, so that nothing else reads
+// the limit meanwhile.
+type fillsTheDisk struct {
+	io.ReadCloser
+	server *Server
+	left   int
+}
+
+func (b *fillsTheDisk) Read(buffer []byte) (int, error) {
+	length, err := b.ReadCloser.Read(buffer)
+	if b.left -= length; b.left < 0 {
+		b.server.limits.freeSpaceForFiles = 1 << 63
+	}
+	return length, err
+}
+
 // The disk can fill up, and the device can be removed, while the content comes.
 func TestAFileIsCheckedAgainWhileItComes(t *testing.T) {
 	full, removed := errors.New("full"), errors.New("removed")
@@ -424,10 +440,21 @@ func TestAFileIsCheckedAgainWhileItComes(t *testing.T) {
 		t.Errorf("%d rows are left of a removed device", rows)
 	}
 
-	coming := r.connect(r.head("POST /api/v1/sync/files", r.device("tablet"), header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:most])
+	// Again without the end, because a file that is complete may be stored. The first half leaves more than net/http still reads after a
+	// refusal: with less to come, it would wait for the end before it answers.
+	r = newServer(t, func(s *settings) {
+		s.limits.spaceCheck = 1
+		s.routes = slices.Clone(routes)
+		files := slices.IndexFunc(s.routes, func(one route) bool { return one.pattern() == "POST /api/v1/sync/files" })
+		receive := s.routes[files].run
+		s.routes[files].run = func(q *request) error {
+			q.Body = &fillsTheDisk{q.Body, q.server, most / 2}
+			return receive(q)
+		}
+	})
+	coming := r.connect(r.head("POST /api/v1/sync/files", r.device("tablet"), header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:most/2])
 	r.eventually("a piece is stored", func() bool { return r.attachmentRows() > 1 })
-	r.limits.freeSpaceForFiles = 1 << 63
-	io.WriteString(coming, body[most:])
+	io.WriteString(coming, body[most/2:most])
 	if answer, err := http.ReadResponse(bufio.NewReader(coming), nil); err != nil || answer.StatusCode != http.StatusInsufficientStorage {
 		t.Errorf("a disk that fills up: got %+v, %v", answer, err)
 	}

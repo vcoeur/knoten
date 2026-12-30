@@ -88,7 +88,7 @@ func (v *vault) serve(ctx context.Context, options server.Options) (result, erro
 		running.Run(stopped)
 		return result{}, fmt.Errorf("the address cannot be written: %w", err)
 	}
-	if err := running.Run(ctx); err != nil {
+	if err := v.runServer(ctx, running); err != nil {
 		return result{}, err
 	}
 	return result{data: map[string]bool{"stopped": true}, text: "Stopped\n"}, nil
@@ -162,7 +162,7 @@ func (p *program) askSecretly(ctx context.Context, question string) (string, err
 	terminal := int(p.input.(*os.File).Fd())
 	before, err := term.GetState(terminal)
 	if err != nil {
-		return "", usageError("no password can be asked for here. Give it on standard input: %w", err)
+		return "", usageError("nothing can be asked for here without showing it. Give it on standard input: %w", err)
 	}
 	defer term.Restore(terminal, before)
 	fmt.Fprint(p.errors, question)

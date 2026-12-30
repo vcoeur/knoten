@@ -33,6 +33,8 @@ const (
 	keptOpen = 30 * time.Second
 	// longestPause is the most that the server can make a device wait with Retry-After, and that a device waits after errors.
 	longestPause = time.Hour
+	// longestUnreachable is the most after no answer came: a laptop can come back to a network at any time.
+	longestUnreachable = 5 * time.Minute
 
 	// The most bytes of an answer: of a description or an error, of a list of changes or files, of the results of a push, and of
 	// revisions. One revision can need 68 MB as JSON, which is also the largest request that the server takes.
@@ -309,7 +311,7 @@ func (partsAnswer) LongFields() exchange.LongFields {
 var errRequestEnded = errors.New("the request has ended")
 
 // sendFile sends the line that describes a file, and then its content, which write produces piece by piece. readErr is what write
-// returned, unless the request ended first.
+// returned, unless the request ended first, or a *fault if it panicked.
 func (r *remote) sendFile(ctx context.Context, file notes.SharedFile, write func(io.Writer) error) (readErr, err error) {
 	line, err := exchange.Encode(exchange.NewSyncFile(file))
 	if err != nil {
@@ -318,9 +320,15 @@ func (r *remote) sendFile(ctx context.Context, file notes.SharedFile, write func
 	content, target := io.Pipe()
 	written := make(chan error, 1)
 	go func() {
-		err := write(target)
-		target.CloseWithError(err)
-		written <- err
+		var err error
+		defer func() {
+			if cause := recover(); cause != nil { // Nobody else can catch it here, and it would end the program, which has other work.
+				err = newFault(cause)
+			}
+			target.CloseWithError(err)
+			written <- err
+		}()
+		err = write(target)
 	}()
 	body := payload{stream: io.MultiReader(strings.NewReader(line), content), size: int64(len(line)) + file.Size}
 	err = r.send(ctx, http.MethodPost, "/api/v1/sync/files", body, func(*http.Response) error { return nil })

@@ -1,9 +1,12 @@
 package sync
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,13 +135,14 @@ func TestAFileThatIsNotTheOneAskedFor(t *testing.T) {
 	}, nil)
 	result := check(b.Round(t.Context()))(t)
 	if result.FilesReceived != 1 || len(result.Waiting) != 1 || result.Waiting[0].FileHash != asked || result.Waiting[0].Kind != "bad_changes" ||
-		result.RetryAfter != firstPause {
+		result.RetryAfter != 0 {
 		t.Errorf("the round did %+v", result)
 	}
 	if got := contentIn(t, b.book, asked); !strings.HasPrefix(got, "error") {
 		t.Errorf("under the hash that was asked for, the phone has %q", got)
 	}
 	b.line.calm()
+	b.goForward(firstPause)
 	if result := b.sync(); result.FilesReceived != 1 {
 		t.Errorf("afterwards: %+v", result)
 	}
@@ -187,7 +191,7 @@ func TestAFileThatLeavesTooLittleFreeSpace(t *testing.T) {
 	a.sync()
 	b.freeSpace = math.MaxUint64 // No disk has so much.
 	result := check(b.Round(t.Context()))(t)
-	if result.NotesReceived != 1 || result.FilesReceived != 0 || len(result.Waiting) != 1 || result.RetryAfter != firstPause {
+	if result.NotesReceived != 1 || result.FilesReceived != 0 || len(result.Waiting) != 1 || result.RetryAfter != 0 {
 		t.Fatalf("the round did %+v", result)
 	}
 	if waiting := result.Waiting[0]; waiting.FileHash != hashOf("Brown") || waiting.ToServer || waiting.Kind != exchange.KindDiskFull || !waiting.NeedsOwner {
@@ -197,6 +201,7 @@ func TestAFileThatLeavesTooLittleFreeSpace(t *testing.T) {
 		t.Errorf("the phone has %q", got)
 	}
 	b.freeSpace = usualFreeSpace
+	b.goForward(firstPause)
 	if result := b.sync(); result.FilesReceived != 1 {
 		t.Errorf("with room again: %+v", result)
 	}
@@ -229,4 +234,152 @@ func TestAFileThatIsTooLargeForTheServer(t *testing.T) {
 		t.Errorf("the phone got %+v", result)
 	}
 	s.requireSameNotes(a, b)
+}
+
+// refuseLargeFiles makes the line answer as a proxy that takes no body of more than 1000 bytes.
+func (d *device) refuseLargeFiles() {
+	d.line.set(func(_ int, request *http.Request) (*http.Response, error) {
+		if request.URL.Path != "/api/v1/sync/files" || request.ContentLength <= 1000 {
+			return nil, nil
+		}
+		return answerWith(request, http.StatusRequestEntityTooLarge, "<html>Request entity too large</html>"), nil
+	}, nil)
+}
+
+// A file that cannot be sent is tried less and less often, and slows neither the notes nor the other files.
+func TestAPostponedFileSlowsNothing(t *testing.T) {
+	s := newSite(t)
+	a := s.device("laptop")
+	photo := strings.Repeat("x", 2000)
+	createIn(t, a.book, "Tree", "See "+attachIn(t, a.book, "photo.jpg", photo)+" and "+attachIn(t, a.book, "bark.txt", "Brown"))
+	a.refuseLargeFiles()
+	var triedAfter []int
+	for minute := range 130 {
+		before := a.line.count(filePath)
+		result := check(a.Round(t.Context()))(t)
+		if len(result.Waiting) != 1 || result.RetryAfter != 0 || result.Again || result.NeedOwner != 0 {
+			t.Fatalf("after %d minutes, the round did %+v", minute, result)
+		}
+		waiting := result.Waiting[0]
+		if waiting.FileHash != hashOf(photo) || !waiting.ToServer || !strings.Contains(waiting.Reason, "413") {
+			t.Fatalf("after %d minutes, what waits is %+v", minute, waiting)
+		}
+		if a.line.count(filePath)-before > result.FilesSent {
+			triedAfter = append(triedAfter, minute)
+		}
+		if minute < 5 { // A change has a round at once, in which the file has its pause or not.
+			createIn(t, a.book, fmt.Sprintf("Leaf %d", minute), "Green. "+attachIn(t, a.book, "leaf.txt", fmt.Sprintf("Green %d", minute)))
+			before = a.line.count(filePath)
+			if again := check(a.Round(t.Context()))(t); again.NotesSent != 1 || again.FilesSent != 1 || again.RetryAfter != 0 || a.line.count(filePath) != before+1 {
+				t.Fatalf("after %d minutes and a change, the round did %+v", minute, again)
+			}
+		}
+		a.goForward(time.Minute)
+	}
+	if want := []int{0, 1, 3, 7, 15, 31, 63, 123}; !slices.Equal(triedAfter, want) {
+		t.Errorf("the file was tried after %v minutes, want %v", triedAfter, want)
+	}
+	a.line.calm()
+	a.goForward(longestPause)
+	if result := a.sync(); result.FilesSent != 1 || len(a.leftAlone) != 0 {
+		t.Errorf("once the proxy lets it pass, the sync did %+v, and the device remembers %v", result, a.leftAlone)
+	}
+	a.requireQuiet()
+	s.requireSame(a)
+}
+
+// The same holds for a file that cannot be fetched, and a server can ask for a longer pause of one file.
+func TestAPostponedFileWaitsAsLongAsTheServerAsks(t *testing.T) {
+	s := newSite(t)
+	a, b := s.device("laptop"), s.device("phone")
+	tree := createIn(t, a.book, "Tree", "See "+attachIn(t, a.book, "bark.txt", "Brown")+" and "+attachIn(t, a.book, "leaf.txt", "Green"))
+	a.sync()
+	b.line.set(func(_ int, request *http.Request) (*http.Response, error) {
+		if request.URL.Path != "/api/v1/sync/files/"+hashOf("Brown") {
+			return nil, nil
+		}
+		return answerWith(request, http.StatusServiceUnavailable, `{"error":"in_use","message":"others are at work"}`, "Retry-After", "3000"), nil
+	}, nil)
+	for _, one := range []struct{ after, fetched int }{{0, 2}, {49, 2}, {2, 3}} { // The minutes since the round before, and all requests until then.
+		b.goForward(time.Duration(one.after) * time.Minute)
+		writeIn(t, a.book, tree.ID, check(a.book.Get(t.Context(), notes.Owner(), tree.ID))(t).Body+" More.")
+		a.sync()
+		result := check(b.Round(t.Context()))(t)
+		if result.NotesReceived != 1 || len(result.Waiting) != 1 || result.RetryAfter != 0 || b.countFetched() != one.fetched {
+			t.Errorf("%d minutes later, the round did %+v with %v", one.after, result, b.line.all())
+		} else if waiting := result.Waiting[0]; waiting.FileHash != hashOf("Brown") || waiting.ToServer || !strings.Contains(waiting.Reason, "others are at work") {
+			t.Errorf("%d minutes later, what waits is %+v", one.after, waiting)
+		}
+	}
+	b.line.calm()
+	b.goForward(longestPause)
+	b.sync()
+	s.requireSame(a, b)
+}
+
+// Several large files do not hold back a small one either. Their pauses are about one server as it was, like a refusal.
+func TestPostponedFilesAndAnotherServer(t *testing.T) {
+	first, second := newSite(t), newSite(t)
+	a := first.device("laptop")
+	links := attachIn(t, a.book, "bark.txt", "Brown")
+	for _, letter := range []string{"w", "x", "y", "z"} {
+		links += " " + attachIn(t, a.book, letter+".jpg", strings.Repeat(letter, 2000))
+	}
+	createIn(t, a.book, "Tree", "See "+links)
+	a.refuseLargeFiles()
+	if result := check(a.Round(t.Context()))(t); len(result.Waiting) != 4 || result.FilesSent != 1 || a.line.count(filePath) != 5 {
+		t.Fatalf("the round did %+v with %v", result, a.line.all())
+	}
+	a.line.calm()
+	check(a.Disconnect())(t)
+	check(a.Connect(t.Context(), second.pairingCode(), "laptop"))(t)
+	if result := a.sync(); result.FilesSent != 5 || len(a.leftAlone) != 0 {
+		t.Errorf("the sync with the second server did %+v, and the device remembers %v", result, a.leftAlone)
+	}
+}
+
+// The content is read in a goroutine of its own, where nobody else could catch a panic.
+func TestAPanicWhileAFileIsRead(t *testing.T) {
+	s := newSite(t)
+	a := s.device("laptop")
+	attachIn(t, a.book, "bark.txt", "Brown")
+	file := check(a.book.SharedFile(t.Context(), notes.Owner(), hashOf("Brown")))(t)
+	server := &remote{client: a.client, address: s.server.URL(), token: check(a.Connection())(t).token, silence: usualSilence}
+	readErr, err := server.sendFile(t.Context(), file, func(content io.Writer) error {
+		io.WriteString(content, "Br")
+		panic("a part of the note Tree")
+	})
+	var found *fault
+	if !errors.As(readErr, &found) || !errors.Is(readErr, errFault) || err == nil {
+		t.Fatalf("got %v and %v", readErr, err)
+	}
+	if found.cause != "string" || !strings.Contains(found.stack, "TestAPanicWhileAFileIsRead") {
+		t.Errorf("the log would not tell where it was: %+v", found)
+	}
+	requireNothingPrivate(t, errors.Join(readErr, err), "Tree", hashOf("Brown"))
+}
+
+// A note can get a file while a round is already sending files. The next round must send it: this one did not list it.
+func TestAFileThatIsAttachedWhileFilesAreSent(t *testing.T) {
+	s := newSite(t)
+	a := s.device("laptop")
+	createIn(t, a.book, "Leaf", attachIn(t, a.book, "leaf.txt", "Green"))
+	isAttached := false
+	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
+		if request.URL.Path == "/api/v1/sync/files/missing" && !isAttached {
+			isAttached = true
+			// Its hash comes before the one of the first file. Otherwise the same round could still list it.
+			createIn(t, a.book, "Bark", attachIn(t, a.book, "bark.txt", "Brown"))
+		}
+		return nil, nil
+	}, nil)
+	for round := range 2 {
+		if result := check(a.Round(t.Context()))(t); result.FilesSent != 1 || result.NotesSent != 2*(1-round) {
+			t.Errorf("round %d did %+v", round, result)
+		}
+	}
+	if got := contentIn(t, s.notes, hashOf("Brown")); got != "Brown" {
+		t.Errorf("the server has %q", got)
+	}
+	a.requireQuiet()
 }
