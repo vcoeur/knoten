@@ -187,7 +187,7 @@ knoten sync
 knoten sync status
 ```
 
-`sync` exchanges everything now. `sync status` only shows how things are: what waits to be sent, and the problems of the last try.
+`sync` exchanges everything now. `sync status` only shows how things are: what waits to be sent, and the problems of the last try. The settings of the web pages show it too, under "Sync with a server".
 
 **Hiding a note works on the device at once, and on the server only after the next sync.** Until then, an agent that uses the server can still read it. `knoten sync status` says so. If it is urgent, hide the note on the server itself, or run `knoten sync`.
 
@@ -195,13 +195,13 @@ knoten sync status
 
 If a note was changed on two devices, knoten puts both changes together. Only when both changed the same place, it cannot know what is right. Then the version of the server stays, and that of the device becomes a note of its own, such as "Oak (conflict, 2026-12-30, laptop)". Nothing is lost.
 
-`knoten sync` tells you when this has happened. This finds such notes, also when knoten synced by itself:
+**The web pages then show a link "Conflicts"**. Its pages show what differs between the two versions, and you choose what to keep. `knoten sync` also tells you when this has happened. In the terminal, this finds such notes:
 
 ```bash
 knoten search conflict
 ```
 
-Read both, put what you want to keep into the first note, and delete the other one.
+There, read both, put what you want to keep into the first note, and delete the other one.
 
 ### Stopping, and a lost device
 
