@@ -226,6 +226,7 @@ func (s *Server) Run(ctx context.Context) error {
 		cancelRequests()
 		server.Close()
 	}
+	s.listener.Close() // Shutdown does not know it if Serve has not begun yet.
 	s.close()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("the server failed: %w", err)

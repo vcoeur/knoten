@@ -145,7 +145,7 @@ func (d *Device) Connect(ctx context.Context, code access.PairingCode, name stri
 		return Connection{}, fmt.Errorf("%w: it has no token for the device", ErrBadAnswer)
 	}
 	if paired.ServerID == identity {
-		return Connection{}, fmt.Errorf("%w. Remove the device that was just made on the server", ErrSameDatabase)
+		return Connection{}, ErrSameDatabase
 	}
 	// What an earlier server confirmed says nothing about this one.
 	if err := d.notes.CompareAll(ctx, notes.Owner()); err != nil {

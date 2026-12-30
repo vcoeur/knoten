@@ -1215,7 +1215,11 @@ A device keeps its own copy of all notes. [The README](README.md#sync) tells how
 6. `sync/push` for everything else that the device has changed or merged.
 7. `sync/files/missing` for the files that the device lacks, then `GET sync/files` for each that the server has.
 
-**So a note comes to the server after its files, and to a device before them.** Only a change that hides a note comes before its files. A file that cannot be sent or fetched stops no note, and nothing else.
+**So a note comes to the server after its files, and to a device before them.** Only a change that hides a note comes before its files, and a note whose files do not all fit in one round.
+
+**In steps 5 and 7, a device begins no other file after 30 seconds each**, and goes on with the next step. If files are left, another round follows at once, for as long as new files come across. If none does for five rounds, the device takes its usual pause. So a change waits for about a minute at most, or until a file that has begun is through.
+
+A file that cannot be sent or fetched stops no note, and nothing else. The device tries that file again later, after longer and longer pauses, and goes on with the notes and the other files as usual. It does the same with a file that the server takes and then calls missing again, and with one that `sync/files/missing` does not name and that then gets `content_missing` or `not_found`: otherwise a server that is wrong about its files would keep the device busy for ever.
 
 **A device never relies on the server having a file**, because a restored server can have lost it, and a clean-up can remove a file that no note there uses yet. So it asks about the files of all its notes when it starts, when it compares everything, and once a day. In between, it asks about the notes that still wait to be sent, and about those that changed after the **start** of the last round in which every file arrived. That is the newest change on the device at the moment when it began to list the files, not when the last one had arrived: a note that hides something can be created meanwhile, and the next round sends it before its files.
 

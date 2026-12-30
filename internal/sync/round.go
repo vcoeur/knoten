@@ -18,16 +18,28 @@ type Result struct {
 	// How many notes and files went to the server and came from it. A note that was merged here counts in both.
 	NotesSent, NotesReceived, FilesSent, FilesReceived int
 	// Waiting are the notes and files that this round could not bring across, and MoreWaiting counts those that the list leaves out.
+	// Files that only wait for the next round at once are in neither.
 	Waiting     []Waiting
 	MoreWaiting int
+	// NeedOwner counts those that need the owner, also among those that the list leaves out.
+	NeedOwner int
 	// ComparedAll means that the server did not know what this device had read, as after a restore from a backup. The device has
 	// forgotten what the server has, and the next round compares every note.
 	ComparedAll bool
-	// Again means that another round should follow at once.
+	// Again means that another round should follow at once: everything must be compared, notes changed all the time, or the round had no
+	// time for all files.
 	Again bool
 	// RetryAfter is how long to wait before the next round, because trying earlier would not help: the server is full, busy or out of
-	// reach. It grows with each such round in a row. It is zero if the usual pause is enough.
+	// reach. It grows with each such round in a row. It is zero if the usual pause is enough, also if only files wait: each of them has
+	// a pause of its own, which the device remembers.
 	RetryAfter time.Duration
+
+	// filesLeft means that the time for files was over before the last one.
+	filesLeft bool
+	// newFiles counts the files that came across, and leaves out those that the server had taken before.
+	newFiles int
+	// fault is a panic while a file was read, or nil. Only Follow has a log for it.
+	fault *fault
 }
 
 // Waiting is a note or a file that a round could not bring across.
@@ -62,10 +74,13 @@ func (e *DatabaseError) Unwrap() error { return e.cause }
 const (
 	// mostListed is how many notes and files a result or a status names.
 	mostListed = 100
-	// mostRounds is how many rounds Sync runs before it leaves the rest to a later call.
+	// mostRounds is how many rounds Sync runs before it leaves the rest to a later call. Those that bring files forward do not count.
 	mostRounds = 5
 	// firstPause is how long to wait after the first round that has to be tried later. It doubles each time, up to longestPause.
 	firstPause = time.Minute
+	// troublesOffline is how many rounds in a row count at most after one without an answer: enough for the longest pause of such
+	// rounds. The first other error after a long time without a network then does not cost an hour.
+	troublesOffline = 3
 )
 
 // round is one round of a device: the state that ends with it.
@@ -81,28 +96,42 @@ type round struct {
 	isPulled bool
 	// isOutdated tells that the last pass left a note that must be pulled and sent again.
 	isOutdated bool
-	// later is set if something must wait for longer than the usual pause.
+	// later is set if something must wait for longer than the usual pause. Trouble with one file never sets it.
 	later bool
+	// isListed has the notes that are in the result as waiting, because a round can meet one several times.
+	isListed map[Waiting]bool
 }
 
 // Sync runs rounds until nothing is left that another round at once can do, and adds up what they did. A program that runs for long
 // calls it now and then, and waits for at least RetryAfter in between.
 func (d *Device) Sync(ctx context.Context) (Result, error) {
 	var total Result
-	for range mostRounds {
+	for counted := 0; counted < mostRounds; {
 		result, err := d.Round(ctx)
 		total.NotesSent += result.NotesSent
 		total.NotesReceived += result.NotesReceived
 		total.FilesSent += result.FilesSent
 		total.FilesReceived += result.FilesReceived
+		total.newFiles += result.newFiles
 		total.ComparedAll = total.ComparedAll || result.ComparedAll
-		total.Waiting, total.MoreWaiting, total.Again, total.RetryAfter = result.Waiting, result.MoreWaiting, result.Again, result.RetryAfter
+		total.Waiting, total.MoreWaiting, total.NeedOwner = result.Waiting, result.MoreWaiting, result.NeedOwner
+		total.Again, total.RetryAfter, total.filesLeft = result.Again, result.RetryAfter, result.filesLeft
+		if result.fault != nil {
+			total.fault = result.fault
+		}
 		if err != nil || !result.Again {
 			return total, err
+		}
+		if !result.bringsFilesForward() {
+			counted++
 		}
 	}
 	return total, nil
 }
+
+// bringsFilesForward tells whether files are left and new ones have moved, so that going on at once is worth it. A server that lacks
+// the same files again and again does not count, because the work would have no end.
+func (r Result) bringsFilesForward() bool { return r.filesLeft && r.newFiles > 0 }
 
 // Round runs one round of sync with the server: it sends what changed here, takes over what changed there, and exchanges the files.
 // It can be stopped through ctx at any moment, and a later round goes on from there. A second round on the same database, in this
@@ -126,12 +155,17 @@ func (d *Device) Round(ctx context.Context) (Result, error) {
 		d.forgetServer()
 		d.remembered = current
 	}
-	for key, until := range d.leftAlone {
-		if !d.now().Before(until) {
+	for key, left := range d.leftAlone { // Kept for a day after its pause, so that the next failure of the same file gets a longer one.
+		if d.now().Sub(left.until) >= refusalLasts {
 			delete(d.leftAlone, key)
 		}
 	}
-	r := &round{Device: d, ctx: ctx, connection: connection, refusals: map[string]int{},
+	for contentHash, when := range d.taken {
+		if d.now().Sub(when) >= refusalLasts {
+			delete(d.taken, contentHash)
+		}
+	}
+	r := &round{Device: d, ctx: ctx, connection: connection, refusals: map[string]int{}, isListed: map[Waiting]bool{},
 		server: &remote{client: d.client, address: connection.Address, token: connection.token, silence: d.silence}}
 	return r.finish(r.run())
 }
@@ -139,6 +173,7 @@ func (d *Device) Round(ctx context.Context) (Result, error) {
 // finish decides what follows from the way in which the round ended.
 func (r *round) finish(err error) (Result, error) {
 	if r.ctx.Err() != nil {
+		r.result.Again = false
 		return r.result, r.ctx.Err()
 	}
 	if errors.Is(err, notes.ErrUnknownPosition) || errors.Is(err, notes.ErrMissingParent) {
@@ -148,6 +183,7 @@ func (r *round) finish(err error) (Result, error) {
 		// What was refused says nothing about the server as it is now.
 		r.filesSentUntil = 0
 		clear(r.leftAlone)
+		clear(r.taken)
 		r.result.ComparedAll = true
 		// A server that works needs this once. One that asks for it again and again shall not keep the device busy, and the caller
 		// learns why nothing arrives.
@@ -163,14 +199,30 @@ func (r *round) finish(err error) (Result, error) {
 		r.troubles = 0
 		return r.result, nil
 	}
+	if (err == nil || isKind(err, exchange.KindDiskFull)) && r.result.bringsFilesForward() {
+		return r.result, nil // A note that must be tried later keeps no file waiting. The last of these rounds tells of it.
+	}
 	r.troubles++
 	r.result.Again = false
-	r.result.RetryAfter = min(firstPause<<min(r.troubles-1, 10), longestPause)
-	var refused *ServerError
-	if errors.As(err, &refused) {
-		r.result.RetryAfter = max(r.result.RetryAfter, refused.RetryAfter)
+	longest := longestPause
+	if errors.Is(err, ErrUnreachable) {
+		longest = longestUnreachable
+	}
+	r.result.RetryAfter = pauseAfter(r.troubles, longest, err)
+	if errors.Is(err, ErrUnreachable) {
+		r.troubles = min(r.troubles, troublesOffline)
 	}
 	return r.result, err
+}
+
+// pauseAfter is how long to wait after some failures in a row, the last one with err: longer each time, or as long as the server asks.
+func pauseAfter(failures int, longest time.Duration, err error) time.Duration {
+	pause := min(firstPause<<min(failures-1, 10), longest)
+	var refused *ServerError
+	if errors.As(err, &refused) {
+		pause = max(pause, refused.RetryAfter)
+	}
+	return pause
 }
 
 // local is for an error of the database of this device that ends the round.
@@ -308,6 +360,16 @@ func (r *round) takeChanges() error {
 
 // wait adds a note or a file to those that the round leaves behind.
 func (r *round) wait(waiting Waiting) {
+	if waiting.NoteID != "" {
+		note := Waiting{NoteID: waiting.NoteID, ToServer: waiting.ToServer}
+		if r.isListed[note] {
+			return
+		}
+		r.isListed[note] = true
+	}
+	if waiting.NeedsOwner {
+		r.result.NeedOwner++
+	}
 	if len(r.result.Waiting) == mostListed {
 		r.result.MoreWaiting++
 		return
@@ -351,18 +413,20 @@ func pullKey(note notes.WantedNote) string {
 
 func sendKey(note notes.UnsentNote) string { return "send " + note.NoteID + " " + note.RevisionID }
 
-// isLeftAlone tells whether a note was refused for good not long ago, in the same version.
-func (r *round) isLeftAlone(key string) bool {
-	until, isKnown := r.leftAlone[key]
-	return isKnown && r.now().Before(until)
+// leaveAlone lists a note or a file as waiting, and lets no round try it before the end of a pause.
+func (r *round) leaveAlone(key string, waiting Waiting, pause time.Duration) {
+	r.leftAlone[key] = leftAlone{r.now().Add(pause), r.leftAlone[key].failures + 1, waiting}
+	r.wait(waiting)
 }
 
-// reasonOfRefusal is what the owner reads of a note that is left alone, also if another program has removed what was recorded of it.
-func reasonOfRefusal(problem string) string {
-	if problem == "" {
-		return "the note was refused less than a day ago"
+// skips tells whether a note or a file is still left alone, a note in the same version, and lists it as waiting then.
+func (r *round) skips(key string) bool {
+	left, isKnown := r.leftAlone[key]
+	if !isKnown || !r.now().Before(left.until) {
+		return false
 	}
-	return problem
+	r.wait(left.waiting)
+	return true
 }
 
 // pull takes over the notes that the server has in another version.
@@ -378,11 +442,9 @@ func (r *round) pull() error {
 		after = wanted[len(wanted)-1].Number
 		asked := make([]notes.WantedNote, 0, len(wanted))
 		for _, note := range wanted {
-			if r.isLeftAlone(pullKey(note)) {
-				r.wait(Waiting{NoteID: note.NoteID, Reason: reasonOfRefusal(note.Problem), NeedsOwner: true})
-				continue
+			if !r.skips(pullKey(note)) {
+				asked = append(asked, note)
 			}
-			asked = append(asked, note)
 		}
 		if err := r.pullAll(asked); err != nil {
 			return err
@@ -511,11 +573,12 @@ func (r *round) refusePull(note notes.WantedNote, problem error, newest notes.Po
 		return r.local(err)
 	}
 	waiting := Waiting{NoteID: note.NoteID, Kind: kindOf(problem), Reason: problem.Error()}
-	if !errors.Is(problem, notes.ErrWaitingFull) { // Only that one passes by itself.
-		waiting.NeedsOwner = true
-		r.leftAlone[pullKey(note)] = r.now().Add(refusalLasts)
+	if errors.Is(problem, notes.ErrWaitingFull) { // Only that one passes by itself.
+		r.wait(waiting)
+		return nil
 	}
-	r.wait(waiting)
+	waiting.NeedsOwner = true
+	r.leaveAlone(pullKey(note), waiting, refusalLasts)
 	return nil
 }
 
@@ -561,8 +624,12 @@ func (r *round) sendPage(unsent []notes.UnsentNote, hiding bool) error {
 		return r.sendTogether(sent)
 	}
 	for _, note := range unsent {
-		if r.isLeftAlone(sendKey(note)) {
-			r.wait(Waiting{NoteID: note.NoteID, ToServer: true, Reason: reasonOfRefusal(note.Problem), NeedsOwner: true})
+		if key := sendKey(note); r.skips(key) {
+			if note.Problem == "" { // It was removed when the server confirmed an earlier version, which was still on its way.
+				if err := r.notes.SetSendProblem(r.ctx, notes.Owner(), note.NoteID, errors.New(r.leftAlone[key].waiting.Reason)); err != nil {
+					return r.local(err)
+				}
+			}
 			continue
 		}
 		part, err := r.notes.RevisionsAfter(r.ctx, notes.Owner(), note.NoteID, []string{note.ConfirmedID}, "", notes.Position{}, r.partSize)
@@ -709,7 +776,8 @@ func (r *round) pushed(note notes.UnsentNote, head string, results map[string]ex
 		if err := r.notes.SetSendProblem(r.ctx, notes.Owner(), note.NoteID, forOwner{refused}); err != nil {
 			return r.local(err)
 		}
-		r.leftAlone[sendKey(note)] = r.now().Add(refusalLasts)
+		r.leaveAlone(sendKey(note), waiting, refusalLasts)
+		return nil
 	}
 	r.wait(waiting)
 	return nil

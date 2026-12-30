@@ -21,9 +21,13 @@ var ordinaryPieces = []string{
 	"http://x.org/a#b", "http://x.org/?q=#b ", "www.example.org/?#c", "https://x.org:80/(a)#d.", "ftp://x.org",
 }
 
-// libraryIsWrong finds two things that the library does not read as CommonMark says: a backslash before a space can change
-// what comes much later, and an address in < > can hold another <.
-var libraryIsWrong = regexp.MustCompile(`\\ |[(:]\s*<[^>]*<`)
+// libraryIsWrong finds three things that the library does not read as CommonMark says: a backslash before a space can change
+// what comes much later, an address in < > can hold another <, and the library loses a line that starts with what could be the title
+// of the definition before it, if another definition follows on that line.
+var libraryIsWrong = regexp.MustCompile(`\\ |[(:]\s*<[^>]*<|` +
+	`\[[^\[\]]+\]:\s*(?:<[^>\n]*>|\S+)[ \t\r]*\n[ \t>]*` + // A definition, and the end of its line.
+	`(?:"(?:[^"\n]|\n[^"\n])*\n?"|'(?:[^'\n]|\n[^'\n])*\n?'|\((?:[^)\n]|\n[^)\n])*\n?\))[ \t]*` + // What could be its title.
+	`\[[^\[\]]+\]:\s*(?:<[^>\n]*>|\S+)[ \t\r]*(?:$|[\n"'(])`)
 
 // The reader of this package must agree with the library, which is slow but has all its rules, on ordinary notes.
 func TestMarkdownIsReadLikeTheLibrary(t *testing.T) {
