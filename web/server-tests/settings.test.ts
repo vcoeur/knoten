@@ -1,6 +1,6 @@
 import type { Page } from "playwright-core";
 import { expect, it } from "vitest";
-import { pairDevice, password, statusOfDevice } from "./knoten";
+import { pairDevice, password, startKnoten, statusOfDevice } from "./knoten";
 import { keptTexts, logIn, newVisitor, openSetting, refusal, refuse } from "./visitor";
 
 const here = openSetting();
@@ -8,6 +8,12 @@ const tokens = () => here.page.getByRole("region", { name: "Tokens for agents" }
 const logins = () => here.page.getByRole("region", { name: "Logins" });
 const devices = () => here.page.getByRole("region", { name: "Devices", exact: true });
 const pairingCode = () => devices().getByRole("alert").locator("code");
+/** What the page holds right after the browser has told it that it is left or shown again, before anything else can run. */
+const pageRightAfter = (event: "pagehide" | "pageshow") =>
+  here.page.evaluate((event) => {
+    window.dispatchEvent(new PageTransitionEvent(event, { persisted: true }));
+    return document.documentElement.outerHTML;
+  }, event);
 /** Pairs a device with a code from the command line, which works as well as one from the pages. */
 const pairWithNewCode = (name: string) =>
   pairDevice(here.knoten.url, JSON.parse(here.knoten.run(["device", "add", "--json"])).code, name);
@@ -268,10 +274,24 @@ it("does not log out after a cancel during the second count", async () => {
   expect(await keptTexts(page)).toHaveLength(1);
 });
 
-it("lists no device at first, pairs one with the code that it shows once, and removes it", async () => {
+it("says so when there is no device", async () => {
+  // On a server of its own: the other tests of this file leave their devices in the list.
+  const empty = await startKnoten({ isEncrypted: false });
+  try {
+    const visitor = await newVisitor(here.browser, empty.url);
+    await logIn(visitor.page, "/settings");
+    const section = visitor.page.getByRole("region", { name: "Devices", exact: true });
+    await section.getByText("No devices").waitFor();
+    expect(await section.getByRole("listitem").count()).toBe(0);
+    await visitor.context.close();
+  } finally {
+    await empty.stop();
+  }
+});
+
+it("pairs a device with the code that it shows once, and removes it", async () => {
   const { page, knoten } = here;
   await logIn(page, "/settings");
-  await devices().getByText("No devices").waitFor();
   await devices().getByText("knoten connect is not in this version.").waitFor();
   await devices().getByRole("button", { name: "Add a device" }).click();
   const code = await pairingCode().innerText();
@@ -303,10 +323,54 @@ it("ends a pairing code when it makes another one", async () => {
   await add.click();
   const first = await pairingCode().innerText();
   await add.click();
-  await expect.poll(async () => (await pairingCode().allInnerTexts()).filter((code) => code !== first)).toHaveLength(1);
+  const second = pairingCode().filter({ hasNotText: first });
+  await second.waitFor();
   expect(await page.content()).not.toContain(first);
   await expect(pairDevice(knoten.url, first, "tablet")).rejects.toThrow("401");
-  expect((await pairDevice(knoten.url, await pairingCode().innerText(), "tablet")).id).not.toBe("");
+  expect((await pairDevice(knoten.url, await second.innerText(), "tablet")).id).not.toBe("");
+});
+
+it("shows no pairing code while it asks for another one, nor when none comes", async () => {
+  const { page } = here;
+  await logIn(page, "/settings");
+  const add = devices().getByRole("button", { name: "Add a device" });
+  await add.click();
+  const first = await pairingCode().innerText();
+  let tellAsked = () => {};
+  let answer = () => {};
+  const isAsked = new Promise<void>((resolve) => {
+    tellAsked = resolve;
+  });
+  const mayAnswer = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/v1/devices/code", async (route) => {
+    tellAsked();
+    await mayAnswer;
+    await route.fulfill({ status: 500, json: { error: "system", message: "refused by the test" } });
+  });
+  await add.click();
+  // The request is on its way: a real server ends the first code now, whatever becomes of the answer.
+  await isAsked;
+  expect(await add.isDisabled()).toBe(true);
+  expect(await pairingCode().count()).toBe(0);
+  expect(await page.content()).not.toContain(first);
+  answer();
+  await devices().getByRole("alert").getByText(refusal).waitFor();
+  expect(await pairingCode().count()).toBe(0);
+  expect(await page.content()).not.toContain(first);
+});
+
+it("takes a pairing code off the page when its 10 minutes are over", async () => {
+  const { page } = here;
+  await logIn(page, "/settings");
+  await page.clock.install();
+  await devices().getByRole("button", { name: "Add a device" }).click();
+  await pairingCode().waitFor();
+  await page.clock.fastForward("09:00");
+  expect(await pairingCode().count()).toBe(1);
+  await page.clock.fastForward("01:01");
+  await pairingCode().waitFor({ state: "detached" });
 });
 
 it("leaves no trace of a pairing code outside the page, and drops it when the page is left", async () => {
@@ -328,10 +392,11 @@ it("leaves no trace of a pairing code outside the page, and drops it when the pa
   expect(await page.content()).not.toContain(first);
   await add.click();
   const second = await pairingCode().innerText();
-  // A browser tells a page so when it leaves it, also when it keeps the page to show it again.
-  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
-  await expect.poll(() => pairingCode().count()).toBe(0);
-  expect(await page.content()).not.toContain(second);
+  // A browser tells a page so when it leaves it, also when it keeps the page to show it again. It can put the page aside right then.
+  expect(await pageRightAfter("pagehide")).not.toContain(second);
+  await add.click();
+  const third = await pairingCode().innerText();
+  expect(await pageRightAfter("pageshow")).not.toContain(third);
 });
 
 it("says so when the server refuses to add or remove a device", async () => {
@@ -382,8 +447,10 @@ it("keeps the focus near after a device is added or removed", async () => {
   await logIn(page, "/settings");
   const focused = () => page.evaluate(() => document.activeElement?.ariaLabel ?? document.activeElement?.textContent);
   await devices().getByRole("button", { name: "Add a device" }).press("Enter");
-  await pairingCode().waitFor();
-  await expect.poll(focused).toBe("Add a device");
+  const first = await pairingCode().innerText();
+  // The button is disabled while the request waits: a key tells whether it has the focus back and takes it.
+  await page.keyboard.press("Enter");
+  await pairingCode().filter({ hasNotText: first }).waitFor();
   await devices().getByRole("button", { name: "Close" }).press("Enter");
   await expect.poll(focused).toBe("Add a device");
   await devices().getByRole("button", { name: "Remove focused" }).press("Enter");

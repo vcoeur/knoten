@@ -1,8 +1,12 @@
 import type { Locator } from "playwright-core";
 import { expect, it } from "vitest";
+import { pairDevice } from "./knoten";
 import { logIn, openSetting } from "./visitor";
 
 const here = openSetting();
+const pair = (name: string) =>
+  pairDevice(here.knoten.url, JSON.parse(here.knoten.run(["device", "add", "--json"])).code, name);
+const devices = () => here.page.getByRole("region", { name: "Devices", exact: true }).getByRole("listitem");
 
 function askAs(token: string) {
   return async (method: string, path: string, body?: object) => {
@@ -36,6 +40,17 @@ const runsForwards = (place: Locator, words: string) =>
     }
     throw new Error(`"${words}" is not there`);
   }, words);
+
+/** How a text looks beside what stands around it. */
+const lookOf = (text: Locator) =>
+  text.evaluate((element) => {
+    const [own, around] = [element, element.parentElement as Element].map((place) => getComputedStyle(place));
+    return {
+      isMarked: own.backgroundColor !== around.backgroundColor && own.fontWeight !== around.fontWeight,
+      overflow: own.overflow,
+      height: element.getBoundingClientRect().height,
+    };
+  });
 
 it("does not let a name turn the words around it", async () => {
   const { page, knoten } = here;
@@ -73,6 +88,8 @@ it("runs nothing from a name on any screen, and no page is wider than the window
   await ask("POST", "/api/v1/inbox", { text: `${bad} ${"M".repeat(500)}` });
   const trashed = await ask("POST", "/api/v1/notes", { title: `Trashed ${long}`.slice(0, 900) });
   await ask("DELETE", `/api/v1/notes/${trashed.id}`);
+  await pair(bad.slice(0, 60));
+  await pair("W".repeat(60));
 
   const wide: string[] = [];
   const look = async (name: string, shown: Locator) => {
@@ -84,6 +101,7 @@ it("runs nothing from a name on any screen, and no page is wider than the window
   await page.setViewportSize({ width: 390, height: 800 });
   await logIn(page, "/settings");
   await look("settings", page.getByRole("region", { name: "Tokens for agents" }).getByRole("listitem"));
+  await look("settings, devices", devices().filter({ hasText: "<img" }));
   await page.goto(`/notes/${note.id}/history`);
   const versions = page.getByRole("navigation", { name: "History" }).getByRole("link");
   await versions.first().click();
@@ -133,18 +151,29 @@ it("shows a name in a style of its own, inside its box, and never as nothing", a
     const message = page.getByRole("status").first();
     await message.getByText(/is restored\. Open$/).waitFor();
     await expect.poll(() => message.locator("bdi").textContent()).toBe(shown);
-    const styles = await message.locator("bdi").evaluate((element) => {
-      const [own, around] = [element, element.parentElement as Element].map((place) => getComputedStyle(place));
-      return {
-        isMarked: own.backgroundColor !== around.backgroundColor && own.fontWeight !== around.fontWeight,
-        overflow: own.overflow,
-        height: element.getBoundingClientRect().height,
-      };
-    });
+    const styles = await lookOf(message.locator("bdi"));
     expect(styles).toMatchObject({ isMarked: true, overflow: "hidden" });
     expect(styles.height).toBeLessThan(60);
     knoten.run(["delete", ids[name]]);
   }
+});
+
+it("shows the name of a device in a box of its own, so that it cannot pass for the state of its entry", async () => {
+  const { page, knoten } = here;
+  const fake = "old-phone Removed on 3 Dec 2026, 10:02";
+  const pretending = await pair(fake);
+  const removed = await pair("tablet");
+  knoten.run(["device", "remove", removed.id]);
+  await logIn(page, "/settings");
+  const entry = devices().filter({ hasText: pretending.id });
+  expect(await entry.locator("bdi").textContent()).toBe(fake);
+  expect(await lookOf(entry.locator("bdi"))).toMatchObject({ isMarked: true, overflow: "hidden" });
+  await entry.getByRole("button", { name: `Remove ${fake}` }).waitFor();
+  // The real state of an entry stands outside of any such box.
+  const state = devices()
+    .filter({ hasText: removed.id })
+    .getByText(/^Removed on /);
+  expect(await lookOf(state)).toMatchObject({ isMarked: false });
 });
 
 it("does not let a name leave its element, nor turn the title of the window", async () => {
