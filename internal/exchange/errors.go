@@ -24,7 +24,6 @@ const (
 	KindForbidden        = "forbidden"
 	KindNotFound         = "not_found"
 	KindConfirmation     = "confirmation_needed"
-	KindUnavailable      = "unavailable"
 	KindKey              = "key"
 	KindFile             = "file"
 	KindExists           = "exists"
@@ -86,7 +85,6 @@ var ErrorKinds = []ErrorKind{
 			notes.ErrIncomplete, notes.ErrNothingToCapture, access.ErrBadPassword, access.ErrBadToken, access.ErrBadDeviceName, access.ErrBadPairingCode, access.ErrBadAddress}},
 	{KindForbidden, 1, http.StatusForbidden, "this agent may not do that", []error{notes.ErrForbidden, notes.ErrNoViewer}},
 	{KindConfirmation, 1, http.StatusBadRequest, "the command must be confirmed, for example with --yes", nil},
-	{KindUnavailable, 1, http.StatusNotFound, "a command of the Python version that this one does not have", nil},
 	{"restore_interrupted", 2, http.StatusServiceUnavailable, "a restore was stopped halfway: the message says how to go on", []error{store.ErrRestoreInterrupted}},
 	{"no_database", 1, http.StatusServiceUnavailable, "there is no database at this place: `knoten init` creates one", []error{store.ErrMissing}},
 	{KindKey, 1, http.StatusServiceUnavailable, "the encryption key is missing, wrong or badly protected",
@@ -101,7 +99,7 @@ var ErrorKinds = []ErrorKind{
 	{"damaged", 2, http.StatusInternalServerError, "the database or an attachment is damaged", []error{store.ErrDamaged}},
 	{KindStopped, 2, http.StatusServiceUnavailable, "the command was stopped before its end", []error{context.Canceled}},
 	{KindFile, 1, http.StatusInternalServerError, "a file or a folder cannot be read or written",
-		[]error{fs.ErrNotExist, fs.ErrPermission, store.ErrNotPythonIndex, store.ErrPythonIndexVersion}},
+		[]error{fs.ErrNotExist, fs.ErrPermission}},
 	{KindSystem, 2, http.StatusInternalServerError, "anything else", nil},
 }
 

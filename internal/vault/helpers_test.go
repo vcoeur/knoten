@@ -172,6 +172,9 @@ func requireSameNotes(t testing.TB, got, want map[string]notes.Note) {
 	}
 }
 
+// testID returns the id of an invented note.
+func testID(number string) string { return "0199aaaa-0000-4000-8000-0000000000" + number }
+
 func hasFinding(findings []Finding, file, kind string) bool {
 	return slices.ContainsFunc(findings, func(found Finding) bool { return found.File == file && found.Kind == kind })
 }

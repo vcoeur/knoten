@@ -47,10 +47,6 @@ Creating, backing up and restoring first build a hidden `.knoten-unfinished-*` f
 
 Deleting content does not make the file smaller by itself: the space is kept for later content. `knoten compact` gives it back to the disk, while other programs keep working.
 
-### The index of the Python version
-
-`ReadPythonIndex` reads what only the index knows of the notes, such as ids, dates, exact titles and properties, from `index.sqlite`, the index that the Python version keeps of its Markdown files. It works on a private copy, so nothing changes or appears beside that file, even if the last changes are still in its write-ahead log. It knows versions 7 to 13 of the index, and refuses other files, and an index that changes while it is copied.
-
 ### Encryption key
 
 A key is 32 random bytes, written as 64 hexadecimal digits. It comes from an ordinary file that only its owner can read (`chmod 600`), or from the environment variable `KNOTEN_KEY`. A backup uses the key of its database. On Windows, knoten does not check who can read the key file or `<name>.connection`: they have the rights of their folder, so keep them in your own user folder.

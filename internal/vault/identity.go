@@ -27,11 +27,9 @@ func (i *importer) identify() error {
 		return cmp.Or(cmp.Compare(strings.Count(a.path, "/"), strings.Count(b.path, "/")), strings.Compare(a.path, b.path))
 	})
 	for _, file := range i.files {
-		i.chooseKind(file)
+		file.note.Content.Kind = cmp.Or(file.note.Content.Kind, notes.KindNote)
 		i.chooseDates(file)
-		if err := i.chooseID(file); err != nil {
-			return fmt.Errorf("%s: %w", file.path, err)
-		}
+		i.chooseID(file)
 		i.ids[file.note.ID] = true
 	}
 	for _, file := range i.files {
@@ -48,54 +46,7 @@ func (i *importer) identify() error {
 			}
 		}
 	}
-	for _, file := range i.files { // When all titles are known.
-		if err := i.keepOldName(file); err != nil {
-			return fmt.Errorf("%s: %w", file.path, err)
-		}
-	}
 	return nil
-}
-
-// keepOldName reports a file that someone moved, and makes its old name an alias if no other note has it.
-func (i *importer) keepOldName(file *sourceFile) error {
-	if !file.isMoved() {
-		return nil
-	}
-	message := fmt.Sprintf("this is the note %q, which the index has at %s: its id and its permission come from there", file.known.FileName, file.known.Path)
-	key := foldTitle(file.oldName)
-	if file.oldName != "" && key != foldTitle(file.note.Content.Title) {
-		holder, err := i.notebook.Resolve(i.ctx, notes.Owner(), file.oldName)
-		isTaken := err == nil && holder.ID != file.storedID() || i.titles[key] != nil || i.aliases[key] != nil && i.aliases[key] != file
-		switch {
-		case isRefusal(err):
-			message += ". Its old name cannot be an alias: " + err.Error()
-		case err != nil && !errors.Is(err, notes.ErrNotFound):
-			return err
-		case isTaken:
-			message += ". Another note has its old name, so links with that name do not lead here"
-		default:
-			message += ". Its old name is an alias now, so links with that name lead here"
-			if i.aliases[key] != file {
-				file.note.Content.Aliases = append(file.note.Content.Aliases, strings.TrimSpace(file.oldName))
-			}
-			if !file.note.inTrash {
-				i.aliases[key] = file
-			}
-		}
-	}
-	i.change(file, FindingIndexDiffers, message)
-	return nil
-}
-
-func (i *importer) chooseKind(file *sourceFile) {
-	if file.note.Content.Kind != "" {
-		return
-	}
-	file.note.Content.Kind = notes.KindNote
-	if i.report.PythonVault && !file.isExact {
-		family, _ := parsePythonName(file.name)
-		file.note.Content.Kind = kindOfFamily[family]
-	}
 }
 
 // clockDifference is how far the clock of another computer can be ahead. internal/notes accepts 5 minutes.
@@ -103,7 +54,6 @@ const clockDifference = 4 * time.Minute
 
 func (i *importer) chooseDates(file *sourceFile) {
 	note := &file.note
-	i.useIndexDates(file)
 	note.hasDates = !note.Created.IsZero() && !note.Updated.IsZero()
 	if note.Updated.IsZero() {
 		note.Updated = file.modified
@@ -120,20 +70,7 @@ func (i *importer) chooseDates(file *sourceFile) {
 		i.change(file, FindingDate, "it was changed before it was created: "+note.Created.Format(time.RFC3339)+" became "+note.Updated.Format(time.RFC3339))
 		note.Created = note.Updated
 	}
-	if note.inTrash {
-		i.chooseDeletionDate(file, now)
-	}
-}
-
-// chooseDeletionDate uses the date of the import if the deletion has no date that can be true.
-func (i *importer) chooseDeletionDate(file *sourceFile, now time.Time) {
-	note := &file.note
-	note.hasDeletionDate = !note.Deleted.IsZero()
-	if note.hasDeletionDate && (note.Deleted.Before(note.Updated) || note.Deleted.After(now.Add(clockDifference))) {
-		i.change(file, FindingDate, "it cannot have been deleted on "+note.Deleted.Format(time.RFC3339)+", which became now")
-		note.hasDeletionDate = false
-	}
-	if !note.hasDeletionDate {
+	if note.inTrash { // No file tells when its note was deleted.
 		note.Deleted = now
 		if now.Before(note.Updated) {
 			note.Deleted = note.Updated
@@ -141,38 +78,15 @@ func (i *importer) chooseDeletionDate(file *sourceFile, now time.Time) {
 	}
 }
 
-func (i *importer) chooseID(file *sourceFile) error {
-	hasID := file.hasOwnID
-	fromPath := derivedID(cmp.Or(file.idSeed, i.place), file.path)
-	if !hasID && file.known != nil && file.known.ID != "" {
-		// This is not an id of its own: an import without the index may have added the note under another id.
-		file.note.ID, hasID = file.known.ID, true
-		if err := i.findImportedWithoutIndex(file, fromPath); err != nil {
-			return err
-		}
-	}
-	if hasID {
+func (i *importer) chooseID(file *sourceFile) {
+	if file.hasOwnID {
 		if uuid.MatchString(file.note.ID) && !i.ids[file.note.ID] {
-			return nil
+			return
 		}
 		i.change(file, FindingID, fmt.Sprintf("its id %q is not a UUID in lowercase, or another file has it, so it gets a new one", file.note.ID))
 		file.hasOwnID = false
 	}
-	file.note.ID = fromPath
-	return nil
-}
-
-// findImportedWithoutIndex tells if an earlier import, which had no index, added the note under an id made from its path.
-func (i *importer) findImportedWithoutIndex(file *sourceFile, fromPath string) error {
-	underItsID, err := i.stored(file.note.ID)
-	if err != nil || underItsID != nil {
-		return err
-	}
-	earlier, err := i.stored(fromPath)
-	if err == nil && earlier != nil {
-		file.presentID, i.ids[fromPath] = fromPath, true
-	}
-	return err
+	file.note.ID = derivedID(i.place, file.path)
 }
 
 // derivedID always gives the same id to the same file, so that a second import finds the note again.

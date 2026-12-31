@@ -33,10 +33,11 @@ describe("a frame that was taken over", () => {
 
   /** Real files, which the browser would show if the page did not refuse them. */
   const refused: Record<string, string> = {
-    "a real PNG with too many points": onJob(`
+    // Making it can take seconds, so it is there before the frame says that it is ready. An answer must come within 3 seconds.
+    "a real PNG with too many points": `
       const canvas = new OffscreenCanvas(5000, 4000);
       canvas.getContext("2d").fillRect(0, 0, 9, 9);
-      canvas.convertToBlob().then((picture) => answer(number, { picture }));`),
+      canvas.convertToBlob().then((picture) => { ${onJob("answer(number, { picture });")} });`,
     "a real SVG": onJob(
       `answer(number, { picture: new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'], { type: "image/svg+xml" }) });`,
     ),

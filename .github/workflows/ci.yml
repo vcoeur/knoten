@@ -18,8 +18,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The Python version, which is still the released one.
-
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -28,57 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0   # hatch-vcs needs full history + tags to derive the version
           persist-credentials: false
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.12"
-      - name: Ruff check
-        run: uv run --locked ruff check .
-      - name: Ruff format check
-        run: uv run --locked ruff format --check .
-
-  test:
-    name: Tests (py${{ matrix.python-version }})
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        python-version: ["3.12", "3.13"]
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0   # hatch-vcs needs full history + tags to derive the version
-          persist-credentials: false
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Run test suite
-        run: uv run --locked pytest -q
-      - name: MCP extra smoke
-        # The `mcp` extra is opt-in and otherwise never installed by any test run;
-        # assert the FastMCP facade at least wires up.
-        run: uv run --locked --extra mcp knoten mcp serve --help
-
-  smoke:
-    name: Clean-install smoke
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-      - name: Clean-install smoke
-        run: bash scripts/smoke-install.sh
-
-  # The Go version.
+          enable-cache: false
+      - run: make lint
 
   go:
     name: Go tests

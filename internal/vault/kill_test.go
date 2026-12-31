@@ -164,9 +164,7 @@ func TestAKilledImportCanBeRunAgain(t *testing.T) {
 	export(t, source, folder, ExportOptions{})
 	// A deleted note must never be live, not even after a kill.
 	for number := range 60 {
-		id := derivedID("test", fmt.Sprint(number))
-		writeFiles(t, folder, map[string]string{fmt.Sprintf(".trash/note/! Deleted.%s.md", id): "---\nkind: permanent\nfamily: permanent\ntitle: Deleted\n" +
-			"created: \"2026-01-01T00:00:00Z\"\nupdated: \"2026-01-01T00:00:00Z\"\n---\n\nText " + fmt.Sprint(number) + "\n"})
+		writeFiles(t, folder, map[string]string{fmt.Sprintf(".trash/%d/Deleted.md", number): fmt.Sprintf("Text %d\n", number)})
 	}
 	want := allNotes(t, source)
 

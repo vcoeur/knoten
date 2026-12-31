@@ -1,0 +1,7 @@
+# For the helper scripts in release/. The version of ruff is in the Makefile.
+target-version = "py312"
+line-length = 100
+
+[lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["SIM105", "SIM117"]

@@ -1,32 +1,22 @@
-# Secrets and local config
+# Private notes, a token and an index, which older versions kept in the folder of the source. A checkout can still have them.
 .env
 .env.local
-
-# Local vault mirror (rebuilt from the configured remote backend via `knoten sync`).
-# The vault subdirectory keeps its historical name — it's configurable via
-# KNOTEN_VAULT_DIR, but dev-mode defaults to `kasten/`.
 kasten/
 kasten.bak-*/
-
-# Runtime state (index, sync cursor, scratch)
 .knoten-state/
 .dev-state/
 
 # MkDocs build output (built in CI, deployed via GitHub Actions)
 site/
 
-# Python build artefacts
+# What Python and ruff leave behind for the scripts in release/
 __pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-build/
-dist/
+.ruff_cache/
 
 # The built web pages. The file .keep lets Go embed the folder without them.
-!/internal/web/dist/
 /internal/web/dist/*
 !/internal/web/dist/.keep
+/web/build/
 
 # The licenses of the libraries, as above
 /internal/licenses/notices/*
@@ -38,13 +28,6 @@ dist/
 *.exe
 *.test
 *.out
-
-# Test / coverage artefacts
-.pytest_cache/
-.coverage
-htmlcov/
-.ruff_cache/
-.mypy_cache/
 
 # Editor / OS
 .DS_Store

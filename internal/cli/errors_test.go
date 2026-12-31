@@ -60,7 +60,6 @@ func TestEveryKindOfError(t *testing.T) {
 	fails(h, "invalid", "create", "--batch", h.path("bad.json"))
 	fails(h.with(agentVariable+"=helper"), "forbidden", "purge", "Old", "--yes")
 	fails(h, "confirmation_needed", "purge", trashed)
-	fails(h, "unavailable", "mcp")
 	makeSyncErrors(h, func(kind string, arguments ...string) document { t.Helper(); return fails(h, kind, arguments...) })
 	fails(h, "exists", "init")
 	fails(h, "exists", "backup", h.path("notes.key"))
@@ -196,7 +195,7 @@ func TestMessagesHelp(t *testing.T) {
 		{"usage", "`knoten read`", []string{"show", "Tree", "--from", "R"}},
 		{"usage", "no command", []string{"help", "nosuch"}},
 		{"usage", "no command", []string{"help", "history", "nosuch"}},
-		{"unavailable", "knoten check", []string{"help", "verify"}},
+		{"usage", "`knoten unhide`", []string{"help", "show"}},
 		{"usage", "--limit must be a whole number, not \"x\"", []string{"list", "--limit", "x"}},
 		{"usage", "`knoten create -- ", []string{"create", "--yes"}},
 		{"usage", "`knoten read -- ", []string{"read", "- a list"}},
@@ -223,15 +222,6 @@ func TestMessagesHelp(t *testing.T) {
 	}
 	h.succeed("create", "--body", "dash", "--", "--yes")
 	h.succeed("read", "--", "--yes")
-}
-
-func TestLeftOutCommands(t *testing.T) {
-	h := newHome(t)
-	for name, reason := range leftOut {
-		if message := h.requireFailure("unavailable", name, "argument", "--flag").text("message"); !strings.Contains(message, reason) {
-			t.Errorf("%s: got %q", name, message)
-		}
-	}
 }
 
 func TestKeys(t *testing.T) {
@@ -282,47 +272,6 @@ func TestKeys(t *testing.T) {
 	plain.json("status").require("encrypted", "false")
 	plain.succeed("backup", "plain-copy.db")
 	plain.succeed("backup", "restore", "plain-copy.db", "--yes")
-}
-
-func TestAMissingDatabaseBesideThePythonVersion(t *testing.T) {
-	const hint = "knoten import"
-	for _, place := range []string{"index.sqlite", ".env"} {
-		h := newHome(t)
-		python := h.with("KNOTEN_CACHE_DIR="+h.path("work"), "KNOTEN_CONFIG_DIR="+h.path("work"))
-		if message := python.requireFailure("no_database", "list").text("message"); strings.Contains(message, hint) {
-			t.Errorf("nothing of the Python version is there: %s", message)
-		}
-		h.write("work/"+place, "")
-		if message := python.requireFailure("no_database", "list").text("message"); !strings.Contains(message, "knoten init") || !strings.Contains(message, hint) {
-			t.Errorf("%s: %s", place, message)
-		}
-		if message := python.requireFailure("no_database", "list", "--database", "other.db").text("message"); strings.Contains(message, hint) {
-			t.Errorf("another database was meant: %s", message)
-		}
-	}
-
-	h := newHome(t)
-	settings := "config/knoten"
-	switch runtime.GOOS {
-	case "windows":
-		settings = "data/knoten" // The local folder, not the one of the key.
-	case "darwin":
-		settings = "home/Library/Application Support/knoten"
-	}
-	if err := os.MkdirAll(h.path(settings), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	h.write(settings+"/.env", "")
-	if message := h.requireFailure("no_database", "list").text("message"); !strings.Contains(message, hint) {
-		t.Errorf("the settings are at their usual place: %s", message)
-	}
-	// A file in the current folder says nothing, also if the usual place is not known.
-	h = newHome(t)
-	h.write("work/.env", "")
-	homeless := h.with("HOME=", "USERPROFILE=", "APPDATA=", "LOCALAPPDATA=", "XDG_CONFIG_HOME=", "XDG_DATA_HOME=", "XDG_CACHE_HOME=")
-	if message := homeless.requireFailure("no_database", "list").text("message"); strings.Contains(message, hint) {
-		t.Errorf("nothing of the Python version is known: %s", message)
-	}
 }
 
 func TestInit(t *testing.T) {

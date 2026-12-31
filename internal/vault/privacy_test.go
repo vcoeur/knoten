@@ -2,137 +2,17 @@ package vault
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/vcoeur/knoten/internal/notes"
-	"github.com/vcoeur/knoten/internal/store"
 )
 
 // exportedFile is a file as `knoten export` writes it.
 func exportedFile(number, title, more, text string) string {
-	return "---\nknoten: 1\nid: " + indexID(number) + "\ntitle: \"" + title + "\"\nkind: note\n" + more + "---\n\n" + text
-}
-
-// A note that agents could not read must not become readable without a word, whatever happened to its file.
-func TestWhatAgentsCannotReadAfterAnImport(t *testing.T) {
-	const secret, secretFile = "secret\n", pythonHead + "secret\n"
-	private := withText(known("01", "note/! Private.md", "! Private"), secret)
-	private.Permissions = "NONE"
-	public := withText(known("02", "note/! Public.md", "! Public"), "open\n")
-	twin := withText(known("03", "note/! Twin.md", "! Twin"), secret)
-	twin.Permissions = "LIST"
-	sameText := withText(known("04", "note/! Same.md", "! Same"), secret)
-	inTrash := private
-	inTrash.Path, inTrash.IsDeleted, inTrash.Deleted = ".trash/note/! Private."+private.ID+".md", true, deletionDate
-	blank := withText(private, "\n")
-	withMark := withText(private, "\ufeff"+secretFile)
-	withEmptyLine, withEmptyLines := withText(private, "\nsecret\n"), withText(private, "\n\n\nsecret\n")
-	idLine := "---\nid: " + private.ID + "\n---\n"
-
-	for name, test := range map[string]struct {
-		files            map[string]string
-		index            []store.PythonNote
-		skipTrash        bool
-		hidden, readable string            // Titles, with commas.
-		findings         map[string]string // The kind that must be there for a file.
-		isIncomplete     bool
-	}{
-		"in its place": {files: map[string]string{"note/! Private.md": secretFile, "note/! Public.md": pythonHead + "open\n"}, index: []store.PythonNote{private, public},
-			hidden: "! Private", readable: "! Public", findings: map[string]string{"note/! Private.md": FindingHidden}},
-		"edited": {files: map[string]string{"note/! Private.md": pythonHead + "edited\n"}, index: []store.PythonNote{private},
-			hidden: "! Private", findings: map[string]string{"note/! Private.md": FindingPrivateNote}},
-		"moved": {files: map[string]string{"note/old/! Private.md": secretFile}, index: []store.PythonNote{private},
-			hidden: "! Private", findings: map[string]string{"note/old/! Private.md": FindingHidden}},
-		"moved over another note": {files: map[string]string{"note/! Public.md": secretFile}, index: []store.PythonNote{private, public},
-			hidden: "! Public", findings: map[string]string{"note/! Public.md": FindingHiddenToBeSafe}, isIncomplete: true},
-		"copied": {files: map[string]string{"note/! Private.md": secretFile, "note/! Copy.md": secretFile}, index: []store.PythonNote{private},
-			hidden: "! Private,! Copy", findings: map[string]string{"note/! Copy.md": FindingHiddenToBeSafe}},
-		"copied as plain text": {files: map[string]string{"note/! Private.md": secretFile, "Copy.md": "\ufeffsecret", "Copy 2.md": "---\na: 1\n---\r\nsecret\r\n"}, index: []store.PythonNote{private},
-			hidden: "! Private,Copy,Copy 2", findings: map[string]string{"Copy.md": FindingHiddenToBeSafe, "Copy 2.md": FindingHiddenToBeSafe}},
-		"copied over another note": {files: map[string]string{"note/! Private.md": secretFile, "note/! Public.md": secretFile}, index: []store.PythonNote{private, public},
-			hidden: "! Private,! Public", findings: map[string]string{"note/! Public.md": FindingHiddenToBeSafe}},
-		"exchanged with another note": {files: map[string]string{"note/! Private.md": pythonHead + "open\n", "note/! Public.md": secretFile}, index: []store.PythonNote{private, public},
-			hidden: "! Private,! Public", findings: map[string]string{"note/! Private.md": FindingHidden, "note/! Public.md": FindingHiddenToBeSafe}},
-		"exchanged and edited": {files: map[string]string{"note/! Private.md": pythonHead + "open\n", "note/! Public.md": pythonHead + "secret, edited\n"}, index: []store.PythonNote{private, public},
-			hidden: "! Private", readable: "! Public", findings: map[string]string{"note/! Private.md": FindingPrivateNote}},
-		"moved and edited": {files: map[string]string{"note/old/! Private.md": pythonHead + "secret, edited\n"}, index: []store.PythonNote{private},
-			readable: "! Private", findings: map[string]string{"note/! Private.md": FindingPrivateNote}, isIncomplete: true},
-		"deleted": {index: []store.PythonNote{private}, findings: map[string]string{"note/! Private.md": FindingPrivateNote}, isIncomplete: true},
-		"in the trash": {files: map[string]string{inTrash.Path: secretFile}, index: []store.PythonNote{inTrash},
-			hidden: "! Private", findings: map[string]string{inTrash.Path: FindingHidden}},
-		"taken out of the trash":               {files: map[string]string{"note/! Private.md": secretFile}, index: []store.PythonNote{inTrash}, hidden: "! Private"},
-		"only in the trash, which is left out": {files: map[string]string{inTrash.Path: secretFile}, index: []store.PythonNote{inTrash}, skipTrash: true},
-		"copied out of the trash, which is left out": {files: map[string]string{inTrash.Path: secretFile, "note/! Copy.md": secretFile}, index: []store.PythonNote{inTrash}, skipTrash: true,
-			hidden: "! Copy", findings: map[string]string{"note/! Copy.md": FindingHiddenToBeSafe}},
-		"taken out of the trash and edited": {files: map[string]string{"note/! Private.md": pythonHead + "edited\n"}, index: []store.PythonNote{inTrash}, skipTrash: true,
-			readable: "! Private", findings: map[string]string{inTrash.Path: FindingPrivateNote}, isIncomplete: true},
-		"moved to the trash, which is left out": {files: map[string]string{inTrash.Path: secretFile}, index: []store.PythonNote{private}, skipTrash: true,
-			findings: map[string]string{"note/! Private.md": FindingPrivateNote}, isIncomplete: true},
-		"exported, and put in its old place":                                 {files: map[string]string{"note/! Private.md": exportedFile("01", "! Private", "hidden: true\n", "changed since\n")}, index: []store.PythonNote{private}, hidden: "! Private"},
-		"hidden since then, exported, and put in the place of a public note": {files: map[string]string{"note/! Public.md": exportedFile("02", "! Public", "hidden: true\n", "open\n")}, index: []store.PythonNote{public}, hidden: "! Public"},
-		"exported with another id": {files: map[string]string{"note/! Private.md": exportedFile("50", "! Private", "", secret)}, index: []store.PythonNote{private},
-			hidden: "! Private", findings: map[string]string{"note/! Private.md": FindingHiddenToBeSafe}, isIncomplete: true},
-		"exported when it was readable": {files: map[string]string{"! Private.md": exportedFile("01", "! Private", "", "changed since\n")}, index: []store.PythonNote{private},
-			hidden: "! Private", findings: map[string]string{"! Private.md": FindingHiddenToBeSafe}},
-		"exported, and damaged by hand": {files: map[string]string{"note/! Private.md": secretFile, "Copy.md": exportedFile("01", "! Private", "hidden: true\nbroken: [\n", "changed since\n")}, index: []store.PythonNote{private},
-			hidden: "! Private,Copy", findings: map[string]string{"Copy.md": FindingHiddenToBeSafe}},
-		"two private notes with one text": {files: map[string]string{"note/! Private.md": secretFile, "note/! Twin.md": secretFile}, index: []store.PythonNote{private, twin}, hidden: "! Private,! Twin"},
-		"two private notes with one text, both moved": {files: map[string]string{"note/old/! Private.md": secretFile, "note/old/! Twin.md": secretFile}, index: []store.PythonNote{private, twin},
-			hidden: "! Private,! Twin", findings: map[string]string{"note/old/! Private.md": FindingHiddenToBeSafe, "note/old/! Twin.md": FindingHiddenToBeSafe}, isIncomplete: true},
-		"a public note with the same text": {files: map[string]string{"note/! Private.md": secretFile, "note/! Same.md": secretFile}, index: []store.PythonNote{private, sameText},
-			hidden: "! Private,! Same", findings: map[string]string{"note/! Same.md": FindingHiddenToBeSafe}},
-		"two files with its id": {files: map[string]string{"note/a/! One.md": idLine + "one", "note/! Two.md": idLine + "two"}, index: []store.PythonNote{private}, hidden: "! One,! Two"},
-		"without a text": {files: map[string]string{"note/! Private.md": pythonHead + "\n", "note/! Public.md": pythonHead + "\n", "Empty.md": " \n"}, index: []store.PythonNote{blank, withText(public, "\n")},
-			hidden: "! Private", readable: "! Public,Empty"},
-		"copied with its byte order mark": {files: map[string]string{"note/! Private.md": "\ufeff" + secretFile, "note/! Copy.md": "\ufeff" + secretFile, "Windows.md": strings.ReplaceAll("\ufeff"+secretFile, "\n", "\r\n"), "Mark.md": "\ufeff"}, index: []store.PythonNote{withMark},
-			hidden: "! Private,! Copy,Windows", readable: "Mark", findings: map[string]string{"note/! Copy.md": FindingHiddenToBeSafe, "Windows.md": FindingHiddenToBeSafe}},
-		"copied without the empty line at its start": {files: map[string]string{"note/! Private.md": pythonHead + "\nsecret\n", "Copy.md": "---\na: 1\n---\n\nsecret\n", "Copy 2.md": "secret", "Copy 3.md": "\n\n\nsecret\n"}, index: []store.PythonNote{withEmptyLine},
-			hidden: "! Private,Copy,Copy 2", readable: "Copy 3", findings: map[string]string{"Copy.md": FindingHiddenToBeSafe, "Copy 2.md": FindingHiddenToBeSafe}},
-		"copied without one of the empty lines at its start": {files: map[string]string{"note/! Private.md": pythonHead + "\n\n\nsecret\n", "Copy.md": "---\na: 1\n---\n\n\n\nsecret\n"}, index: []store.PythonNote{withEmptyLines},
-			hidden: "! Private,Copy", findings: map[string]string{"Copy.md": FindingHiddenToBeSafe}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			notebook, folder := newNotebook(t), t.TempDir()
-			index := store.PythonIndex{Notes: slices.Clone(test.index)}
-			for _, number := range []string{"91", "92", "93"} { // They show that the index fits.
-				writeFiles(t, folder, map[string]string{"note/! " + number + ".md": pythonHead + number + "\n"})
-				index.Notes = append(index.Notes, withText(known(number, "note/! "+number+".md", "! "+number), number+"\n"))
-			}
-			writeFiles(t, folder, test.files)
-			report := importTwice(t, notebook, folder, ImportOptions{Index: &index, SkipTrash: test.skipTrash})
-			byTitle := map[string]notes.Note{}
-			for _, note := range allNotes(t, notebook) {
-				byTitle[note.Title] = note
-			}
-			if len(byTitle) != 3+len(titlesIn(test.hidden))+len(titlesIn(test.readable)) {
-				t.Errorf("%d notes", len(byTitle))
-			}
-			agent := notes.Agent("scribe", notes.WriteAccess)
-			for _, title := range titlesIn(test.hidden) {
-				if _, err := notebook.Get(t.Context(), agent, byTitle[title].ID); !byTitle[title].Hidden || !errors.Is(err, notes.ErrNotFound) {
-					t.Errorf("agents can read %s: %v", title, err)
-				}
-			}
-			for _, title := range titlesIn(test.readable) {
-				if _, err := notebook.Get(t.Context(), agent, byTitle[title].ID); err != nil {
-					t.Errorf("agents cannot read %s: %v", title, err)
-				}
-			}
-			for file, kind := range test.findings {
-				if !hasFinding(slices.Concat(report.Changes, report.Warnings), file, kind) {
-					t.Errorf("no finding %s for %s in %+v %+v", kind, file, report.Changes, report.Warnings)
-				}
-			}
-			if report.IsComplete() == test.isIncomplete {
-				t.Errorf("complete is %v: %+v", report.IsComplete(), report)
-			}
-		})
-	}
+	return "---\nknoten: 1\nid: " + testID(number) + "\ntitle: \"" + title + "\"\nkind: note\n" + more + "---\n\n" + text
 }
 
 // A note stays hidden if someone damaged the lines around its properties, and the report says that they were not read.
@@ -147,6 +27,7 @@ func TestAHiddenNoteWithADamagedHeader(t *testing.T) {
 		"no second one":             func(file string) string { return strings.Replace(file, "\n---\n", "\n", 1) },
 		"no first one":              func(file string) string { return strings.TrimPrefix(file, "---\n") },
 		"one more before it":        func(file string) string { return "---\n" + file },
+		"a value without its end":   func(file string) string { return strings.Replace(file, "kind: note\n", "kind: note\nbroken: [\n", 1) },
 		"Windows, and no second one": func(file string) string {
 			return strings.ReplaceAll(strings.Replace(file, "\n---\n", "\n", 1), "\n", "\r\n")
 		},
@@ -255,12 +136,11 @@ func TestSpellingsOfHidden(t *testing.T) {
 	} {
 		notebook, folder := newNotebook(t), t.TempDir()
 		writeFiles(t, folder, map[string]string{
-			"Plain.md":         "---\n" + line + "\n---\ntext",
-			"note/! Python.md": strings.Replace(pythonHead, "title: T\n", "title: T\n"+line+"\n", 1) + "text",
-			"Export.md":        exportedFile("01", "Export", line+"\n", "text"),
+			"Plain.md":  "---\n" + line + "\n---\ntext",
+			"Export.md": exportedFile("01", "Export", line+"\n", "text"),
 		})
 		report := importTwice(t, notebook, folder, ImportOptions{})
-		for file, title := range map[string]string{"Plain.md": "Plain", "note/! Python.md": "! Python", "Export.md": "Export"} {
+		for file, title := range map[string]string{"Plain.md": "Plain", "Export.md": "Export"} {
 			if note := noteTitled(t, notebook, title); note.Hidden != isHidden {
 				t.Errorf("%s in %s: hidden is %v", line, file, note.Hidden)
 			}
@@ -281,42 +161,30 @@ func TestAReadableCopyThatWasThereBeforeIsNamed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeFiles(t, folder, map[string]string{
-		"note/! Old.md": pythonHead + "secret ![[a.png]]\n", "note/! Trashed.md": pythonHead + "thrown away\n", "note/! Open.md": pythonHead + "open\n", "a.png": "png",
-		"note/! Gone.md": pythonHead + "gone\n",
-	})
-	index := store.PythonIndex{Notes: []store.PythonNote{
-		withText(known("01", "note/! Old.md", "! Old"), "secret ![[a.png]]\n"), withText(known("02", "note/! Trashed.md", "! Trashed"), "thrown away\n"),
-		withText(known("03", "note/! Open.md", "! Open"), "open\n"), withText(known("04", "note/! Gone.md", "! Gone"), "gone\n"),
-	}}
+	const hiddenHead = "---\nhidden: true\n---\n"
+	texts := map[string]string{"Old": "secret ![[a.png]]\n", "Trashed": "thrown away\n", "Open": "open\n"}
+	writeFiles(t, folder, map[string]string{"Old.md": texts["Old"], "Trashed.md": texts["Trashed"], "Open.md": texts["Open"], "a.png": "png"})
 	importFolder(t, notebook, folder, ImportOptions{})
 	old := map[string]notes.Note{}
-	for _, title := range []string{"! Old", "! Trashed", "! Gone", "! Open"} {
+	for title := range texts {
 		old[title] = noteTitled(t, notebook, title)
 	}
-	remove(t, notebook, old["! Trashed"].ID)
-	rename("note/! Old.md", "note/! New.md")
-	rename("note/! Trashed.md", "note/! Trashed too.md")
-	if err := os.Remove(filepath.Join(folder, "note/! Gone.md")); err != nil {
-		t.Fatal(err)
-	}
-	for _, position := range []int{0, 1, 3} {
-		index.Notes[position].Permissions = "NONE"
-	}
+	remove(t, notebook, old["Trashed"].ID)
+	rename("Old.md", "New.md")
+	rename("Trashed.md", "Trashed too.md")
+	writeFiles(t, folder, map[string]string{"New.md": hiddenHead + texts["Old"], "Trashed too.md": hiddenHead + texts["Trashed"]})
 	for _, isDryRun := range []bool{true, false} {
-		report := importFolder(t, notebook, folder, ImportOptions{Index: &index, DryRun: isDryRun})
-		for file, title := range map[string]string{"note/! New.md": "! Old", "note/! Trashed too.md": "! Trashed", "note/! Gone.md": "! Gone"} {
-			if !slices.ContainsFunc(report.Warnings, func(found Finding) bool {
-				return found.File == file && found.Kind == FindingPrivateNote && strings.Contains(found.Message, old[title].ID)
-			}) {
+		report := importFolder(t, notebook, folder, ImportOptions{DryRun: isDryRun})
+		for file, title := range map[string]string{"New.md": "Old", "Trashed too.md": "Trashed"} {
+			if message := messageOf(report.Warnings, file, FindingPrivateNote); !strings.Contains(message, old[title].ID) {
 				t.Errorf("%s is not named: %+v", title, report.Warnings)
 			}
 		}
-		if text := fmt.Sprint(report.Warnings); strings.Contains(text, old["! Open"].ID) || report.IsComplete() {
+		if len(report.Warnings) != 2 || report.IsComplete() {
 			t.Errorf("%+v", report)
 		}
 	}
-	if !noteTitled(t, notebook, "! New").Hidden {
+	if !noteTitled(t, notebook, "New").Hidden {
 		t.Error("the renamed note is not hidden")
 	}
 }
@@ -327,6 +195,7 @@ func TestAReadableCopyWithOtherLineEndsIsNamed(t *testing.T) {
 		"Windows in the database, without a last end": {"one\ntwo\n", "one\r\ntwo"},
 		"Windows in the folder":                       {"one\r\ntwo\r\n", "one\ntwo\n"},
 		"Windows in the folder, without a last end":   {"one\r\ntwo", "one\ntwo\n"},
+		"an empty line at the start":                  {"one\n", "\none\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			notebook, folder := newNotebook(t), t.TempDir()
@@ -339,161 +208,71 @@ func TestAReadableCopyWithOtherLineEndsIsNamed(t *testing.T) {
 			}
 		})
 	}
-	// The file is gone, so only the index knows the text.
-	notebook, folder := newNotebook(t), t.TempDir()
-	old := create(t, notebook, "Old", "one\r\ntwo")
-	writeFiles(t, folder, map[string]string{"note/! Open.md": pythonHead + "open\n"})
-	index := store.PythonIndex{Notes: []store.PythonNote{withText(known("01", "note/! Gone.md", "! Gone"), "one\ntwo\n"), withText(known("02", "note/! Open.md", "! Open"), "open\n")}}
-	index.Notes[0].Permissions = "NONE"
-	report := importFolder(t, notebook, folder, ImportOptions{Index: &index})
-	if !slices.ContainsFunc(report.Warnings, func(found Finding) bool { return strings.Contains(found.Message, old.ID) }) {
-		t.Errorf("%+v", report.Warnings)
-	}
 }
 
 func TestAReadableNoteIsNotCalledHidden(t *testing.T) {
 	notebook, folder := newNotebook(t), t.TempDir()
-	writeFiles(t, folder, map[string]string{"note/! A.md": pythonHead + "secret\n", "note/! B.md": pythonHead + "secret\n", "C.md": "text"})
-	index := store.PythonIndex{Notes: []store.PythonNote{withText(known("01", "note/! A.md", "! A"), "secret\n")}}
-	importFolder(t, notebook, folder, ImportOptions{Index: &index})
-	index.Notes[0].Permissions = "NONE"
-	writeFiles(t, folder, map[string]string{"C.md": "---\nhidden: true\n---\ntext"})
+	writeFiles(t, folder, map[string]string{"A.md": "text"})
+	importFolder(t, notebook, folder, ImportOptions{})
+	writeFiles(t, folder, map[string]string{"A.md": "---\nhidden: true\n---\ntext"})
 	for range 2 {
-		report := importFolder(t, notebook, folder, ImportOptions{Index: &index})
-		for file, reason := range map[string]string{"note/! A.md": "permission NONE", "note/! B.md": "has the text of", "C.md": "says that it is hidden"} {
-			if message := messageOf(report.Different, file, FindingDifferent); !strings.Contains(message, "AGENTS CAN READ IT here") || !strings.Contains(message, reason) {
-				t.Errorf("%s: %q", file, message)
-			}
-			if hasFinding(report.Changes, file, FindingHidden) || hasFinding(report.Changes, file, FindingHiddenToBeSafe) || hasFinding(report.Warnings, file, FindingPrivateNote) {
-				t.Errorf("%s: a second line in %+v %+v", file, report.Changes, report.Warnings)
-			}
+		report := importFolder(t, notebook, folder, ImportOptions{})
+		if message := messageOf(report.Different, "A.md", FindingDifferent); !strings.Contains(message, "AGENTS CAN READ IT here") || !strings.Contains(message, "says that it is hidden") {
+			t.Errorf("%q", message)
+		}
+		if len(report.Changes)+len(report.Warnings) != 0 {
+			t.Errorf("a second line in %+v %+v", report.Changes, report.Warnings)
 		}
 	}
 }
 
-// A private file note that cannot be imported must not show its file through another note.
-func TestTheAttachmentOfAPrivateNoteThatIsRefused(t *testing.T) {
-	notebook, folder := newNotebook(t), t.TempDir()
-	writeFiles(t, folder, map[string]string{
-		".attachments/a.pdf":           "private",
-		"files/2026-01-01+ Private.md": strings.Replace(pythonHead, "title: T\n", "title: T\nattachment: a.pdf\n", 1) + "one\n",
-		"note/! Reader.md":             pythonHead + "![[2026-01-01+ Private]]\n",
-	})
-	index := store.PythonIndex{Notes: []store.PythonNote{
-		withText(known("01", "files/2026-01-01+ Private.md", "2026-01-01+ Private"), "one\n"), withText(known("02", "note/! Reader.md", "! Reader"), "![[2026-01-01+ Private]]\n"),
-	}}
-	index.Notes[0].Permissions = "NONE"
-	index.Notes[0].Frontmatter = `{"created":"half of a character: \ud800"}` // The note takes it from the index, and cannot have it.
-	report := importFolder(t, notebook, folder, ImportOptions{Index: &index})
-	if !hasFinding(report.NotImported, "files/2026-01-01+ Private.md", FindingUnreadable) || !hasFinding(report.Warnings, "files/2026-01-01+ Private.md", FindingPrivateNote) {
-		t.Fatalf("the note was not refused: %+v %+v", report.NotImported, report.Warnings)
-	}
-	if _, err := notebook.Attachment(t.Context(), notes.Agent("scribe", notes.ReadAccess), hashOfText("private")); !errors.Is(err, notes.ErrNotFound) {
-		t.Errorf("agents can read the file: %v", err)
-	}
-	if body := noteTitled(t, notebook, "! Reader").Body; body != "![[2026-01-01+ Private]]\n" || !hasFinding(report.Changes, "note/! Reader.md", FindingLinkKept) {
-		t.Errorf("%q %+v", body, report.Changes)
-	}
-}
-
-func titlesIn(list string) []string {
-	return strings.FieldsFunc(list, func(character rune) bool { return character == ',' })
-}
-
 func TestAPrivateNoteAloneMakesAnImportIncomplete(t *testing.T) {
-	report := ImportReport{Warnings: []Finding{{Kind: FindingPermission}}}
+	report := ImportReport{Warnings: []Finding{{Kind: FindingLinkTaken}}}
 	if !report.IsComplete() {
-		t.Error("a permission that is lost")
+		t.Error("a link that is taken over")
 	}
 	report.Warnings = append(report.Warnings, Finding{Kind: FindingPrivateNote})
 	if report.IsComplete() {
-		t.Error("a private note that was not found")
+		t.Error("the text of a hidden note that agents can read")
 	}
 }
 
 // Agents see an attachment if a note that they can read has it.
-func TestAttachmentsOfPrivateNotes(t *testing.T) {
+func TestAttachmentsOfHiddenNotes(t *testing.T) {
 	notebook, folder := newNotebook(t), t.TempDir()
-	fileNote := func(attachment string) string {
-		return strings.Replace(pythonHead, "title: T", "title: T\nattachment: "+attachment, 1)
-	}
 	writeFiles(t, folder, map[string]string{
-		".attachments/a.pdf": "private", ".attachments/b.pdf": "shared", ".attachments/c.pdf": "public", ".attachments/d.pdf": "copied",
-		"files/2026-01-01+ Private.md": fileNote("a.pdf") + "one\n",
-		"files/2026-01-01+ Shared.md":  fileNote("b.pdf") + "two\n",
-		"files/2026-01-01+ Public.md":  fileNote("c.pdf") + "three\n",
-		"files/2026-01-01+ Copy.md":    fileNote("d.pdf") + "one\n",
-		"note/! Reader.md":             pythonHead + "![[2026-01-01+ Private]] ![[2026-01-01+ Public]] ![[b.pdf]]\n",
+		"a.pdf": "hidden", "b.pdf": "shared",
+		"Hidden.md": "---\nhidden: true\n---\n![[a.pdf]] ![[b.pdf]]\n",
+		"Reader.md": "![[Hidden]] ![[b.pdf]]\n",
 	})
-	index := store.PythonIndex{Notes: []store.PythonNote{
-		withText(known("01", "files/2026-01-01+ Private.md", "2026-01-01+ Private"), "one\n"),
-		withText(known("02", "files/2026-01-01+ Shared.md", "2026-01-01+ Shared"), "two\n"),
-	}}
-	index.Notes[0].Permissions, index.Notes[1].Permissions = "NONE", "LIST"
-	report := importTwice(t, notebook, folder, ImportOptions{Index: &index})
-	for content, isVisible := range map[string]bool{"private": false, "copied": false, "shared": true, "public": true} {
+	importTwice(t, notebook, folder, ImportOptions{})
+	for content, isVisible := range map[string]bool{"hidden": false, "shared": true} {
 		if _, err := notebook.Attachment(t.Context(), notes.Agent("scribe", notes.ReadAccess), hashOfText(content)); (err == nil) != isVisible {
 			t.Errorf("%s: %v", content, err)
 		}
 	}
-	if body := noteTitled(t, notebook, "! Reader").Body; !strings.HasPrefix(body, "![[2026-01-01+ Private]] ![2026-01-01+ Public](attachment:") || !hasFinding(report.Changes, "note/! Reader.md", FindingLinkKept) {
-		t.Errorf("%q %+v", body, report.Changes)
+	if body := noteTitled(t, notebook, "Reader").Body; !strings.HasPrefix(body, "![[Hidden]] ![b.pdf](attachment:") {
+		t.Errorf("%q", body)
 	}
 }
 
-// Only the content of a file tells what it is.
-func TestWhatAFileIs(t *testing.T) {
-	for content, want := range map[string]origin{
-		"text": fromElsewhere, "---\na: 1\n---\n": fromElsewhere, "---\nknoten: 1\n---\n": fromElsewhere, "---\na: [\n---\n": fromElsewhere,
-		pythonHead: fromPythonFile,
-		strings.Replace(pythonHead, "title: T", "title: - T", 1):                   fromPythonFile, // Not valid YAML.
-		strings.Replace(pythonHead, "title: T", "title: T\nknoten: 1\nid: abc", 1): fromPythonFile,
-		exportedFile("01", "A", "", "text"):                                        fromExport,
-		exportedFile("01", "A", "family: person\n", "text"):                        fromExport,
-	} {
-		if got := originOf(content); got != want {
-			t.Errorf("%q is %d, want %d", content, got, want)
-		}
-	}
-}
-
-func TestARenamedNoteKeepsItsOldName(t *testing.T) {
+// Only the content of a file tells whether knoten wrote it.
+func TestWhichFilesAreFromAnExport(t *testing.T) {
 	notebook, folder := newNotebook(t), t.TempDir()
-	createFull(t, notebook, notes.Content{Title: "Mine", Aliases: []string{"! Taken here"}}, false)
-	writeFiles(t, folder, map[string]string{
-		"note/! New.md":       pythonHead + "one\n",
-		"note/! By id.md":     "---\nid: " + indexID("02") + "\n---\nchanged",
-		"note/! X.md":         pythonHead + "x\n",
-		"other/! Y.md":        pythonHead + "new\n",
-		"note/! New here.md":  pythonHead + "two\n",
-		"note/! New sharp.md": pythonHead + "three\n",
-		"note/! Links.md":     pythonHead + "[[! Old]] [[! Old id]] [[! Y]]\n",
-	})
-	index := store.PythonIndex{Notes: []store.PythonNote{
-		withText(known("01", "note/! Old.md", "! Old"), "one\n"), withText(known("02", "note/! Old id.md", "! Old id"), "before\n"),
-		withText(known("03", "note/! Y.md", "! Y"), "x\n"),
-		withText(known("05", "note/! Taken here.md", "! Taken here"), "two\n"), withText(known("06", "note/! C#.md", "! C#"), "three\n"),
-	}}
-	report := importTwice(t, notebook, folder, ImportOptions{Index: &index})
-	for title, want := range map[string]string{"! New": "! Old", "! By id": "! Old id", "! X": "", "! Y": "", "! New here": "", "! New sharp": ""} {
-		if got := strings.Join(noteTitled(t, notebook, title).Aliases, ","); got != want {
-			t.Errorf("%s has the aliases %q, want %q", title, got, want)
+	for content, want := range map[string]bool{
+		"text": false, "---\na: 1\n---\n": false, "---\nknoten: 1\n---\n": false, "---\nknoten: one\nid: a\ntitle: T\n---\n": false, "---\na: [\n---\n": false,
+		exportedFile("01", "A", "", "text"):                 true,
+		exportedFile("01", "A", "family: person\n", "text"): true,
+	} {
+		writeFiles(t, folder, map[string]string{"File.md": content})
+		opened, err := os.OpenRoot(folder)
+		must(t, opened, err)
+		run := newImporter(t.Context(), notebook, opened, folder, ImportOptions{})
+		if err := errors.Join(run.scan(), run.readFiles(), opened.Close()); err != nil {
+			t.Fatal(err)
 		}
-	}
-	for link, number := range map[string]string{"! Old": "01", "! Old id": "02"} {
-		if id := noteTitled(t, notebook, link).ID; id != indexID(number) {
-			t.Errorf("[[%s]] leads to %s", link, id)
-		}
-	}
-	for file, part := range map[string]string{"note/! New.md": "is an alias now", "note/! X.md": "Another note has its old name", "note/! New here.md": "Another note has its old name", "note/! New sharp.md": "cannot be an alias"} {
-		count := 0
-		for _, change := range report.Changes {
-			if change.File == file && strings.Contains(change.Message, part) {
-				count++
-			}
-		}
-		if count != 1 {
-			t.Errorf("%s: %d findings with %q in %+v", file, count, part, report.Changes)
+		if got := run.files[0].isFromExport; got != want {
+			t.Errorf("%q: %v, want %v", content, got, want)
 		}
 	}
 }

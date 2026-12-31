@@ -1,6 +1,6 @@
 # Commands of knoten
 
-One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema --json` describes everything on this page for programs. If you are new to knoten, start with [the guide](guide.md). Version 0.10 and earlier has [its own pages](https://github.com/vcoeur/knoten/tree/v0.10.0/docs).
+One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema --json` describes everything on this page for programs. If you are new to knoten, start with [the guide](guide.md).
 
 ## Start
 
@@ -138,19 +138,17 @@ A file is recognised because it exists, and a web address by `http://` or `https
 | Command | What it does |
 |---|---|
 | `knoten export FOLDER` | Writes the notes as Markdown files, or brings an earlier export up to date. `--include-hidden` adds the hidden notes. `--watch` keeps the folder up to date until Ctrl+C |
-| `knoten import FOLDER` | Adds the notes of an export, of a vault of the Python version or of any folder of Markdown files. `--dry-run` only reports what would happen |
+| `knoten import FOLDER` | Adds the notes of an export or of any folder of Markdown files. `--dry-run` only reports what would happen. `--skip-trash` leaves out the notes in the folder `.trash` |
 
 **The files are not encrypted.** A file that someone else wrote or changed is never replaced. The exit code of an export is 1 if the folder is not as it should be, for example because of such a file.
 
-`knoten import` never changes the folder, and never replaces a note. Start with `--dry-run`. The report has the summary first, then what to look at, up to 10 of each kind, and then only the number of the expected changes. `--report PATH` writes all of it to a new file, and `--json` prints all of it. The exit code is 1 if anything could not be read or stored, or is there already with another content or another id, or if a private note of the Python version was not found: the other notes are imported. A dry run finds the same, except for what changes until the import.
-
-For a vault of the Python version, `knoten import` looks for its index. If it does not find it, the report starts with a warning. Give its place with `--python-index PATH` then, before the first real import, because the ids of the notes depend on it, and so does what agents can read. An index that does not fit the folder is refused, and the message says what to do if you changed many texts by hand. `--skip-trash` leaves out the deleted notes.
+`knoten import` never changes the folder, and never replaces a note. Start with `--dry-run`. The report has the summary first, then what to look at, up to 10 of each kind, and then only the number of the expected changes. `--report PATH` writes all of it to a new file, and `--json` prints all of it. The exit code is 1 if anything could not be read or stored, or is there already with another content, or if agents can read the text of a hidden note in a note that you had before: the other notes are imported. A dry run finds the same, except for what changes until the import.
 
 With `--json`, `knoten export --watch` prints **one document on each line**: the report of the first export, and of each one that changed something. An error that may pass is a line with `error`. The last line after Ctrl+C is `{"stopped":true}`, and the exit code is 0.
 
 ## Agents
 
-`knoten skill install` copies instructions for agents to `~/.config/agents/skills/knoten/`. `--project`, `--claude` and `--dest FOLDER` choose another place, and `--force` replaces a skill that is there. The Python version uses the same places. `knoten skill status` shows what is installed.
+`knoten skill install` copies instructions for agents to `~/.config/agents/skills/knoten/`. `--project`, `--claude` and `--dest FOLDER` choose another place, and `--force` replaces a skill that is there. `knoten skill status` shows what is installed.
 
 | Setting | Effect |
 |---|---|
@@ -257,7 +255,6 @@ A shell shows another code if the program is killed by a signal, for example 141
 | `invalid` | 1 | A title, a kind, a text, properties, a file name, a password, a token, a pairing code or the name of a device cannot be used |
 | `forbidden` | 1 | This agent may not do that |
 | `confirmation_needed` | 1 | The command needs `--yes` |
-| `unavailable` | 1 | A command of the Python version that this one does not have |
 | `no_database` | 1 | There is no database at this place |
 | `not_a_database` | 1 | The file is not a knoten database |
 | `key` | 1 | The key is missing, wrong or badly protected |
@@ -266,13 +263,9 @@ A shell shows another code if the program is killed by a signal, for example 141
 | `newer_version` | 2 | A newer version of knoten has changed the database |
 | `restore_interrupted` | 2 | A restore was stopped halfway. The message says how to go on |
 | `too_slow` | 1 | Finding the answer takes more than a minute, for example because many notes share their aliases. Ask for less, such as a smaller `--depth` |
-| `in_use` | 2 | Another program uses the database, another server serves it, another sync of it runs, or another program uses the folder of an export or the Python index. Try again in a moment |
+| `in_use` | 2 | Another program uses the database, another server serves it, another sync of it runs, or another program uses the folder of an export. Try again in a moment |
 | `damaged` | 2 | The database or an attachment is damaged |
 | `stopped` | 2 | The command was stopped, for example with Ctrl+C |
 | `system` | 2 | Anything else |
 
 After `stopped` or `system`, look before you repeat a command that adds something: the change may have been saved.
-
-## Not in this version
-
-The Python version is knoten 0.10 and earlier: see [Coming from knoten 0.10](coming-from-python.md). Its commands `verify`, `reindex`, `reset`, `path`, `config`, `mcp`, `similar`, `citekeys` and `reference` are left out, and each says what to use instead, if there is something. `sync` is there, but it is another one: it works with a server of this version only.

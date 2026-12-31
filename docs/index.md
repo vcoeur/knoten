@@ -9,8 +9,6 @@ description: knoten keeps your notes in one encrypted file on your computer and 
 
 knoten keeps your notes in one encrypted file on your computer, and links them to each other. You write them in Markdown, in a browser window or in a terminal. It is free and open source, under the MIT license.
 
-**If you use version 0.10 or earlier, version 1.0 is another program.** Read [Coming from knoten 0.10](coming-from-python.md) before you update.
-
 ## Who it is for
 
 - **You write many notes that belong together**, and want to find them again by their words and by their links.

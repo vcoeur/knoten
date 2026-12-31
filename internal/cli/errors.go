@@ -21,7 +21,6 @@ const (
 	kindUsage        = exchange.KindUsage
 	kindAmbiguous    = exchange.KindAmbiguous
 	kindConfirmation = exchange.KindConfirmation
-	kindUnavailable  = exchange.KindUnavailable
 	kindKey          = exchange.KindKey
 	kindFile         = exchange.KindFile
 	kindExists       = exchange.KindExists

@@ -23,7 +23,7 @@ The first command makes the database and its key, and says where they are. **Cop
 
 The second one shows your notes in a browser window, and you are logged in already. The terminal stays busy as long as knoten runs, so use a second one for the commands below. Closing the window does not stop knoten. Ctrl+C in the terminal does. [The server](server.md#on-your-computer) says more about `knoten open`.
 
-To bring notes with you, `knoten import` reads a folder of Markdown files: see [Markdown files](commands.md#markdown-files). If they come from knoten 0.10, read [Coming from knoten 0.10](coming-from-python.md) first.
+To bring notes with you, `knoten import` reads a folder of Markdown files: see [Markdown files](commands.md#markdown-files).
 
 ## Writing, linking and finding notes
 

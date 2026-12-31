@@ -14,8 +14,6 @@ uv tool install knoten    # Or: pipx install knoten
 
 The programs for macOS and Windows are not signed. For a server there is also an image, `ghcr.io/vcoeur/knoten`. [Installing knoten](docs/install.md) has all ways, and how to update and remove it.
 
-**Version 1.0 is another program than 0.10 and earlier.** It does not change your old notes, and does not show them until you import them: see [Coming from knoten 0.10](docs/coming-from-python.md).
-
 ## First steps
 
 ```bash
@@ -52,8 +50,6 @@ make go-test
 ```
 
 [How knoten works](docs/internals.md#development) lists the other checks, and [AGENTS.md](AGENTS.md) the rules for changes. Never try a new build on your own notes: set `HOME`, `KNOTEN_DATABASE` and `KNOTEN_KEY_FILE` to places in a temporary folder.
-
-The program of version 0.10, in Python, is still here, in `knoten/` and `tests/`. Version 1.0 replaces it, but the test data for the import of old notes comes from it.
 
 ## License
 

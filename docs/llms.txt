@@ -1,13 +1,12 @@
 # knoten
 
-> Linked Markdown notes in one encrypted SQLite database, for one owner. One program with a command line, browser pages, an HTTP server, sync between devices through a server of your own, and limited rights for AI agents. Version 1.0 is written in Go. It replaces the Python version (0.10 and earlier), which kept notes as Markdown files and had other commands.
+> Linked Markdown notes in one encrypted SQLite database, for one owner. One program with a command line, browser pages, an HTTP server, sync between devices through a server of your own, and limited rights for AI agents. It is written in Go.
 
 ## Docs
 
 - [Overview](https://knoten.vcoeur.com/): what knoten is, for whom, and what it does not do.
 - [Install](https://knoten.vcoeur.com/install/): from PyPI, from source, as a container, with systemd; updating and removing.
 - [Guide](https://knoten.vcoeur.com/guide/): from the first note to a second device.
-- [Coming from knoten 0.10](https://knoten.vcoeur.com/coming-from-python/): what changes, how to import old notes, how to stay with the old version.
 - [Commands](https://knoten.vcoeur.com/commands/): every command, flag, JSON field, exit code and error.
 - [Notes as Markdown files](https://knoten.vcoeur.com/markdown/): export and import.
 - [Server](https://knoten.vcoeur.com/server/): `knoten serve`, tokens for agents, devices, HTTPS, limits, and what is not protected.
@@ -26,4 +25,3 @@
 
 - [Source on GitHub](https://github.com/vcoeur/knoten)
 - [knoten on PyPI](https://pypi.org/project/knoten/)
-- [Documentation of version 0.10.0](https://github.com/vcoeur/knoten/tree/v0.10.0/docs)

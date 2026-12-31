@@ -1,6 +1,6 @@
 # Installing knoten
 
-knoten is one program file. It needs no other program to run, no database server and no account. If you use knoten 0.10 or earlier, read [Coming from knoten 0.10](coming-from-python.md) before you install this version.
+knoten is one program file. It needs no other program to run, no database server and no account.
 
 - [On your computer](#on-your-computer)
 - [On a server of your own](#on-a-server-of-your-own)
@@ -24,8 +24,7 @@ uvx knoten version      # Runs it without installing it
 
 - There are packages for Linux, for macOS 12 or later, and for Windows, each for x86_64 and arm64. On Windows, knoten needs Windows 10 version 1703, Windows Server 2019, or a later one. Each package is installed and tried on its system before it is published. For a new version, those for macOS can come some hours later than the others: until then, `pip` and `uv` stop on a Mac, and an installed knoten stays as it is.
 - **The programs for macOS and Windows are not signed** by a known developer, so these systems can warn about them or refuse them.
-- **On another system, `pip` and `uv` stop**, and say how to build knoten from its source or stay with the Python version. With `--only-binary :all:` or `--prefer-binary` of pip, or `--no-build` of uv, they install the Python version 0.10.0 without a word: `knoten --version` shows what you have.
-- **If you have the Python version from PyPI, an update replaces its program by this one.** It uses other files and leaves your old notes as they are: [Coming from knoten 0.10](coming-from-python.md) says how to copy them.
+- **On another system, `pip` and `uv` stop**, and say how to build knoten from its source. With `--only-binary :all:` or `--prefer-binary` of pip, or `--no-build` of uv, they install version 0.10.0 instead, which is another program than these pages describe.
 
 ### From source
 
@@ -49,8 +48,6 @@ knoten version
 ```
 
 If the last command is not found, `~/.local/bin` is not in your `PATH`. Add it, or call the program by its path.
-
-**If the Python version, 0.10 or earlier, is installed, its program is called `knoten` too**, and can be at this very place. Copy the new one under another name then, such as `~/.local/bin/knoten-go`, and use that name wherever these pages say `knoten`. The two versions use different files, so both can stay.
 
 These steps are for Linux and macOS. They were only tried on Linux.
 
@@ -352,4 +349,4 @@ The notes are in the database, not in the program. Removing the program removes 
 
     **Do not use `userdel -r` for the user `knoten`: it deletes `/var/lib/knoten`, with all notes and the key.**
 
-4. The database and the key are still there. Delete them only when you are sure, one by one. **Do not delete the two folders**: on some systems they are one and the same, and the Python version keeps its notes and settings in them too.
+4. The database and the key are still there. Delete them only when you are sure, one by one. **Do not delete the two folders**: on some systems they are one and the same.

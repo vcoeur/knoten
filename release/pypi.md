@@ -14,8 +14,6 @@ knoten open               # Shows your notes in a browser window
 
 This package is one program for Linux, macOS and Windows. It needs no Python library and no database server. The programs for macOS and Windows are not signed.
 
-**This is another program than knoten 0.10 and earlier**, which was written in Python and kept notes as Markdown files. It uses other files, and changes none of the old ones. `knoten import FOLDER` copies the old notes. [Coming from knoten 0.10](https://knoten.vcoeur.com/coming-from-python/) has the steps, and says how to stay with the old one.
-
 - [The guide](https://knoten.vcoeur.com/guide/)
 - [Installing, updating and removing](https://knoten.vcoeur.com/install/)
 - [All commands](https://knoten.vcoeur.com/commands/)

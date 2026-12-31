@@ -101,8 +101,6 @@ type noteFile struct {
 	inTrash bool
 	// hasDates is false if one of the dates is a guess, because the file does not give it.
 	hasDates bool
-	// hasDeletionDate is false if the date of the deletion is that of the import.
-	hasDeletionDate bool
 }
 
 // differences names the parts in which a stored note is not what the file says.
@@ -123,9 +121,6 @@ func (f noteFile) differences(stored notes.Note) (names []string) {
 		add("creation date", f.Created.UnixMilli() == stored.Created.UnixMilli())
 		// Moving a note to the trash gives it a new date.
 		add("date of the last change", f.inTrash || f.Updated.UnixMilli() == stored.Updated.UnixMilli())
-	}
-	if f.hasDeletionDate {
-		add("date of the deletion", !stored.InTrash() || f.Deleted.UnixMilli() == stored.Deleted.UnixMilli())
 	}
 	return names
 }

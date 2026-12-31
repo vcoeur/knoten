@@ -76,7 +76,6 @@ nav:
   - Overview: index.md
   - Installing knoten: install.md
   - Guide: guide.md
-  - Coming from knoten 0.10: coming-from-python.md
   - Reference:
       - Commands: commands.md
       - Notes as Markdown files: markdown.md
@@ -84,8 +83,3 @@ nav:
       - The HTTP API: api.md
       - How knoten works: internals.md
   - Legal: legal.md
-
-# Pages of version 0.10 that other sites may still link to. Each one only says where to go.
-not_in_nav: |
-  /quick-start.md
-  /vault-structure.md

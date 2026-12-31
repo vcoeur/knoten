@@ -1,6 +1,6 @@
 name: release
 
-# A tag such as v1.2.3 publishes the Go version: first the packages on PyPI, then the image on ghcr.io. The packages for macOS follow
+# A tag such as v1.2.3 publishes knoten: first the packages on PyPI, then the image on ghcr.io. The packages for macOS follow
 # when their tests have passed, and nothing else waits for them. A version that is out never changes, so a run can be repeated: it goes
 # on with what is missing.
 

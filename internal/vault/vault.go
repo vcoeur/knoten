@@ -29,7 +29,7 @@ var errRestless = errors.New("the notes change too fast to be listed: try again"
 
 // IsUserError tells whether an error of this package comes from what the user asked, and not from the system.
 func IsUserError(err error) bool {
-	for _, mistake := range []error{ErrNotExport, ErrNotFolder, ErrInUse, ErrBadList, ErrChangedMeanwhile, ErrOtherIndex, notes.ErrForbidden, notes.ErrNoViewer} {
+	for _, mistake := range []error{ErrNotExport, ErrNotFolder, ErrInUse, ErrBadList, ErrChangedMeanwhile, notes.ErrForbidden, notes.ErrNoViewer} {
 		if errors.Is(err, mistake) {
 			return true
 		}
