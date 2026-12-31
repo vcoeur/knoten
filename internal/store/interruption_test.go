@@ -181,16 +181,16 @@ type slowLayer struct{ systemLayer }
 
 func (l slowLayer) OpenFilename(name *vfs.Filename, flags vfs.OpenFlag) (vfs.File, vfs.OpenFlag, error) {
 	file, openedFlags, err := l.systemLayer.OpenFilename(name, flags)
-	if opened, isDatabase := file.(databaseFile); isDatabase {
+	if opened, ok := file.(systemFile); ok && flags&vfs.OPEN_MAIN_DB != 0 {
 		return slowFile{opened}, openedFlags, err
 	}
 	return file, openedFlags, err
 }
 
-type slowFile struct{ databaseFile }
+type slowFile struct{ systemFile }
 
 func (f slowFile) WriteAt(content []byte, offset int64) (int, error) {
-	written, err := f.databaseFile.WriteAt(content, offset)
+	written, err := f.systemFile.WriteAt(content, offset)
 	fmt.Println("begin", "page", offset/pageSize)
 	time.Sleep(5 * time.Millisecond)
 	return written, err

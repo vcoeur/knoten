@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -404,7 +405,11 @@ func (w *worker) kill() {
 	w.t.Helper()
 	w.command.Process.Kill()
 	<-w.done
-	if w.command.ProcessState.Exited() {
+	hasStopped := w.command.ProcessState.Exited()
+	if runtime.GOOS == "windows" { // It has no signals: a kill is an exit with the code 1. A worker that gives this code itself says why.
+		hasStopped = w.command.ProcessState.ExitCode() != 1 || w.result != ""
+	}
+	if hasStopped {
 		w.t.Fatalf("the worker stopped before the kill: %s", w.result)
 	}
 }

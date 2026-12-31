@@ -147,7 +147,7 @@ func (d document) requireFields(names ...string) {
 	d.Helper()
 	fields, _ := d.value.(map[string]any)
 	if got := slices.Sorted(maps.Keys(fields)); !slices.Equal(got, slices.Sorted(slices.Values(names))) {
-		d.Errorf("the document has the fields %q, want %q", got, names)
+		d.Errorf("the document has the fields %q, want %q: %v", got, names, d.value)
 	}
 }
 

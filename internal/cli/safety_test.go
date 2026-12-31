@@ -261,7 +261,7 @@ func TestEditor(t *testing.T) {
 	edit := func(script string) answer {
 		t.Helper()
 		editor := h.write("editor.sh", script)
-		return h.with("EDITOR=sh "+editor, store.KeyVariable+"="+key).run("edit", "Tree")
+		return h.with("EDITOR=sh "+editor, store.KeyVariable+"="+key, strings.ToLower(store.KeyVariable)+"="+key).run("edit", "Tree")
 	}
 	leftBehind := func() (texts []string) {
 		found, _ := filepath.Glob(h.path("tmp/*/note.md"))

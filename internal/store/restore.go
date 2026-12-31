@@ -24,6 +24,10 @@ var ErrRestoreInterrupted = errors.New("a restore was interrupted, so there is n
 // lockBlocksRename tells that the system cannot rename a file while it is open. Tests replace it.
 var lockBlocksRename = runtime.GOOS == "windows"
 
+// lockBlocksReading tells that the system lets nobody read the locked bytes of a file, not even the program that locked them
+// if it opens the file again. SQLite locks some after the first GiB.
+const lockBlocksReading = runtime.GOOS == "windows"
+
 // Restore puts a copy of a backup at destination. The key is that of the backup, which is only read.
 // The replaced database keeps its own key.
 //
@@ -103,6 +107,9 @@ func copyBackup(ctx context.Context, backup, target string) error {
 		defer lock.Close()
 		if err := copyFile(ctx, backup+"-wal", target+"-wal"); err != nil {
 			return err
+		}
+		if lockBlocksReading {
+			lock.Close() // The size and the time below still show a change.
 		}
 	}
 	if err := copyFile(ctx, backup, target); err != nil {

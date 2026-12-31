@@ -176,6 +176,22 @@ func TestDeviceNamesThatLookTheSame(t *testing.T) {
 	}
 }
 
+func TestShortDeviceNames(t *testing.T) {
+	for name, want := range map[string]string{
+		"laptop":                              "laptop",
+		strings.Repeat("a", 60):               strings.Repeat("a", 60),
+		strings.Repeat("a", 61):               strings.Repeat("a", 60),
+		strings.Repeat("a", 59) + "é.b":       strings.Repeat("a", 59),
+		strings.Repeat("a", 58) + "e\u0301.b": strings.Repeat("a", 58) + "é",
+		strings.Repeat("a", 59) + " laptop":   strings.Repeat("a", 59),
+	} {
+		got := ShortDeviceName(name)
+		if err := checkDeviceName(got); err != nil || got != want {
+			t.Errorf("%q gives %q, %v, want %q", name, got, err, want)
+		}
+	}
+}
+
 func TestDevices(t *testing.T) {
 	a := newAccess(t)
 	ctx, owner := t.Context(), notes.Owner()

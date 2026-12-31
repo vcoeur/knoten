@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -241,6 +242,50 @@ func TestPathMayHoldAnyCharacter(t *testing.T) {
 		closeStore(t, opened)
 		if files := folderContent(t, folder); len(files) != 2 || files[filepath.Join(folder, name)] == nil {
 			t.Errorf("unexpected files: %d", len(files))
+		}
+	})
+}
+
+func TestDatabaseAddress(t *testing.T) {
+	for path, want := range map[string]string{
+		"/home/ada/notes.db":           "file:///home/ada/notes.db?mode=rw&vfs=layer",
+		"/my notes+é%20&key=1#?;.db":   "file:///my%20notes+%C3%A9%2520&key=1%23%3F;.db?mode=rw&vfs=layer",
+		"C:/Users/Ada Example/n#%?.db": "file:C:/Users/Ada%20Example/n%23%25%3F.db?mode=rw&vfs=layer",
+		"c:/notes.db":                  "file:c:/notes.db?mode=rw&vfs=layer",
+		"//server/share/notes.db":      "file:////server/share/notes.db?mode=rw&vfs=layer",
+		"//?/C:/notes.db":              "file:////%3F/C:/notes.db?mode=rw&vfs=layer",
+	} {
+		if got := databaseAddress(path, "layer", url.Values{"mode": {"rw"}}); got != want {
+			t.Errorf("%s: got %s, want %s", path, got, want)
+		}
+	}
+}
+
+// A path of Windows starts with a drive letter. Elsewhere, a folder with such a name shows that SQLite gets the path unchanged.
+func TestPathThatStartsWithADrive(t *testing.T) {
+	bothKinds(t, func(t *testing.T, key Key) {
+		folder := t.TempDir()
+		drive, others := folder, []string{`\\?\` + folder, strings.ToLower(folder[:1]) + folder[1:]}
+		if runtime.GOOS != "windows" {
+			t.Chdir(folder)
+			drive, others = "C:", nil
+			if err := os.Mkdir(drive, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Not with Create, which gives every path its full form.
+		if err := createEmptyDatabase(filepath.Join(drive, "notes é#.db"), key); err != nil {
+			t.Fatal(err)
+		}
+		for _, folder := range append(others, drive) {
+			if _, err := inspect(filepath.Join(folder, "notes é#.db"), key); err != nil {
+				t.Errorf("in %s: %v", folder, err)
+			}
+			if lock, err := lockFile(filepath.Join(folder, "notes é#.db")); err != nil {
+				t.Errorf("in %s: %v", folder, err)
+			} else {
+				lock.Close()
+			}
 		}
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -374,7 +375,10 @@ func requireDatabase(t *testing.T, path string, key Key, confirmed map[string]in
 
 func TestRestoreOverACrashedDatabase(t *testing.T) {
 	bothKinds(t, func(t *testing.T, key Key) {
-		folder := t.TempDir()
+		folder, err := filepath.EvalSymlinks(t.TempDir()) // Restore returns the real path. On macOS, the one of the test is a link.
+		if err != nil {
+			t.Fatal(err)
+		}
 		path, backup, confirmed := crashedDatabase(t, folder, key)
 		backupContent, err := os.ReadFile(backup)
 		if err != nil {
@@ -532,6 +536,9 @@ func (c watchedContext) Err() error {
 // While Restore copies the old WAL, a change by another program would be missing from the copy.
 func TestRestoreIsAloneWhileItCopiesTheOldWAL(t *testing.T) {
 	for _, blocksRename := range []bool{false, true} {
+		if runtime.GOOS == "windows" && !blocksRename {
+			continue // The rename would fail.
+		}
 		original := lockBlocksRename
 		lockBlocksRename = blocksRename
 		t.Cleanup(func() { lockBlocksRename = original })
@@ -651,6 +658,9 @@ func TestMissingPermissionIsNotReportedAsInUse(t *testing.T) {
 // A connection can open the file just before Restore replaces it. It must not then use the old file
 // with the WAL of the new one.
 func TestConnectionRefusesAFileReplacedWhileItWaited(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not rename an open file")
+	}
 	bothKinds(t, func(t *testing.T, key Key) {
 		folder := t.TempDir()
 		path, other := filepath.Join(folder, "notes.db"), filepath.Join(folder, "other.db")

@@ -190,7 +190,7 @@ These commands are for the database of a device, such as a laptop, that syncs wi
 
 | Command | What it does |
 |---|---|
-| `knoten connect CODE` | Connects this database to the server that made the code with `knoten device add`. It shows the address and what will go there, and asks before it sends anything. `--yes` answers that. `--name NAME` is the name of the device on the server, instead of the name of the computer |
+| `knoten connect CODE` | Connects this database to the server that made the code with `knoten device add`. It shows the address and what will go there, and asks before it sends anything. `--yes` answers that. `--name NAME` is the name of the device on the server, instead of the name of the computer, of which only the first 60 bytes are taken |
 | `knoten sync` | Exchanges notes and files with the server now, and shows how many went each way and what waits, with the reason |
 | `knoten sync status` | Shows the server, the name of this device there, whether it has synced, how many notes and files wait, and the problems of the last try. It asks nothing of the server, and works while a sync runs |
 | `knoten disconnect` | Forgets the server. Every note stays. It also removes a damaged connection. The server still knows the device, so remove it there with `knoten device remove` |

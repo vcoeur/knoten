@@ -86,9 +86,7 @@ func TestEveryKindOfError(t *testing.T) {
 	fails(h, "restore_interrupted", "init", "--database", h.path("halfway.db"))
 	damage(t, h.path("work/copy.db"))
 	fails(h, "damaged", "backup", "restore", "copy.db", "--yes")
-	if runtime.GOOS == "linux" {
-		fails(h.with("HOME=", "XDG_DATA_HOME=", databaseVariable+"="), "system", "list")
-	}
+	fails(h.with("HOME=", "XDG_DATA_HOME=", "LOCALAPPDATA=", databaseVariable+"="), "system", "list")
 	seen[kindStopped] = true // TestStopping covers it.
 	// Making a real command this slow would take a minute. TestSlowSearchesEnd makes the error itself.
 	if kind := kindOf(notes.ErrTooSlow); kind.code == exitUserError {

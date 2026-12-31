@@ -25,6 +25,17 @@ import (
 // The program of the tests notices a change at once. Nothing here waits for the usual minute.
 func init() { syncPace = sync.Pace{Look: 50 * time.Millisecond, Rest: time.Minute, Longest: time.Hour} }
 
+const computerVariable = "KNOTEN_CLI_TEST_COMPUTER" // The name of the computer, unless it is empty.
+
+func init() {
+	computerName = func() (string, error) {
+		if name := os.Getenv(computerVariable); name != "" {
+			return name, nil
+		}
+		return os.Hostname()
+	}
+}
+
 func (s *served) pairingCode() string {
 	s.Helper()
 	return s.json("device", "add", "--public-url", s.start.text("url")).text("code")
@@ -169,7 +180,9 @@ func TestConnectAsksFirst(t *testing.T) {
 	if message := phone.requireFailure("exists", "connect", code, "--yes", "--name", "laptop").text("message"); !strings.Contains(message, "--name") {
 		t.Errorf("got %s", message)
 	}
-	phone.runWithInput(code, "connect", "-", "--yes", "--json").document().requireFields("address", "name", "device_id") // Named as the computer.
+	named := phone.with(computerVariable+"="+strings.Repeat("phone-", 20)+".local").runWithInput(code, "connect", "-", "--yes", "--json").document()
+	named.requireFields("address", "name", "device_id")
+	named.require("name", strings.Repeat("phone-", 10)) // The name of a computer can be longer than that of a device.
 	s.stop()
 	if asked := strings.Count(s.log.String(), "route=/api/v1/pair"); asked != 8 { // Two of each kind of failure, and two that worked.
 		t.Errorf("the server was asked %d times:\n%s", asked, s.log.String())
