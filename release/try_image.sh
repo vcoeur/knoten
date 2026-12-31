@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Use an image of knoten as compose.yaml does, and stop at the first thing that is wrong. No port is published, and the two
-# volumes are new and removed at the end.
+# Use an image of knoten as compose.yaml does, and stop at the first thing that is wrong. Only this computer reaches the server,
+# and the two volumes are new and removed at the end.
 #
 #   release/try_image.sh IMAGE VERSION
 set -euo pipefail
@@ -38,7 +38,7 @@ found=$(knoten search gard)
 [[ $found == *Tree* ]] || fail "the search does not find the note: $found"
 
 echo "knoten serve" >&2
-docker run --detach --name "$name" "${options[@]}" "$image" \
+docker run --detach --name "$name" --publish 127.0.0.1::7979 "${options[@]}" "$image" \
   serve --listen 0.0.0.0:7979 --public-url https://notes.example.org >/dev/null
 health=starting
 for ((second = 0; second < 90; second++)); do
@@ -47,6 +47,9 @@ for ((second = 0; second < 90; second++)); do
   sleep 1
 done
 [[ $health == healthy ]] || fail "the server is $health"
+page=$(curl --silent --show-error --fail --header "Host: notes.example.org" "http://$(docker port "$name" 7979/tcp)/") ||
+  fail "the server does not give its start page"
+[[ $page == *"<script"* ]] || fail "the server has no web pages"
 docker exec "$name" knoten check
 docker exec "$name" knoten backup /data/copy.db
 docker exec "$name" knoten check --database /data/copy.db
