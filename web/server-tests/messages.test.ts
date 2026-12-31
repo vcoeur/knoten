@@ -25,7 +25,7 @@ const refused = (
         typeof sent === "string"
           ? { body: form }
           : { body: JSON.stringify(sent), headers: { "Content-Type": "application/json" } };
-      const response = await fetch(`/api/v1/${path}`, { method: "POST", ...(sent !== null && body) });
+      const response = await fetch(`/api/v2/${path}`, { method: "POST", ...(sent !== null && body) });
       return { status: response.status, document: await response.json() };
     },
     [path, sent] as const,

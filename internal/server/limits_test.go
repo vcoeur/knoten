@@ -69,8 +69,8 @@ func TestAttachments(t *testing.T) {
 	} {
 		content := "<script>alert(1)</script>" + test.name + test.mediaType
 		body, mediaType := form("file", test.name, test.mediaType, content)
-		hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK, `"link":`).text("hash")
-		got := r.ask("GET", "/api/v1/attachments/"+hash+"/content", "", helper).require(http.StatusOK)
+		hash := r.ask("POST", "/api/v2/attachments", body, helper, mediaType).require(http.StatusOK, `"link":`).text("hash")
+		got := r.ask("GET", "/api/v2/attachments/"+hash+"/content", "", helper).require(http.StatusOK)
 		disposition, parameters, err := mime.ParseMediaType(got.header.Get("Content-Disposition"))
 		if err != nil || disposition != test.wantDisposition || parameters["filename"] != test.name || got.header.Get("Content-Type") != test.wantType {
 			t.Errorf("%s: type %q, disposition %q", test.name, got.header.Get("Content-Type"), got.header.Get("Content-Disposition"))
@@ -78,14 +78,14 @@ func TestAttachments(t *testing.T) {
 		if got.body != content || got.header.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(got.header.Get("Content-Security-Policy"), "sandbox; default-src 'none'") {
 			t.Errorf("%s: %q with %v", test.name, got.body, got.header)
 		}
-		head := r.ask("HEAD", "/api/v1/attachments/"+hash+"/content", "", helper).require(http.StatusOK)
+		head := r.ask("HEAD", "/api/v2/attachments/"+hash+"/content", "", helper).require(http.StatusOK)
 		if head.body != "" || head.header.Get("Content-Length") != fmt.Sprint(len(content)) {
 			t.Errorf("%s: HEAD gives %v", test.name, head.header)
 		}
-		r.ask("GET", "/api/v1/attachments/"+strings.ToUpper(hash), "", helper).require(http.StatusOK, fmt.Sprintf(`"size":%d`, len(content)))
+		r.ask("GET", "/api/v2/attachments/"+strings.ToUpper(hash), "", helper).require(http.StatusOK, fmt.Sprintf(`"size":%d`, len(content)))
 	}
 	empty := r.attach("empty.txt", "text/plain", "")
-	r.asOwner("GET", "/api/v1/attachments/"+empty.Hash+"/content", "").require(http.StatusOK)
+	r.asOwner("GET", "/api/v2/attachments/"+empty.Hash+"/content", "").require(http.StatusOK)
 }
 
 func TestBadUploads(t *testing.T) {
@@ -93,11 +93,11 @@ func TestBadUploads(t *testing.T) {
 	helper := r.token("helper", notes.AppendAccess)
 	try := func(status int, body string, mediaType header) response {
 		t.Helper()
-		return r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(status)
+		return r.ask("POST", "/api/v2/attachments", body, helper, mediaType).require(status)
 	}
 	for _, name := range []string{"../secret", `..\secret`, "/etc/passwd", "a\nb", ""} {
 		body, mediaType := form("file", name, "text/plain", "x")
-		got := r.ask("POST", "/api/v1/attachments", body, helper, mediaType)
+		got := r.ask("POST", "/api/v2/attachments", body, helper, mediaType)
 		if got.status == http.StatusOK { // The library keeps the last part of a path.
 			if stored := got.text("name"); strings.ContainsAny(stored, "/\\\n") {
 				t.Errorf("%q is stored as %q", name, stored)
@@ -162,10 +162,10 @@ func TestUploadsThatStop(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.uploadPause = time.Second })
 	helper := r.token("helper", notes.AppendAccess)
 	body, mediaType := form("file", "a.txt", "", strings.Repeat("x", 600<<10))
-	start := r.head("POST /api/v1/attachments", helper, mediaType, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:400<<10]
+	start := r.head("POST /api/v2/attachments", helper, mediaType, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:400<<10]
 
 	r.connect(start).Close()
-	r.eventually("the cut upload is in the log", func() bool { return strings.Contains(r.log.String(), "route=/api/v1/attachments") })
+	r.eventually("the cut upload is in the log", func() bool { return strings.Contains(r.log.String(), "route=/api/v2/attachments") })
 	r.requireNoAttachments()
 
 	answer, err := http.ReadResponse(bufio.NewReader(r.connect(start)), nil)
@@ -198,18 +198,18 @@ func TestSlowAndLargeRequests(t *testing.T) {
 	if content, err := io.ReadAll(slow); err != nil || strings.Contains(string(content), " 200 ") {
 		t.Errorf("a header that never ends: got %q, %v", content, err)
 	}
-	paused := r.connect(r.head("POST /api/v1/notes", helper, "Content-Type: application/json", "Content-Length: 100") + "\r\n{")
+	paused := r.connect(r.head("POST /api/v2/notes", helper, "Content-Type: application/json", "Content-Length: 100") + "\r\n{")
 	if answer, err := http.ReadResponse(bufio.NewReader(paused), nil); err != nil || answer.StatusCode != http.StatusBadRequest {
 		t.Errorf("a body that never ends: got %+v, %v", answer, err)
 	}
 	large := inJSON(map[string]string{"title": "Large", "body": strings.Repeat("x", 5000)})
-	r.ask("POST", "/api/v1/notes", large, helper).require(http.StatusRequestEntityTooLarge, `"error":"over_limit"`)
-	chunked := r.request("POST", "/api/v1/notes", large, helper)
+	r.ask("POST", "/api/v2/notes", large, helper).require(http.StatusRequestEntityTooLarge, `"error":"over_limit"`)
+	chunked := r.request("POST", "/api/v2/notes", large, helper)
 	chunked.ContentLength, chunked.Body = -1, io.NopCloser(strings.NewReader(large))
 	r.send(chunked).require(http.StatusRequestEntityTooLarge, `"error":"over_limit"`)
-	r.ask("POST", "/api/v1/login", inJSON(map[string]string{"password": strings.Repeat("x", 20000)})).require(http.StatusRequestEntityTooLarge)
+	r.ask("POST", "/api/v2/login", inJSON(map[string]string{"password": strings.Repeat("x", 20000)})).require(http.StatusRequestEntityTooLarge)
 	r.ask("GET", "/healthz", "", header("X-Large: "+strings.Repeat("x", 50<<10))).require(http.StatusRequestHeaderFieldsTooLarge)
-	r.ask("GET", "/api/v1/notes", "{}", helper).require(http.StatusBadRequest, "takes no body")
+	r.ask("GET", "/api/v2/notes", "{}", helper).require(http.StatusBadRequest, "takes no body")
 	r.ask("GET", "/healthz", "").require(http.StatusOK)
 }
 
@@ -219,7 +219,7 @@ func TestSlowReader(t *testing.T) {
 	helper := r.token("helper", notes.WriteAccess)
 	file := r.attach("large.bin", "", strings.Repeat("0123456789abcdef", 2<<20/2))
 	r.create("Uses it", "attachment:"+file.Hash, false)
-	connection := r.connect(r.head("GET /api/v1/attachments/"+file.Hash+"/content", helper) + "\r\n")
+	connection := r.connect(r.head("GET /api/v2/attachments/"+file.Hash+"/content", helper) + "\r\n")
 	r.eventually("the request ends", func() bool { return strings.Contains(r.log.String(), "/content") })
 	if content, _ := io.ReadAll(connection); int64(len(content)) >= file.Size {
 		t.Error("the whole file was sent")
@@ -237,7 +237,7 @@ func TestADamagedAttachmentIsNeverSentWhole(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		request := r.request("GET", "/api/v1/attachments/"+file.Hash+"/content", "", r.logIn())
+		request := r.request("GET", "/api/v2/attachments/"+file.Hash+"/content", "", r.logIn())
 		received, err := client.Do(request)
 		if err != nil {
 			t.Fatal(err)
@@ -258,7 +258,7 @@ func TestLargeNotesTakeTurns(t *testing.T) {
 	helper := r.token("helper", notes.WriteAccess)
 	large := r.create("Large", strings.Repeat("wood ", 300_000), false)
 	small := r.create("Small", "x", false)
-	at := "/api/v1/notes/" + large.ID
+	at := "/api/v2/notes/" + large.ID
 	r.ask("GET", at, "", helper).require(http.StatusOK)
 	r.ask("POST", at+"/append", `{"body":"end"}`, helper).require(http.StatusOK)
 	// Both the text and the note are large, and the request must not wait for itself.
@@ -270,13 +270,13 @@ func TestLargeNotesTakeTurns(t *testing.T) {
 	r.asOwner("GET", at, "").require(http.StatusOK)
 	r.asOwner("POST", at+"/append", `{"body":"end"}`).require(http.StatusOK)
 	r.ask("GET", at, "", helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
-	r.ask("GET", "/api/v1/revisions/"+large.RevisionID, "", helper).require(http.StatusServiceUnavailable)
+	r.ask("GET", "/api/v2/revisions/"+large.RevisionID, "", helper).require(http.StatusServiceUnavailable)
 	r.ask("DELETE", at, "", helper).require(http.StatusServiceUnavailable)
 	largeNote := inJSON(map[string]string{"title": "Another", "body": strings.Repeat("wood ", 300_000)})
-	r.ask("POST", "/api/v1/notes", largeNote, helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
-	r.ask("GET", "/api/v1/notes/"+small.ID, "", helper).require(http.StatusOK)
+	r.ask("POST", "/api/v2/notes", largeNote, helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
+	r.ask("GET", "/api/v2/notes/"+small.ID, "", helper).require(http.StatusOK)
 	done()
-	r.ask("POST", "/api/v1/notes", largeNote, helper).require(http.StatusOK)
+	r.ask("POST", "/api/v2/notes", largeNote, helper).require(http.StatusOK)
 	r.ask("DELETE", at, "", helper).require(http.StatusOK)
 	if done, err = r.largeNotes.Take(t.Context(), "", time.Second); err != nil {
 		t.Fatal(err)
@@ -307,7 +307,7 @@ func TestLongTextsOfVisitors(t *testing.T) {
 		path, login := inPath.Replace(route.path), loginFor(route.who)
 		// A page is the same whatever its address says, and only its script reads that.
 		isWrong := func(got response) bool { return got.status < 400 && !route.isPage || len(got.body) > longestAnswer }
-		if route.takesBody && route.path != "/api/v1/attachments" {
+		if route.takesBody && route.path != "/api/v2/attachments" {
 			for _, body := range []string{`{"` + long + `":0}`, `{"title":"` + long + `"}`, `{"title":` + strings.Repeat("1", 7000) + `}`, strings.Repeat("[", 100) + strings.Repeat("]", 100)} {
 				got := r.ask(route.method, strings.ReplaceAll(path, strings.Repeat("%7F", 9000), "x"), body, login...)
 				if got.status != http.StatusRequestEntityTooLarge || !strings.Contains(got.body, `"error":"over_limit"`) || len(got.body) > longestAnswer {
@@ -324,7 +324,7 @@ func TestLongTextsOfVisitors(t *testing.T) {
 			t.Errorf("%s with a long parameter: status %d and %d bytes", route.pattern(), got.status, len(got.body))
 		}
 	}
-	if got := r.ask("GET", "/api/v1/notes?title="+strings.Repeat("%7F", 9000), "", owner); got.status < 400 || len(got.body) > longestAnswer {
+	if got := r.ask("GET", "/api/v2/notes?title="+strings.Repeat("%7F", 9000), "", owner); got.status < 400 || len(got.body) > longestAnswer {
 		t.Errorf("a long title: status %d and %d bytes", got.status, len(got.body))
 	}
 }
@@ -337,7 +337,7 @@ func TestATokenRevokedBeforeItsTurnSavesNothing(t *testing.T) {
 		r := newServer(t)
 		helper := r.token("helper", notes.WriteAccess)
 		note := r.create("Large", large, false)
-		path, body := "/api/v1/notes", values
+		path, body := "/api/v2/notes", values
 		if values == "" {
 			path, body = path+"/"+note.ID+"/append", `{"body":"late"}`
 		}
@@ -381,13 +381,13 @@ func takeAll(t *testing.T, places *turns.ByAgent, agent string) (done func()) {
 func TestATokenHasFewRequestsAtWork(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.turn = 50 * time.Millisecond })
 	helper, other := r.token("helper", notes.WriteAccess), r.token("other", notes.WriteAccess)
-	at := "/api/v1/notes/" + r.create("Tree", "x", false).ID
+	at := "/api/v2/notes/" + r.create("Tree", "x", false).ID
 	body, mediaType := form("file", "a.txt", "", "content")
 	done := takeAll(t, r.agentCalls, "helper")
 	r.ask("GET", at, "", helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
 	r.ask("GET", at, "", other).require(http.StatusOK)
 	r.asOwner("GET", at, "").require(http.StatusOK)
-	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK).text("hash") // Files have their own places.
+	hash := r.ask("POST", "/api/v2/attachments", body, helper, mediaType).require(http.StatusOK).text("hash") // Files have their own places.
 	// It is refused before the server asks for its body, so waiting requests keep no text in memory.
 	waiting := r.connect(r.head("POST "+at+"/append", helper, "Content-Type: application/json", "Content-Length: 100", "Expect: 100-continue") + "\r\n")
 	if answer, err := http.ReadResponse(bufio.NewReader(waiting), nil); err != nil || answer.StatusCode != http.StatusServiceUnavailable {
@@ -397,24 +397,24 @@ func TestATokenHasFewRequestsAtWork(t *testing.T) {
 	r.ask("GET", at, "", helper).require(http.StatusOK)
 	defer takeAll(t, r.agentFiles, "helper")()
 	r.ask("GET", at, "", helper).require(http.StatusOK)
-	r.ask("GET", "/api/v1/attachments/"+hash+"/content", "", other).require(http.StatusOK)
+	r.ask("GET", "/api/v2/attachments/"+hash+"/content", "", other).require(http.StatusOK)
 }
 
 // An agent that sends many requests at once gets an answer to each, even if they wait for longer than a body may take.
 func TestManyRequestsOfOneTokenWait(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.body = 200 * time.Millisecond })
 	helper := r.token("helper", notes.WriteAccess)
-	at := "/api/v1/notes/" + r.create("Tree", "x", false).ID
+	at := "/api/v2/notes/" + r.create("Tree", "x", false).ID
 	calls, files := takeAll(t, r.agentCalls, "helper"), takeAll(t, r.agentFiles, "helper")
 	body, mediaType := form("file", "a.txt", "", "content")
 	var group sync.WaitGroup
 	for range 10 {
 		group.Go(func() { r.ask("POST", at+"/append", `{"body":"y"}`, helper).require(http.StatusOK) })
 		group.Go(func() { r.ask("GET", at, "", helper).require(http.StatusOK) })
-		group.Go(func() { r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK) })
+		group.Go(func() { r.ask("POST", "/api/v2/attachments", body, helper, mediaType).require(http.StatusOK) })
 	}
 	time.Sleep(3 * r.limits.body)
-	if strings.Contains(r.log.String(), "route=/api/v1/") {
+	if strings.Contains(r.log.String(), "route=/api/v2/") {
 		t.Error("a request does not wait")
 	}
 	calls()
@@ -426,8 +426,8 @@ func TestManyRequestsOfOneTokenWait(t *testing.T) {
 func (r *running) askForFiles(hash string, token header) (answers [2]response) {
 	body, mediaType := form("file", "a.txt", "", "content")
 	var group sync.WaitGroup
-	group.Go(func() { answers[0] = r.ask("GET", "/api/v1/attachments/"+hash+"/content", "", token) })
-	group.Go(func() { answers[1] = r.ask("POST", "/api/v1/attachments", body, token, mediaType) })
+	group.Go(func() { answers[0] = r.ask("GET", "/api/v2/attachments/"+hash+"/content", "", token) })
+	group.Go(func() { answers[1] = r.ask("POST", "/api/v2/attachments", body, token, mediaType) })
 	group.Wait()
 	return answers
 }
@@ -436,7 +436,7 @@ func TestARevokedTokenGetsNothingAfterWaiting(t *testing.T) {
 	r := newServer(t)
 	helper := r.token("helper", notes.WriteAccess)
 	body, mediaType := form("file", "b.txt", "", "earlier content")
-	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK).text("hash")
+	hash := r.ask("POST", "/api/v2/attachments", body, helper, mediaType).require(http.StatusOK).text("hash")
 	done := takeAll(t, r.agentFiles, "helper")
 	answered := make(chan [2]response)
 	go func() { answered <- r.askForFiles(hash, helper) }()
@@ -457,7 +457,7 @@ func TestFilesDoNotWaitForLong(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.fileTurn, s.limits.turn = 50*time.Millisecond, time.Hour })
 	helper := r.token("helper", notes.WriteAccess)
 	body, mediaType := form("file", "b.txt", "", "earlier content")
-	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK).text("hash")
+	hash := r.ask("POST", "/api/v2/attachments", body, helper, mediaType).require(http.StatusOK).text("hash")
 	done := takeAll(t, r.agentFiles, "helper")
 	for _, answer := range r.askForFiles(hash, helper) {
 		answer.require(http.StatusServiceUnavailable, `"error":"in_use"`)
@@ -473,11 +473,11 @@ func TestHeadOfAFileAfterALongWait(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.send = 200 * time.Millisecond })
 	helper := r.token("helper", notes.WriteAccess)
 	body, mediaType := form("file", "a.txt", "", "content")
-	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK).text("hash")
+	hash := r.ask("POST", "/api/v2/attachments", body, helper, mediaType).require(http.StatusOK).text("hash")
 	done := takeAll(t, r.agentFiles, "helper")
 	time.AfterFunc(3*r.limits.send, done)
 	// The client of the other tests would hide a cut connection, because it sends such a request again.
-	connection := r.connect(r.head("HEAD /api/v1/attachments/"+hash+"/content", helper) + "\r\n")
+	connection := r.connect(r.head("HEAD /api/v2/attachments/"+hash+"/content", helper) + "\r\n")
 	head, err := http.ReadResponse(bufio.NewReader(connection), &http.Request{Method: http.MethodHead})
 	if err != nil || head.StatusCode != http.StatusOK || head.ContentLength != int64(len("content")) {
 		t.Errorf("got %+v, %v", head, err)
@@ -487,14 +487,14 @@ func TestHeadOfAFileAfterALongWait(t *testing.T) {
 func TestStalledUploadsDoNotBlockTheirToken(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.uploadPause, s.limits.turn = time.Second, 50*time.Millisecond })
 	helper := r.token("helper", notes.WriteAccess)
-	at := "/api/v1/notes/" + r.create("Tree", "x", false).ID
+	at := "/api/v2/notes/" + r.create("Tree", "x", false).ID
 	body, mediaType := form("file", "a.txt", "", "content")
 	for range agentRequests {
-		r.connect(r.head("POST /api/v1/attachments", helper, mediaType, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:20])
+		r.connect(r.head("POST /api/v2/attachments", helper, mediaType, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:20])
 	}
 	r.eventually("all uploads have a place", func() bool { return len(r.agentFiles.Of("helper")) == agentRequests })
 	r.ask("POST", at+"/append", `{"body":"y"}`, helper).require(http.StatusOK)
-	r.ask("POST", "/api/v1/attachments", body, helper, mediaType).require(http.StatusOK) // Once a stalled one has ended.
+	r.ask("POST", "/api/v2/attachments", body, helper, mediaType).require(http.StatusOK) // Once a stalled one has ended.
 }
 
 func TestAPanicLeavesNoTurn(t *testing.T) {
@@ -516,15 +516,15 @@ func TestAPanicLeavesNoTurn(t *testing.T) {
 }
 
 // callsWithoutTurn read one thing, or nothing, so they are quick in every database.
-var callsWithoutTurn = []string{"/api/v1/me", "/api/v1/limits", "/api/v1/notes/{id}", "/api/v1/revisions/{revision}",
-	"/api/v1/attachments/{hash}", "/api/v1/attachments/{hash}/content"}
+var callsWithoutTurn = []string{"/api/v2/me", "/api/v2/limits", "/api/v2/notes/{id}", "/api/v2/revisions/{revision}",
+	"/api/v2/attachments/{hash}", "/api/v2/attachments/{hash}/content"}
 
 // searchesOf returns the addresses of the calls that need a turn: all others with which an agent can read.
 func (r *running) searchesOf(note notes.Note) (paths []string) {
 	for _, route := range routes {
 		if route.method == get && (route.who == reader || route.who == appender || route.who == writer) && !slices.Contains(callsWithoutTurn, route.path) {
 			path := strings.ReplaceAll(route.path, "{id}", note.ID)
-			if path == "/api/v1/search" {
+			if path == "/api/v2/search" {
 				path += "?q=tree"
 			}
 			paths = append(paths, path)
@@ -533,7 +533,7 @@ func (r *running) searchesOf(note notes.Note) (paths []string) {
 	if len(paths) < 10 {
 		r.Errorf("only these calls need a turn: %v", paths)
 	}
-	return append(paths, "/api/v1/notes?title=Tree")
+	return append(paths, "/api/v2/notes?title=Tree")
 }
 
 func TestSearchesTakeTurns(t *testing.T) {
@@ -549,7 +549,7 @@ func TestSearchesTakeTurns(t *testing.T) {
 		r.ask("GET", path, "", helper).require(http.StatusServiceUnavailable, `"error":"in_use"`)
 		r.asOwner("GET", path, "").require(http.StatusOK)
 	}
-	r.ask("GET", "/api/v1/notes/"+note.ID, "", helper).require(http.StatusOK)
+	r.ask("GET", "/api/v2/notes/"+note.ID, "", helper).require(http.StatusOK)
 	done()
 	for _, path := range paths {
 		r.ask("GET", path, "", helper).require(http.StatusOK)
@@ -590,10 +590,10 @@ func TestAWaitingSearchEndsWithItsVisitor(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer done()
-	connection := r.connect(r.head("GET /api/v1/notes/"+note.ID+"/graph", helper) + "\r\n")
+	connection := r.connect(r.head("GET /api/v2/notes/"+note.ID+"/graph", helper) + "\r\n")
 	time.Sleep(100 * time.Millisecond) // So that it waits already.
 	connection.Close()
-	r.eventually("the request ends", func() bool { return strings.Contains(r.log.String(), "route=/api/v1/notes/{id}/graph status=503") })
+	r.eventually("the request ends", func() bool { return strings.Contains(r.log.String(), "route=/api/v2/notes/{id}/graph status=503") })
 }
 
 // The date of the deletion is the same, so only the revision tells that the owner has not seen this text.
@@ -601,15 +601,15 @@ func TestPurgeOnlyWhatTheListShowed(t *testing.T) {
 	r := newServer(t)
 	helper := r.token("helper", notes.WriteAccess)
 	note := r.create("Tree", "x", false)
-	at := "/api/v1/notes/" + note.ID
+	at := "/api/v2/notes/" + note.ID
 	r.asOwner("DELETE", at, "").require(http.StatusOK)
-	seen := r.asOwner("GET", "/api/v1/trash", "").require(http.StatusOK).text("data.0.revision")
+	seen := r.asOwner("GET", "/api/v2/trash", "").require(http.StatusOK).text("data.0.revision")
 	r.ask("POST", at+"/restore", "{}", helper).require(http.StatusOK)
 	r.ask("POST", at+"/append", `{"body":"important"}`, helper).require(http.StatusOK)
 	r.ask("DELETE", at, "", helper).require(http.StatusOK)
 	r.asOwner("POST", at+"/purge", inJSON(map[string]string{"from": seen})).require(http.StatusConflict, `"error":"conflict"`)
 	r.asOwner("GET", at, "").require(http.StatusOK, "important")
-	seen = r.asOwner("GET", "/api/v1/trash", "").text("data.0.revision")
+	seen = r.asOwner("GET", "/api/v2/trash", "").text("data.0.revision")
 	r.asOwner("POST", at+"/purge", inJSON(map[string]string{"from": seen})).require(http.StatusOK)
 	r.asOwner("GET", at, "").require(http.StatusNotFound)
 }
@@ -622,7 +622,7 @@ func TestPages(t *testing.T) {
 		links += fmt.Sprintf("[[Missing %d]] #tag%d ", position, position)
 	}
 	note := r.create("Tree", links, false)
-	for _, path := range []string{"/api/v1/unresolved", "/api/v1/tags", "/api/v1/notes/" + note.ID + "/links"} {
+	for _, path := range []string{"/api/v2/unresolved", "/api/v2/tags", "/api/v2/notes/" + note.ID + "/links"} {
 		r.ask("GET", path+"?limit=2&offset=4", "", helper).require(http.StatusOK, `"total":5`)
 		if got := r.ask("GET", path+"?offset=9", "", helper); got.body != `{"data":[],"total":5}`+"\n" {
 			t.Errorf("%s after the end: got %s", path, got.body)
@@ -632,17 +632,17 @@ func TestPages(t *testing.T) {
 		if query == "limit=" { // As if it were not there.
 			continue
 		}
-		r.ask("GET", "/api/v1/notes?"+query, "", helper).require(http.StatusBadRequest, `"error":"usage"`)
+		r.ask("GET", "/api/v2/notes?"+query, "", helper).require(http.StatusBadRequest, `"error":"usage"`)
 	}
-	r.ask("GET", "/api/v1/notes/"+note.ID+"/graph?depth=6", "", helper).require(http.StatusBadRequest)
-	r.ask("GET", "/api/v1/notes/"+note.ID+"/graph?direction=up", "", helper).require(http.StatusBadRequest)
+	r.ask("GET", "/api/v2/notes/"+note.ID+"/graph?depth=6", "", helper).require(http.StatusBadRequest)
+	r.ask("GET", "/api/v2/notes/"+note.ID+"/graph?direction=up", "", helper).require(http.StatusBadRequest)
 }
 
 func TestPathTricks(t *testing.T) {
 	r := newServer(t)
 	helper := r.token("helper", notes.ReadAccess)
-	for _, path := range []string{"//api/v1/notes", "/api//v1/notes", "/api/v1/../v1/notes", "/api/v1/notes/", "/api/v1/./notes", "/api/v1/notes/%2e%2e/notes", "/api/v1/notes/..%2f..%2fnotes",
-		"/api/v1/attachments/..%2F..%2Fetc%2Fpasswd/content", "/api/v1/attachments/%00/content", "/%2e%2e/%2e%2e/etc/passwd", "/API/V1/notes", "/healthz/"} {
+	for _, path := range []string{"//api/v2/notes", "/api//v2/notes", "/api/v2/../v2/notes", "/api/v2/notes/", "/api/v2/./notes", "/api/v2/notes/%2e%2e/notes", "/api/v2/notes/..%2f..%2fnotes",
+		"/api/v2/attachments/..%2F..%2Fetc%2Fpasswd/content", "/api/v2/attachments/%00/content", "/%2e%2e/%2e%2e/etc/passwd", "/API/V1/notes", "/healthz/"} {
 		got := r.ask("GET", path, "", helper).require(http.StatusNotFound, `"error":"not_found"`)
 		if got.header.Get("Location") != "" {
 			t.Errorf("%s sends to %q", path, got.header.Get("Location"))
@@ -659,7 +659,7 @@ func TestPathTricks(t *testing.T) {
 
 func TestSecurityHeaders(t *testing.T) {
 	r := newServer(t)
-	for _, path := range []string{"/", "/healthz", "/login", "/login?code=x", "/notes/x", "/assets/nothing.js", "/static/nothing.js", "/nothing", "/api/v1/notes", "/api/v1/notes?token=x"} {
+	for _, path := range []string{"/", "/healthz", "/login", "/login?code=x", "/notes/x", "/assets/nothing.js", "/static/nothing.js", "/nothing", "/api/v2/notes", "/api/v2/notes?token=x"} {
 		got := r.ask("GET", path, "")
 		for name, want := range map[string]string{"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
 			"Content-Security-Policy": contentPolicy} {
@@ -677,7 +677,7 @@ func TestTwoEditorsLoseNothing(t *testing.T) {
 	r := newServer(t)
 	helper := r.token("helper", notes.WriteAccess)
 	note := r.create("Tree", "start", false)
-	at := "/api/v1/notes/" + note.ID
+	at := "/api/v2/notes/" + note.ID
 	r.ask("PATCH", at, `{"body":"x"}`, helper).require(http.StatusBadRequest, "from")
 	for round := range 10 {
 		from := r.ask("GET", at, "", helper).text("revision")
@@ -709,7 +709,7 @@ func TestTwoEditorsLoseNothing(t *testing.T) {
 func TestALateRequestAfterANewRevision(t *testing.T) {
 	r := newServer(t)
 	note := r.create("Secret", "x", true)
-	at := "/api/v1/notes/" + note.ID
+	at := "/api/v2/notes/" + note.ID
 	lateID, newID := rand.Text(), rand.Text()
 	late := inJSON(map[string]any{"from": note.RevisionID, "hidden": false, "new_revision": lateID})
 	r.asOwner("PATCH", at, inJSON(map[string]any{"from": note.RevisionID, "hidden": true})).require(http.StatusOK, `"changed":false`, note.RevisionID)
@@ -718,8 +718,8 @@ func TestALateRequestAfterANewRevision(t *testing.T) {
 	r.asOwner("PATCH", at, late).require(http.StatusConflict, `"error":"conflict"`, newID)
 	r.asOwner("PATCH", at, now).require(http.StatusOK, `"revision":"`+newID+`"`) // The same request once more.
 	r.asOwner("GET", at, "").require(http.StatusOK, `"hidden":true`, newID)
-	r.asOwner("GET", "/api/v1/revisions/"+newID, "").require(http.StatusOK)
-	r.asOwner("GET", "/api/v1/revisions/"+lateID, "").require(http.StatusNotFound)
+	r.asOwner("GET", "/api/v2/revisions/"+newID, "").require(http.StatusOK)
+	r.asOwner("GET", "/api/v2/revisions/"+lateID, "").require(http.StatusNotFound)
 
 	r.asOwner("DELETE", at, "").require(http.StatusOK)
 	r.asOwner("PATCH", at, late).require(http.StatusConflict)
@@ -734,13 +734,13 @@ func TestALateRequestAfterANewRevision(t *testing.T) {
 		agent := r.token("agent "+access.String(), access)
 		for _, id := range []string{rand.Text(), hidden.RevisionID, open.RevisionID, "x"} {
 			asked := inJSON(map[string]any{"from": open.RevisionID, "new_revision": id})
-			r.ask("PATCH", "/api/v1/notes/"+open.ID, asked, agent).require(http.StatusForbidden)
+			r.ask("PATCH", "/api/v2/notes/"+open.ID, asked, agent).require(http.StatusForbidden)
 		}
 	}
-	r.ask("PATCH", "/api/v1/notes/"+hidden.ID, again, r.token("helper", notes.WriteAccess)).require(http.StatusForbidden)
+	r.ask("PATCH", "/api/v2/notes/"+hidden.ID, again, r.token("helper", notes.WriteAccess)).require(http.StatusForbidden)
 	for _, id := range []any{hidden.RevisionID, open.RevisionID, strings.ToLower(lateID), ""} {
 		asked := inJSON(map[string]any{"from": open.RevisionID, "body": "y", "new_revision": id})
-		r.asOwner("PATCH", "/api/v1/notes/"+open.ID, asked).require(http.StatusBadRequest, `"error":"invalid"`)
+		r.asOwner("PATCH", "/api/v2/notes/"+open.ID, asked).require(http.StatusBadRequest, `"error":"invalid"`)
 	}
 }
 
@@ -750,30 +750,30 @@ func TestALateTextForTheInbox(t *testing.T) {
 	const id = "01a2b0dd-8990-705f-a009-c99be7d7950f"
 	total := func(want string) {
 		t.Helper()
-		r.asOwner("GET", "/api/v1/inbox", "").require(http.StatusOK, `"total":`+want)
+		r.asOwner("GET", "/api/v2/inbox", "").require(http.StatusOK, `"total":`+want)
 	}
 	text := inJSON(map[string]string{"text": "Look at the oak", "id": id})
-	first := r.asOwner("POST", "/api/v1/inbox", text).require(http.StatusOK, `"id":"`+id+`"`, `"changed":true`)
-	r.asOwner("POST", "/api/v1/inbox", text).require(http.StatusOK, `"id":"`+id+`"`, `"changed":false`, first.text("revision"))
-	r.asOwner("POST", "/api/v1/inbox", inJSON(map[string]string{"text": "Look at it", "id": id})).require(http.StatusBadRequest, `"error":"invalid"`)
+	first := r.asOwner("POST", "/api/v2/inbox", text).require(http.StatusOK, `"id":"`+id+`"`, `"changed":true`)
+	r.asOwner("POST", "/api/v2/inbox", text).require(http.StatusOK, `"id":"`+id+`"`, `"changed":false`, first.text("revision"))
+	r.asOwner("POST", "/api/v2/inbox", inJSON(map[string]string{"text": "Look at it", "id": id})).require(http.StatusBadRequest, `"error":"invalid"`)
 	total("1")
-	r.asOwner("DELETE", "/api/v1/notes/"+id, "").require(http.StatusOK)
-	r.asOwner("POST", "/api/v1/inbox", text).require(http.StatusOK, `"changed":false`)
+	r.asOwner("DELETE", "/api/v2/notes/"+id, "").require(http.StatusOK)
+	r.asOwner("POST", "/api/v2/inbox", text).require(http.StatusOK, `"changed":false`)
 	total("0")
 
 	hidden := r.create("Secret", "x", true)
 	agent := r.token("helper", notes.WriteAccess)
 	for _, taken := range []string{id, hidden.ID, "01a2b0dd-8990-705f-a009-c99be7d79500", "x", ""} {
-		r.ask("POST", "/api/v1/inbox", inJSON(map[string]string{"text": "x", "id": taken}), agent).require(http.StatusForbidden)
+		r.ask("POST", "/api/v2/inbox", inJSON(map[string]string{"text": "x", "id": taken}), agent).require(http.StatusForbidden)
 	}
-	r.asOwner("POST", "/api/v1/inbox", inJSON(map[string]string{"text": "x", "id": hidden.ID})).require(http.StatusBadRequest, `"error":"invalid"`)
-	r.asOwner("GET", "/api/v1/notes/"+hidden.ID, "").require(http.StatusOK, `"body":"x"`, `"hidden":true`)
+	r.asOwner("POST", "/api/v2/inbox", inJSON(map[string]string{"text": "x", "id": hidden.ID})).require(http.StatusBadRequest, `"error":"invalid"`)
+	r.asOwner("GET", "/api/v2/notes/"+hidden.ID, "").require(http.StatusOK, `"body":"x"`, `"hidden":true`)
 }
 
 func TestLockedDatabase(t *testing.T) {
 	r := newServer(t)
 	helper := r.token("helper", notes.WriteAccess)
-	r.ask("GET", "/api/v1/me", "", helper).require(http.StatusOK)
+	r.ask("GET", "/api/v2/me", "", helper).require(http.StatusOK)
 	note := r.create("Tree", "x", false)
 	other := openStore(t, storePath(t, r), r.key, store.Open)
 	isHeld, release := make(chan struct{}), make(chan struct{})
@@ -786,13 +786,13 @@ func TestLockedDatabase(t *testing.T) {
 		})
 	}()
 	<-isHeld
-	r.ask("POST", "/api/v1/notes/"+note.ID+"/append", `{"body":"y"}`, helper).require(http.StatusServiceUnavailable, `"error":"in_use"`, "another program")
-	r.ask("GET", "/api/v1/notes/"+note.ID, "", helper).require(http.StatusOK) // Reading goes on.
+	r.ask("POST", "/api/v2/notes/"+note.ID+"/append", `{"body":"y"}`, helper).require(http.StatusServiceUnavailable, `"error":"in_use"`, "another program")
+	r.ask("GET", "/api/v2/notes/"+note.ID, "", helper).require(http.StatusOK) // Reading goes on.
 	close(release)
 	if err := <-ended; err != nil {
 		t.Fatal(err)
 	}
-	r.ask("POST", "/api/v1/notes/"+note.ID+"/append", `{"body":"y"}`, helper).require(http.StatusOK)
+	r.ask("POST", "/api/v2/notes/"+note.ID+"/append", `{"body":"y"}`, helper).require(http.StatusOK)
 }
 
 func storePath(t *testing.T, r *running) (path string) {
@@ -905,16 +905,16 @@ func TestTheLogTellsNothingPrivate(t *testing.T) {
 	r := newServer(t)
 	helper := r.token("private-agent", notes.WriteAccess)
 	body, mediaType := form("file", "private-file.txt", "", "private-content")
-	hash := r.ask("POST", "/api/v1/attachments", body, helper, mediaType).text("hash")
-	id := r.ask("POST", "/api/v1/notes", `{"title":"private-title","body":"private-body #private-tag"}`, helper).text("id")
-	for _, path := range []string{"/api/v1/notes/" + id, "/api/v1/search?q=private-search", "/api/v1/notes?title=private-missing", "/api/v1/notes?tag=private-tag", "/private-path", "/api/v1/notes?private-parameter=1",
-		"/api/v1/attachments/" + hash + "/content"} {
+	hash := r.ask("POST", "/api/v2/attachments", body, helper, mediaType).text("hash")
+	id := r.ask("POST", "/api/v2/notes", `{"title":"private-title","body":"private-body #private-tag"}`, helper).text("id")
+	for _, path := range []string{"/api/v2/notes/" + id, "/api/v2/search?q=private-search", "/api/v2/notes?title=private-missing", "/api/v2/notes?tag=private-tag", "/private-path", "/api/v2/notes?private-parameter=1",
+		"/api/v2/attachments/" + hash + "/content"} {
 		r.ask("GET", path, "", helper, "User-Agent: private-browser", "Referer: https://private.example", "X-Forwarded-For: 203.0.113.7")
 	}
-	r.ask("POST", "/api/v1/notes", `{"title":"private-title"}`, helper).require(http.StatusConflict)
-	r.ask("POST", "/api/v1/notes", `{"private-field":1}`, helper).require(http.StatusBadRequest)
+	r.ask("POST", "/api/v2/notes", `{"title":"private-title"}`, helper).require(http.StatusConflict)
+	r.ask("POST", "/api/v2/notes", `{"private-field":1}`, helper).require(http.StatusBadRequest)
 	r.ask("PRIVATE-METHOD", "/healthz", "")
-	r.asOwner("GET", "/api/v1/status", "")
+	r.asOwner("GET", "/api/v2/status", "")
 	r.connect("private-garbage\r\n\r\n").Close()
 	r.stop()
 	log := r.log.String()
@@ -923,7 +923,7 @@ func TestTheLogTellsNothingPrivate(t *testing.T) {
 			t.Errorf("the log holds %q", secret)
 		}
 	}
-	for _, wanted := range []string{"route=/api/v1/notes/{id}", "route=none", "method=other", "status=409", "error=title_taken", "milliseconds="} {
+	for _, wanted := range []string{"route=/api/v2/notes/{id}", "route=none", "method=other", "status=409", "error=title_taken", "milliseconds="} {
 		if !strings.Contains(log, wanted) {
 			t.Errorf("%q is not in the log:\n%s", wanted, log)
 		}

@@ -66,7 +66,7 @@ func (d *syncDevice) sendFiles() error {
 			read, err := d.ReadAttachment(d.Context(), notes.Owner(), contentHash, &content)
 			check(d.T, read, err)
 			d.calls["files"]++
-			if got := d.server.ask("POST", "/api/v1/sync/files", fileBody(file, content.String()), d.login); got.status != http.StatusOK {
+			if got := d.server.ask("POST", "/api/v2/sync/files", fileBody(file, content.String()), d.login); got.status != http.StatusOK {
 				d.unsentFiles[contentHash] = got.text("error")
 			}
 		}
@@ -99,7 +99,7 @@ func (d *syncDevice) fetchFiles() error {
 func (d *syncDevice) fetchFile(contentHash string) error {
 	d.Helper()
 	d.calls["files/"]++
-	answer, err := client.Do(d.server.request("GET", "/api/v1/sync/files/"+contentHash, "", d.login))
+	answer, err := client.Do(d.server.request("GET", "/api/v2/sync/files/"+contentHash, "", d.login))
 	check(d.T, 0, err)
 	defer answer.Body.Close()
 	if answer.StatusCode != http.StatusOK {
@@ -167,13 +167,13 @@ func TestDevicesExchangeFiles(t *testing.T) {
 	}
 
 	// An agent sees the files of visible notes only, and is told what is missing only there.
-	r.ask("GET", "/api/v1/attachments/"+hashOf(large), "", helper).require(http.StatusOK, "private-name.txt")
-	r.ask("GET", "/api/v1/attachments/"+hashOf(contents[0]), "", helper).require(http.StatusNotFound, `"error":"not_found"`)
-	r.ask("GET", "/api/v1/attachments/"+hashOf("nowhere")+"/content", "", helper).require(http.StatusNotFound, `"error":"content_missing"`)
+	r.ask("GET", "/api/v2/attachments/"+hashOf(large), "", helper).require(http.StatusOK, "private-name.txt")
+	r.ask("GET", "/api/v2/attachments/"+hashOf(contents[0]), "", helper).require(http.StatusNotFound, `"error":"not_found"`)
+	r.ask("GET", "/api/v2/attachments/"+hashOf("nowhere")+"/content", "", helper).require(http.StatusNotFound, `"error":"content_missing"`)
 	hidden := true
 	changeIn(t, laptop.Notebook, nowhere.ID, notes.Change{Hidden: &hidden})
 	laptop.sync()
-	r.ask("GET", "/api/v1/attachments/"+hashOf("nowhere")+"/content", "", helper).require(http.StatusNotFound, `"error":"not_found"`)
+	r.ask("GET", "/api/v2/attachments/"+hashOf("nowhere")+"/content", "", helper).require(http.StatusNotFound, `"error":"not_found"`)
 
 	// A restored server has the notes but not the files. The device does not trust what it sent before.
 	r.execute(`DELETE FROM attachments`)
@@ -323,22 +323,22 @@ func TestFilesThatTheServerRefuses(t *testing.T) {
 		"too little content": {fileBody(good, "conten"), 400, []string{`"error":"invalid"`, "does not match"}},
 		"a negative size":    {fileBody(negative, "content"), 400, []string{`"error":"invalid"`, "-5 bytes"}},
 	} {
-		got := r.ask("POST", "/api/v1/sync/files", test.body, laptop.login)
+		got := r.ask("POST", "/api/v2/sync/files", test.body, laptop.login)
 		if got.require(test.status, test.parts...); len(got.body) > 1000 || r.attachmentRows() != 0 {
 			t.Errorf("%s: %d rows are left, and the answer is %.300s", name, r.attachmentRows(), got.body)
 		}
 	}
 	many := make([]string, mostMissingFiles+1)
-	r.ask("POST", "/api/v1/sync/files/missing", inJSON(exchange.SyncMissingRequest{Hashes: many}), laptop.login).require(413, "1000 files")
-	r.ask("POST", "/api/v1/sync/files/missing", inJSON(exchange.SyncMissingRequest{Hashes: many[1:]}), laptop.login).require(400, `"error":"invalid"`)
+	r.ask("POST", "/api/v2/sync/files/missing", inJSON(exchange.SyncMissingRequest{Hashes: many}), laptop.login).require(413, "1000 files")
+	r.ask("POST", "/api/v2/sync/files/missing", inJSON(exchange.SyncMissingRequest{Hashes: many[1:]}), laptop.login).require(400, `"error":"invalid"`)
 	twice := inJSON(exchange.SyncMissingRequest{Hashes: []string{good.Hash, hashOf("other"), good.Hash}})
-	r.ask("POST", "/api/v1/sync/files/missing", twice, laptop.login).require(200, `{"data":`+inJSON([]string{good.Hash, hashOf("other")})+`,`)
-	r.ask("POST", "/api/v1/sync/files/missing", `{}`, laptop.login).require(200, `{"data":[],"max_size":1000}`)
-	r.ask("GET", "/api/v1/sync/files/"+good.Hash, "", laptop.login).require(404, `"error":"not_found"`)
+	r.ask("POST", "/api/v2/sync/files/missing", twice, laptop.login).require(200, `{"data":`+inJSON([]string{good.Hash, hashOf("other")})+`,`)
+	r.ask("POST", "/api/v2/sync/files/missing", `{}`, laptop.login).require(200, `{"data":[],"max_size":1000}`)
+	r.ask("GET", "/api/v2/sync/files/"+good.Hash, "", laptop.login).require(404, `"error":"not_found"`)
 
 	// The answer comes although the content does not, and only this file stays behind.
 	tooLarge := strings.Repeat("x", 1001)
-	head := r.head("POST /api/v1/sync/files", laptop.login, "Content-Length: 5000000") + "\r\n"
+	head := r.head("POST /api/v2/sync/files", laptop.login, "Content-Length: 5000000") + "\r\n"
 	answer, err := http.ReadResponse(bufio.NewReader(r.connect(head+fileBody(sharedFile("large.txt", tooLarge), "")+"x")), nil)
 	if err != nil || answer.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Errorf("a file that is too large: got %+v, %v", answer, err)
@@ -367,19 +367,19 @@ func TestFilesLeaveRoomOnTheDisk(t *testing.T) {
 	note := createIn(t, laptop.Notebook, "Note", "")
 	usual := r.limits.freeSpaceForFiles
 	r.limits.freeSpaceForFiles = 1 << 63
-	r.ask("POST", "/api/v1/sync/files", body, laptop.login).require(http.StatusInsufficientStorage, `"error":"disk_full"`, "for this file")
+	r.ask("POST", "/api/v2/sync/files", body, laptop.login).require(http.StatusInsufficientStorage, `"error":"disk_full"`, "for this file")
 	if rows := r.attachmentRows(); rows != 0 {
 		t.Errorf("%d rows are left", rows)
 	}
-	r.ask("POST", "/api/v1/sync/push", inJSON(laptop.pushOf(note)), laptop.login).require(http.StatusOK, `"accepted":true`)
+	r.ask("POST", "/api/v2/sync/push", inJSON(laptop.pushOf(note)), laptop.login).require(http.StatusOK, `"accepted":true`)
 	r.limits.freeSpaceForFiles = usual
 
 	// The announced size counts before any content comes.
 	r.MaxUpload = 1 << 62
 	announced := sharedFile("a.txt", "content")
 	announced.Size = 1 << 60
-	r.ask("POST", "/api/v1/sync/files", fileBody(announced, "content"), laptop.login).require(http.StatusInsufficientStorage)
-	r.ask("POST", "/api/v1/sync/files", body, laptop.login).require(http.StatusOK)
+	r.ask("POST", "/api/v2/sync/files", fileBody(announced, "content"), laptop.login).require(http.StatusInsufficientStorage)
+	r.ask("POST", "/api/v2/sync/files", body, laptop.login).require(http.StatusOK)
 }
 
 // fillsTheDisk is a body after whose first bytes the server has no space left. The request itself changes that, so that nothing else reads
@@ -418,7 +418,7 @@ func TestAFileIsCheckedAgainWhileItComes(t *testing.T) {
 	laptop := r.syncDevice("laptop")
 	large := strings.Repeat("0123456789", 100_000)
 	r.limits.spaceCheck = 1
-	finish := r.slowRequest("/api/v1/sync/files", fileBody(sharedFile("a.txt", large), large), laptop.login)
+	finish := r.slowRequest("/api/v2/sync/files", fileBody(sharedFile("a.txt", large), large), laptop.login)
 	laptop.remove()
 	finish().require(http.StatusUnauthorized, `"error":"unauthorized"`)
 	if rows := r.attachmentRows(); rows != 0 {
@@ -429,7 +429,7 @@ func TestAFileIsCheckedAgainWhileItComes(t *testing.T) {
 	body := fileBody(sharedFile("a.txt", large), large)
 	most := len(body) - 1000
 	phone := r.syncDevice("phone")
-	unwanted := r.connect(r.head("POST /api/v1/sync/files", phone.login, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:most/2])
+	unwanted := r.connect(r.head("POST /api/v2/sync/files", phone.login, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:most/2])
 	r.eventually("a piece is stored", func() bool { return r.attachmentRows() > 1 })
 	phone.remove()
 	io.WriteString(unwanted, body[most/2:most])
@@ -445,14 +445,14 @@ func TestAFileIsCheckedAgainWhileItComes(t *testing.T) {
 	r = newServer(t, func(s *settings) {
 		s.limits.spaceCheck = 1
 		s.routes = slices.Clone(routes)
-		files := slices.IndexFunc(s.routes, func(one route) bool { return one.pattern() == "POST /api/v1/sync/files" })
+		files := slices.IndexFunc(s.routes, func(one route) bool { return one.pattern() == "POST /api/v2/sync/files" })
 		receive := s.routes[files].run
 		s.routes[files].run = func(q *request) error {
 			q.Body = &fillsTheDisk{q.Body, q.server, most / 2}
 			return receive(q)
 		}
 	})
-	coming := r.connect(r.head("POST /api/v1/sync/files", r.device("tablet"), header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:most/2])
+	coming := r.connect(r.head("POST /api/v2/sync/files", r.device("tablet"), header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:most/2])
 	r.eventually("a piece is stored", func() bool { return r.attachmentRows() > 1 })
 	io.WriteString(coming, body[most/2:most])
 	if answer, err := http.ReadResponse(bufio.NewReader(coming), nil); err != nil || answer.StatusCode != http.StatusInsufficientStorage {
@@ -468,7 +468,7 @@ func TestASlowFileHasAnEnd(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.upload = 500 * time.Millisecond })
 	content := strings.Repeat("0123456789", 100_000)
 	body := fileBody(sharedFile("a.txt", content), content)
-	slow := r.connect(r.head("POST /api/v1/sync/files", r.device("laptop"), header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n")
+	slow := r.connect(r.head("POST /api/v2/sync/files", r.device("laptop"), header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n")
 	go func() {
 		for rest := body; rest != ""; rest = rest[min(len(rest), 20_000):] {
 			if _, err := io.WriteString(slow, rest[:min(len(rest), 20_000)]); err != nil {
@@ -491,10 +491,10 @@ func TestFilesOnSlowLines(t *testing.T) {
 	laptop := r.device("laptop")
 	content := strings.Repeat("0123456789", 60_000)
 	body := fileBody(sharedFile("a.txt", content), content)
-	start := r.head("POST /api/v1/sync/files", laptop, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:400_000]
+	start := r.head("POST /api/v2/sync/files", laptop, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:400_000]
 
 	r.connect(start).Close()
-	r.eventually("the cut file is in the log", func() bool { return strings.Contains(r.log.String(), "route=/api/v1/sync/files") })
+	r.eventually("the cut file is in the log", func() bool { return strings.Contains(r.log.String(), "route=/api/v2/sync/files") })
 	if rows := r.attachmentRows(); rows != 0 {
 		t.Errorf("%d rows are left of a cut file", rows)
 	}
@@ -521,13 +521,13 @@ func TestNobodyWaitsForAFile(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.turn, s.limits.fileTurn = 50*time.Millisecond, 50*time.Millisecond })
 	laptop, tablet := r.syncDevice("laptop"), r.syncDevice("tablet")
 	body := fileBody(sharedFile("a.txt", "content"), "content")
-	finishes := []func() response{r.slowRequest("/api/v1/sync/files", body, laptop.login), r.slowRequest("/api/v1/sync/files", body, tablet.login)}
-	r.ask("POST", "/api/v1/sync/files", body, laptop.login).require(http.StatusServiceUnavailable, `"error":"in_use"`) // One file of each device.
+	finishes := []func() response{r.slowRequest("/api/v2/sync/files", body, laptop.login), r.slowRequest("/api/v2/sync/files", body, tablet.login)}
+	r.ask("POST", "/api/v2/sync/files", body, laptop.login).require(http.StatusServiceUnavailable, `"error":"in_use"`) // One file of each device.
 	for _, device := range []*syncDevice{laptop, tablet} {
 		createIn(t, device.Notebook, "Note of the "+device.name, "")
 		device.sync()
 	}
-	r.asOwner("POST", "/api/v1/notes", inJSON(map[string]string{"title": "Large", "body": strings.Repeat("wood ", 300_000)})).require(http.StatusOK)
+	r.asOwner("POST", "/api/v2/notes", inJSON(map[string]string{"title": "Large", "body": strings.Repeat("wood ", 300_000)})).require(http.StatusOK)
 	for _, finish := range finishes {
 		finish().require(http.StatusOK)
 	}
@@ -540,7 +540,7 @@ func TestNotesDoNotWaitForASlowDownload(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.turn = 50 * time.Millisecond })
 	laptop := r.syncDevice("laptop")
 	file := r.attach("large.bin", "", strings.Repeat("0123456789abcdef", 1<<20)) // More than the connection holds, so sending it waits.
-	r.connect(r.head("GET /api/v1/sync/files/"+file.Hash, laptop.login) + "\r\n")
+	r.connect(r.head("GET /api/v2/sync/files/"+file.Hash, laptop.login) + "\r\n")
 	name := "\x00" + r.devices()[0].ID
 	r.eventually("the download has a place", func() bool { return len(r.deviceFiles.Of(name))+len(r.deviceCalls.Of(name)) > 0 })
 	createIn(t, laptop.Notebook, "Note", "")
@@ -557,14 +557,14 @@ func TestDamagedFilesDoNotReachDevices(t *testing.T) {
 	laptop := r.syncDevice("laptop")
 	small, large := r.attach("a.txt", "", "small"), r.attach("b.txt", "", strings.Repeat("0123456789", 100_000))
 	r.execute(`UPDATE attachment_pieces SET bytes = CAST('x' || substr(bytes, 2) AS BLOB)`)
-	r.ask("GET", "/api/v1/sync/files/"+small.Hash, "", laptop.login).require(http.StatusInternalServerError, `"error":"damaged"`, brokenMessage)
+	r.ask("GET", "/api/v2/sync/files/"+small.Hash, "", laptop.login).require(http.StatusInternalServerError, `"error":"damaged"`, brokenMessage)
 	if err := laptop.fetchFile(large.Hash); err == nil {
 		t.Error("a damaged file was taken")
 	}
 	if missing, err := laptop.MissingFiles(t.Context(), notes.Owner(), []string{large.Hash}); err != nil || len(missing) != 1 {
 		t.Errorf("a part of it was kept: %v, %v", missing, err)
 	}
-	head := r.ask("HEAD", "/api/v1/sync/files/"+small.Hash, "", laptop.login).require(http.StatusOK)
+	head := r.ask("HEAD", "/api/v2/sync/files/"+small.Hash, "", laptop.login).require(http.StatusOK)
 	if head.body != "" || head.header.Get("Content-Length") == "5" {
 		t.Errorf("got %+v", head)
 	}

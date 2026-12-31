@@ -62,7 +62,7 @@ const secretLength = 64;
 
 /** Does what a device does with a pairing code: it sends the secret at its start with a name, and gets its token. */
 export async function pairDevice(url: string, code: string, name: string): Promise<{ id: string; token: string }> {
-  const response = await send(`${url}/api/v1/pair`, {
+  const response = await send(`${url}/api/v2/pair`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ secret: code.slice(0, secretLength), name }),

@@ -244,8 +244,8 @@ func (r *running) requireNoEnd(during time.Duration) {
 }
 
 const (
-	hereCall = "/api/v1/pages/here"
-	goneCall = "/api/v1/pages/gone"
+	hereCall = "/api/v2/pages/here"
+	goneCall = "/api/v2/pages/gone"
 )
 
 func TestOnlyPagesOfTheOwnerEndTheServer(t *testing.T) {
@@ -315,7 +315,7 @@ func TestALoginAtTheEndGivesItsTurnBack(t *testing.T) {
 			t.Error("the turn is lost")
 		}
 	}()
-	logInByPassword(&request{Request: r.request("POST", "/api/v1/login", ""), server: r.Server}, loginRequest{ownerPassword})
+	logInByPassword(&request{Request: r.request("POST", "/api/v2/login", ""), server: r.Server}, loginRequest{ownerPassword})
 }
 
 // What a browser does before its page can say anything keeps the server too.
@@ -323,7 +323,7 @@ func TestALoginOrAPageOnItsWayPreventsTheEnd(t *testing.T) {
 	for name, come := range map[string]func(r *running, login header){
 		"a login link that is used": func(r *running, _ header) { r.logIn() },
 		"a login with the password": func(r *running, _ header) {
-			r.ask("POST", "/api/v1/login", inJSON(map[string]string{"password": ownerPassword}), r.origin()).require(http.StatusOK)
+			r.ask("POST", "/api/v2/login", inJSON(map[string]string{"password": ownerPassword}), r.origin()).require(http.StatusOK)
 		},
 		"a page that is loaded": func(r *running, login header) { r.ask("GET", "/notes", "", login).require(http.StatusOK) },
 		"a page that says it is new": func(r *running, login header) {
@@ -365,7 +365,7 @@ func TestStrangersDoNotPreventTheEnd(t *testing.T) {
 	<-isWorking
 	r.ask("GET", "/", "").require(http.StatusOK)
 	r.ask("GET", "/", "", agent).require(http.StatusOK)
-	r.ask("GET", "/api/v1/notes", "", agent).require(http.StatusOK)
+	r.ask("GET", "/api/v2/notes", "", agent).require(http.StatusOK)
 	r.ask("GET", "/login?code=wrong", "").require(http.StatusUnauthorized)
 	r.ask("GET", "/healthz", "").require(http.StatusOK)
 	close(release)

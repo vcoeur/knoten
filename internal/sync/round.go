@@ -350,7 +350,7 @@ func (r *round) takeChanges() error {
 			return err
 		}
 		query := url.Values{"after": {positionText(state.Read)}, "proof": {positionText(state.Proof)}, "limit": {strconv.Itoa(mostNotes)}}
-		page, err := ask[exchange.SyncChanges](r.ctx, r.server, http.MethodGet, "/api/v1/sync/changes?"+query.Encode(), nil, listAnswer)
+		page, err := ask[exchange.SyncChanges](r.ctx, r.server, http.MethodGet, "/api/v2/sync/changes?"+query.Encode(), nil, listAnswer)
 		if err != nil {
 			return err
 		}
@@ -483,7 +483,7 @@ func (r *round) pullAll(wanted []notes.WantedNote) error {
 		for _, note := range wanted {
 			request.Notes = append(request.Notes, exchange.SyncReadNote{ID: note.NoteID, Have: append([]string{}, note.Have...), After: note.After})
 		}
-		answer, err := ask[partsAnswer](r.ctx, r.server, http.MethodPost, "/api/v1/sync/read", request, revisionsAnswer)
+		answer, err := ask[partsAnswer](r.ctx, r.server, http.MethodPost, "/api/v2/sync/read", request, revisionsAnswer)
 		if err != nil {
 			return err
 		}
@@ -694,7 +694,7 @@ func (r *round) push(revisions []exchange.SyncRevision, accept []exchange.SyncAc
 	if request.Accept == nil {
 		request.Accept = []exchange.SyncAccept{}
 	}
-	answer, err := ask[exchange.SyncResults[exchange.SyncPushed]](r.ctx, r.server, http.MethodPost, "/api/v1/sync/push", request, resultsAnswer)
+	answer, err := ask[exchange.SyncResults[exchange.SyncPushed]](r.ctx, r.server, http.MethodPost, "/api/v2/sync/push", request, resultsAnswer)
 	if err != nil {
 		return nil, err
 	}

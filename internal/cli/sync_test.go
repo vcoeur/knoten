@@ -186,7 +186,7 @@ func TestConnectAsksFirst(t *testing.T) {
 	named.requireFields("address", "name", "device_id")
 	named.require("name", strings.Repeat("phone-", 10)) // The name of a computer can be longer than that of a device.
 	s.stop()
-	if asked := strings.Count(s.log.String(), "route=/api/v1/pair"); asked != 8 { // Two of each kind of failure, and two that worked.
+	if asked := strings.Count(s.log.String(), "route=/api/v2/pair"); asked != 8 { // Two of each kind of failure, and two that worked.
 		t.Errorf("the server was asked %d times:\n%s", asked, s.log.String())
 	}
 }
@@ -243,6 +243,60 @@ func TestConnectTellsOfADeviceThatStays(t *testing.T) {
 	s.stop()
 }
 
+// The stand-ins answer and ask as knoten 1.1.1 does.
+func TestConnectWithAnotherVersion(t *testing.T) {
+	older := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/v1/sync" {
+			io.WriteString(writer, `{"protocol":1,"server_id":"SERVER","device":"laptop","time":"2026-01-01T00:00:00.000Z"}`)
+			return
+		}
+		writer.WriteHeader(http.StatusNotFound)
+		io.WriteString(writer, `{"error":"not_found","message":"there is no such call. https://knoten.vcoeur.com/api/ lists them"}`)
+	}))
+	defer older.Close()
+	laptop := newVault(t)
+	code := access.PairingCode{Address: older.URL, Secret: "knoten_pair_" + strings.Repeat("A", 52)}.String()
+	message := laptop.requireFailure("wrong_server", "connect", code, "--yes", "--name", "laptop").text("message")
+	if want := "the server has another version of sync than this program: it does not know this call, so it is older. Update the server, and then connect with a new code. " +
+		"After the update, start `knoten serve` or `knoten open` again if it runs"; message != want {
+		t.Errorf("got %s", message)
+	}
+	laptop.json("sync", "status").require("connection", "<nil>")
+	laptop.connectByHand(older.URL)
+	laptop.create("Tree")
+	message = laptop.requireFailure("wrong_server", "sync").text("message")
+	if want := "the server has another version of sync than this program: it has 1, and this program 2. Update the older one. " +
+		"After the update, start `knoten serve` or `knoten open` again if it runs"; message != want {
+		t.Errorf("got %s", message)
+	}
+	laptop.json("sync", "status").require("notes_to_send", "1")
+	laptop.json("disconnect").require("connection.address", older.URL)
+
+	s := newVault(t).serve()
+	address, err := url.Parse(s.start.text("url"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asVersion1 := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(request *httputil.ProxyRequest) {
+		request.SetURL(address)
+		request.Out.URL.Path = strings.Replace(request.In.URL.Path, "/api/v2/", "/api/v1/", 1)
+	}})
+	defer asVersion1.Close()
+	read, err := access.ReadPairingCode(s.pairingCode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.Address = asVersion1.URL
+	message = laptop.requireFailure("server_failed", "connect", read.String(), "--yes", "--name", "laptop").text("message")
+	if want := "the server answers with the status 410 and the error old_address. The server says: " +
+		`"the calls of this server are at /api/v2 now. A device with knoten 1 must be updated before it can connect"`; message != want {
+		t.Errorf("got %s", message)
+	}
+	laptop.json("sync", "status").require("connection", "<nil>")
+	s.json("device", "list").require("total", "0")
+	s.stop()
+}
+
 // makeSyncErrors makes every kind of error that a sync can end with. fails runs a command, and returns its error.
 func makeSyncErrors(h *home, fails func(kind string, arguments ...string) document) {
 	h.Helper()
@@ -267,8 +321,8 @@ func makeSyncErrors(h *home, fails func(kind string, arguments ...string) docume
 		{http.StatusConflict, `{"error":"outdated","message":"no"}`, "", "server_failed", []string{"409"}}, // No server that works says this here.
 		{http.StatusConflict, `{"error":"no_such_error"}`, "", "server_failed", []string{"409"}},
 		{http.StatusFound, ``, "", "wrong_server", []string{"redirects", "knoten device add --public-url", "knoten disconnect"}},
-		{http.StatusOK, greeting("1", "ANOTHER"), "", "wrong_server", []string{"not the one", "knoten disconnect", "knoten connect"}},
-		{http.StatusOK, greeting("99", "SERVER"), "", "wrong_server", []string{"version", "start `knoten serve`"}},
+		{http.StatusOK, greeting("2", "ANOTHER"), "", "wrong_server", []string{"not the one", "knoten disconnect", "knoten connect"}},
+		{http.StatusOK, greeting("1", "SERVER"), "", "wrong_server", []string{"it has 1, and this program 2. Update the older one", "start `knoten serve`"}},
 		{http.StatusOK, `<html>`, "", "bad_changes", []string{"Error: the answer of the server cannot be used", "in a browser"}},
 	} {
 		fake := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -449,7 +503,7 @@ func TestSyncTellsWhatCameBeforeAnError(t *testing.T) {
 	forward := httputil.NewSingleHostReverseProxy(target)
 	failing := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		// The question for changes comes after what hides a note, and before everything else.
-		if request.URL.Path == "/api/v1/sync/changes" {
+		if request.URL.Path == "/api/v2/sync/changes" {
 			writer.WriteHeader(http.StatusBadGateway)
 			return
 		}

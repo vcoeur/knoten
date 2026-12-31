@@ -22,7 +22,7 @@ const pairWithNewCode = (name: string) =>
   pairDevice(here.knoten.url, JSON.parse(here.knoten.run(["device", "add", "--json"])).code, name);
 const dialog = () => here.page.getByRole("dialog");
 const statusOf = async ({ context }: { context: typeof here.context }) =>
-  (await context.request.get("/api/v1/me")).status();
+  (await context.request.get("/api/v2/me")).status();
 
 /** Opens a note, and types a text into it that cannot be saved without a decision. */
 async function typeUnsavable(page: Page, title: string): Promise<void> {
@@ -72,9 +72,9 @@ it("says so when the server refuses to change logins and tokens", async () => {
   const other = await newVisitor(browser, knoten.url);
   await logIn(other.page, "/settings");
   await logIn(page, "/settings");
-  await refuse(page, "DELETE", "**/api/v1/sessions/*");
-  await refuse(page, "POST", "**/api/v1/tokens/revoke");
-  await refuse(page, "POST", "**/api/v1/tokens");
+  await refuse(page, "DELETE", "**/api/v2/sessions/*");
+  await refuse(page, "POST", "**/api/v2/tokens/revoke");
+  await refuse(page, "POST", "**/api/v2/tokens");
   await logins().getByRole("button", { name: "End", exact: true }).first().click();
   await logins().getByRole("alert").getByText(refusal).waitFor();
   expect(await statusOf(other)).toBe(200);
@@ -129,7 +129,7 @@ it("gives the focus back when a button was disabled or goes away", async () => {
   await expect.poll(focused).toBe("Make a token");
   await tokens().getByRole("button", { name: "Close" }).press("Enter");
   await expect.poll(focused).toBe("INPUT");
-  await refuse(page, "DELETE", "**/api/v1/sessions/*");
+  await refuse(page, "DELETE", "**/api/v2/sessions/*");
   await page.getByRole("button", { name: "Log out" }).press("Enter");
   const logOut = dialog().getByRole("button", { name: "Log out" });
   await expect.poll(() => logOut.isEnabled()).toBe(true);
@@ -142,7 +142,7 @@ it("does not take the focus from a field when an answer comes late", async () =>
   const { page, knoten } = here;
   knoten.run(["token", "create", "slow", "--access", "read"]);
   await logIn(page, "/settings");
-  await page.route("**/api/v1/tokens/revoke", async (route) => {
+  await page.route("**/api/v2/tokens/revoke", async (route) => {
     await new Promise((done) => setTimeout(done, 800));
     await route.continue();
   });
@@ -177,7 +177,7 @@ it("keeps everything when the logout fails, and goes on when only its answer is 
   await typeUnsavable(page, "Ash");
   await page.getByRole("link", { name: "Settings" }).click();
   let answer: "refused" | "never arrives" | "lost" = "refused";
-  await page.route("**/api/v1/sessions/*", async (route) => {
+  await page.route("**/api/v2/sessions/*", async (route) => {
     if (answer === "refused") return route.fulfill({ status: 500, json: { error: "system", message: "" } });
     if (answer === "lost") await route.fetch();
     await route.abort();
@@ -201,7 +201,7 @@ it("keeps everything when the logout fails, and goes on when only its answer is 
 it("does not take a logout for done when the server names no current login", async () => {
   const { page } = here;
   await logIn(page, "/settings");
-  await page.route("**/api/v1/sessions?*", (route) => route.fulfill({ json: { data: [], total: 0 } }));
+  await page.route("**/api/v2/sessions?*", (route) => route.fulfill({ json: { data: [], total: 0 } }));
   await page.getByRole("button", { name: "Log out" }).click();
   await dialog().getByRole("button", { name: "Log out" }).click();
   await dialog().getByRole("alert").waitFor();
@@ -234,7 +234,7 @@ it("lets the user cancel the logout while the server does not answer", async () 
   const isReleased = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/api/v1/notes/*", async (route) => {
+  await page.route("**/api/v2/notes/*", async (route) => {
     if (route.request().method() === "PATCH") await isReleased;
     await route.continue();
   });
@@ -259,7 +259,7 @@ it("does not log out after a cancel during the second count", async () => {
   here.create("Rowan", "one");
   await logIn(page, `/notes/${here.read("Rowan").id}`);
   let isSlow = false;
-  await page.route("**/api/v1/notes/*", async (route) => {
+  await page.route("**/api/v2/notes/*", async (route) => {
     if (route.request().method() !== "PATCH") return route.continue();
     if (isSlow) await new Promise((done) => setTimeout(done, 1500));
     await route.abort();
@@ -348,7 +348,7 @@ it("shows no pairing code while it asks for another one, nor when none comes", a
   const mayAnswer = new Promise<void>((resolve) => {
     answer = resolve;
   });
-  await page.route("**/api/v1/devices/code", async (route) => {
+  await page.route("**/api/v2/devices/code", async (route) => {
     tellAsked();
     await mayAnswer;
     await route.fulfill({ status: 500, json: { error: "system", message: "refused by the test" } });
@@ -407,8 +407,8 @@ it("says so when the server refuses to add or remove a device", async () => {
   const { page, knoten } = here;
   await pairWithNewCode("refused");
   await logIn(page, "/settings");
-  await refuse(page, "DELETE", "**/api/v1/devices/*");
-  await refuse(page, "POST", "**/api/v1/devices/code");
+  await refuse(page, "DELETE", "**/api/v2/devices/*");
+  await refuse(page, "POST", "**/api/v2/devices/code");
   const entry = devices().getByRole("listitem").filter({ hasText: "refused" });
   await entry.getByRole("button", { name: "Remove refused" }).click();
   await entry.getByRole("button", { name: "Confirm" }).click();
@@ -420,7 +420,7 @@ it("says so when the server refuses to add or remove a device", async () => {
   expect(await pairingCode().count()).toBe(0);
   const message =
     "--public-url of this server: not a usable address of a server: its port must be a number from 1 to 65535";
-  await page.route("**/api/v1/devices/code", (route) =>
+  await page.route("**/api/v2/devices/code", (route) =>
     route.fulfill({ status: 400, json: { error: "invalid", message } }),
   );
   await devices().getByRole("button", { name: "Add a device" }).click();
@@ -516,7 +516,7 @@ it("stays at the section that the address names while the others get their conte
   const mayAnswer = new Promise<void>((resolve) => {
     answer = resolve;
   });
-  await page.route("**/api/v1/tokens?*", async (route) => {
+  await page.route("**/api/v2/tokens?*", async (route) => {
     await mayAnswer;
     await route.continue();
   });
@@ -570,7 +570,7 @@ it("tells the damage that a check finds", async () => {
   const { page } = here;
   await logIn(page, "/settings");
   const problem = { note_id: null, detail: "a piece of a file is missing", repairable: false };
-  await page.route("**/api/v1/check", (route) => route.fulfill({ json: { ok: false, data: [problem], total: 1 } }));
+  await page.route("**/api/v2/check", (route) => route.fulfill({ json: { ok: false, data: [problem], total: 1 } }));
   await page.getByRole("button", { name: "Check now" }).click();
   await page.getByText("1 problem was found:").waitFor();
   await page.getByText("a piece of a file is missing").waitFor();

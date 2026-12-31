@@ -120,14 +120,14 @@ it("changes nothing if one of the notes has changed since the page showed it", a
 
 it("keeps the conflict if the second step fails, and finishes it later", async () => {
   const { page } = here;
-  await refuse(page, "DELETE", `**/api/v1/notes/${other.id}?*`);
+  await refuse(page, "DELETE", `**/api/v2/notes/${other.id}?*`);
   await button("Use the other version").click();
   await page.getByText(refusal).waitFor();
   await page.getByText("Both versions have the same content.").waitFor();
   expect(read(firstId).body).toContain("Train at ten.");
   expect(isInTrash(other.id)).toBe(false);
   await counted(1).waitFor();
-  await page.unroute(`**/api/v1/notes/${other.id}?*`);
+  await page.unroute(`**/api/v2/notes/${other.id}?*`);
   await button("Keep the current version").click();
   await outcome("The current version is kept.");
   expect(isInTrash(other.id)).toBe(true);
@@ -137,7 +137,7 @@ it("finds out what a request without an answer has done", async () => {
   const { page } = here;
   /** The server does its work, and its answer gets lost. */
   const loseAnswers = (method: string) =>
-    page.route("**/api/v1/notes/*", async (route) => {
+    page.route("**/api/v2/notes/*", async (route) => {
       if (route.request().method() !== method) return route.fallback();
       await route.fetch();
       return route.abort();
@@ -170,7 +170,7 @@ for (const [choice, told, isReloaded] of [
     const { page } = here;
     let arrive: (() => Promise<number>) | undefined;
     // The browser gets no answer, and the server gets the request only when the test lets it arrive.
-    await page.route(`**/api/v1/notes/${firstId}`, (route) => {
+    await page.route(`**/api/v2/notes/${firstId}`, (route) => {
       const request = route.request();
       if (request.method() !== "PATCH" || arrive) return route.fallback();
       const sent = { method: "PATCH", headers: request.headers(), data: request.postData() ?? "" };
@@ -191,14 +191,14 @@ for (const [choice, told, isReloaded] of [
 it("changes nothing while the note has a text that could not be saved", async () => {
   const { page } = here;
   await page.goto(`/notes/${firstId}`);
-  await refuse(page, "PATCH", "**/api/v1/notes/*");
+  await refuse(page, "PATCH", "**/api/v2/notes/*");
   await page.locator(".cm-content").fill("Only typed so far");
   await page.getByRole("link", { name: "Compare them" }).click();
   await button("Use the other version").click();
   await page.getByText("The latest text of the note could not be saved.").waitFor();
   expect(isInTrash(other.id)).toBe(false);
   await page.waitForTimeout(1000); // The page reads both notes again, and tries to save the text before.
-  await page.unroute("**/api/v1/notes/*");
+  await page.unroute("**/api/v2/notes/*");
   // The text is saved first. Then it is not what the page has shown, and the user sees it before choosing again.
   await button("Use the other version").click();
   await page.getByText(changedMeanwhile).waitFor();

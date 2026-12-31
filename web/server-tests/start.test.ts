@@ -19,7 +19,7 @@ const details = () => here.page.getByRole("complementary");
 const makeNote = (note: object) =>
   here.page.evaluate(async (note) => {
     const headers = { "Content-Type": "application/json" };
-    const answer = await fetch("/api/v1/notes", { method: "POST", headers, body: JSON.stringify(note) });
+    const answer = await fetch("/api/v2/notes", { method: "POST", headers, body: JSON.stringify(note) });
     if (!answer.ok) throw new Error(await answer.text());
     return (await answer.json()).id as string;
   }, note);
@@ -118,7 +118,7 @@ describe("a property with links", () => {
     const file = await page.evaluate(async () => {
       const form = new FormData();
       form.set("file", new File(["Green"], "leaf.txt", { type: "text/plain" }));
-      return (await (await fetch("/api/v1/attachments", { method: "POST", body: form })).json()).hash as string;
+      return (await (await fetch("/api/v2/attachments", { method: "POST", body: form })).json()).hash as string;
     });
     const id = await makeNote({
       title: "Book of trees",

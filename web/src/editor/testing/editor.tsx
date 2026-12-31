@@ -39,7 +39,7 @@ export class OpenEditor {
       ),
       suggestTitles: vi.fn(async () => []),
       openLink: vi.fn(),
-      attachmentUrl: (hash) => `/api/v1/attachments/${hash}/content`,
+      attachmentUrl: (hash) => `/api/v2/attachments/${hash}/content`,
       attachmentInfo: vi.fn(async () => null),
       upload: vi.fn(async (file: File) => ({ hash: "a".repeat(64), name: file.name, mediaType: file.type })),
       ...props,

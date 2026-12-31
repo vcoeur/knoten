@@ -56,7 +56,7 @@ it("does not let a name turn the words around it", async () => {
   const { page, knoten } = here;
   const turned = "\u202e txt.eno";
   const ask = askAs(newToken(`agent ${turned}`));
-  const note = await ask("POST", "/api/v1/notes", { title: `Pine ${turned}`, body: "one" });
+  const note = await ask("POST", "/api/v2/notes", { title: `Pine ${turned}`, body: "one" });
   await logIn(page, `/notes/${note.id}/history`);
   const version = page.getByRole("navigation", { name: "History" }).getByRole("link").first();
   expect(await runsForwards(version, "Current version")).toBe(true);
@@ -81,13 +81,13 @@ it("runs nothing from a name on any screen, and no page is wider than the window
   const ask = askAs(newToken(bad.slice(0, 95)));
   const long = `${bad} ${"W".repeat(800)}`;
   const body = `${bad}\n[x](javascript:alert(4)) ![y](https://evil.example/a.png)\n[[Linked ${bad}]]\n`;
-  await ask("POST", "/api/v1/notes", { title: `Linked ${bad}` });
+  await ask("POST", "/api/v2/notes", { title: `Linked ${bad}` });
   const properties = { [bad]: bad, list: [bad], url: "javascript:alert(5)" };
-  const note = await ask("POST", "/api/v1/notes", { title: long, body, aliases: [`alias ${bad}`], properties });
-  await ask("PATCH", `/api/v1/notes/${note.id}`, { from: note.revision, body: `${body}more ${bad}`, aliases: [] });
-  await ask("POST", "/api/v1/inbox", { text: `${bad} ${"M".repeat(500)}` });
-  const trashed = await ask("POST", "/api/v1/notes", { title: `Trashed ${long}`.slice(0, 900) });
-  await ask("DELETE", `/api/v1/notes/${trashed.id}`);
+  const note = await ask("POST", "/api/v2/notes", { title: long, body, aliases: [`alias ${bad}`], properties });
+  await ask("PATCH", `/api/v2/notes/${note.id}`, { from: note.revision, body: `${body}more ${bad}`, aliases: [] });
+  await ask("POST", "/api/v2/inbox", { text: `${bad} ${"M".repeat(500)}` });
+  const trashed = await ask("POST", "/api/v2/notes", { title: `Trashed ${long}`.slice(0, 900) });
+  await ask("DELETE", `/api/v2/notes/${trashed.id}`);
   await pair(bad.slice(0, 60));
   await pair("W".repeat(60));
 
@@ -141,8 +141,8 @@ it("shows a name in a style of its own, inside its box, and never as nothing", a
   };
   const ids: Record<string, string> = {};
   for (const [name, title] of Object.entries(titles)) {
-    ids[name] = (await ask("POST", "/api/v1/notes", { title })).id;
-    await ask("DELETE", `/api/v1/notes/${ids[name]}`);
+    ids[name] = (await ask("POST", "/api/v2/notes", { title })).id;
+    await ask("DELETE", `/api/v2/notes/${ids[name]}`);
   }
   await logIn(page, "/trash");
   for (const [name, title] of Object.entries(titles)) {
@@ -183,7 +183,7 @@ it("shows the name of a device in a box of its own, so that it cannot pass for t
 it("does not let a name leave its element, nor turn the title of the window", async () => {
   const { page } = here;
   const ask = askAs(newToken("turning"));
-  const note = await ask("POST", "/api/v1/notes", { title: "Larch \u202e\u2069 txt.eno" });
+  const note = await ask("POST", "/api/v2/notes", { title: "Larch \u202e\u2069 txt.eno" });
   await logIn(page, `/notes/${note.id}/history`);
   const name = page.locator("main a").filter({ hasText: "Larch" }).locator("bdi").first();
   expect(await name.textContent()).toBe("Larch  txt.eno");

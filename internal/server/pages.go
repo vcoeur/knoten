@@ -46,7 +46,8 @@ func isForPrograms(path string) bool {
 	return slices.Contains([]string{"api", "assets", "static", "healthz"}, first)
 }
 
-// answerUnknown shows a person the page that says so. A program gets the error.
+// answerUnknown shows a person the page that says so. A program gets the error, and one that was made for knoten 1 learns where the
+// calls are: with not_found, it could think that a note is gone.
 func (s *Server) answerUnknown(w http.ResponseWriter, r *http.Request) {
 	a := w.(*answer)
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.ContentLength == 0 && !isForPrograms(r.URL.Path) {
@@ -55,6 +56,10 @@ func (s *Server) answerUnknown(w http.ResponseWriter, r *http.Request) {
 			a.kind = exchange.KindNotFound
 			return
 		}
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		s.fail(a, r, visitor{}, errOldAddress)
+		return
 	}
 	s.fail(a, r, visitor{}, errNoSuchCall)
 }

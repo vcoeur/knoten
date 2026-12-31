@@ -129,6 +129,9 @@ func (s *Server) warnAboutProxy(r *http.Request) {
 
 var errNoSuchCall = failed(exchange.KindNotFound, "there is no such call. https://knoten.vcoeur.com/api/ lists them")
 
+// errOldAddress also reaches the owner of a device with knoten 1, which shows it when it cannot be paired.
+var errOldAddress = failed(exchange.KindOldAddress, "the calls of this server are at /api/v2 now. A device with knoten 1 must be updated before it can connect")
+
 // request is a request on its way through one route.
 type request struct {
 	*http.Request

@@ -109,14 +109,14 @@ func TestServe(t *testing.T) {
 	s.start.require("password_is_set", "false")
 	link := strings.TrimPrefix(s.start.text("login_link"), s.start.text("url"))
 	cookie, _, _ := strings.Cut(s.require(http.StatusSeeOther, "knoten-", "GET", link, "", ""), ";")
-	s.require(http.StatusOK, `"encrypted":true`, "GET", "/api/v1/status", "", "Cookie: "+cookie)
+	s.require(http.StatusOK, `"encrypted":true`, "GET", "/api/v2/status", "", "Cookie: "+cookie)
 	h.create("Leaf") // Other commands go on working.
-	s.require(http.StatusOK, `"total":2`, "GET", "/api/v1/notes", "", "Cookie: "+cookie)
+	s.require(http.StatusOK, `"total":2`, "GET", "/api/v2/notes", "", "Cookie: "+cookie)
 	h.requireFailure("in_use", "serve", "--listen", "127.0.0.1:0")
 	h.succeed("password", "remove")
-	s.require(http.StatusUnauthorized, "", "GET", "/api/v1/status", "", "Cookie: "+cookie)
+	s.require(http.StatusUnauthorized, "", "GET", "/api/v2/status", "", "Cookie: "+cookie)
 	s.stop()
-	if log := s.log.String(); !strings.Contains(log, "route=/api/v1/status") || strings.Contains(log, "code=") {
+	if log := s.log.String(); !strings.Contains(log, "route=/api/v2/status") || strings.Contains(log, "code=") {
 		t.Errorf("the log is\n%s", log)
 	}
 	h.serve().stop() // It can start again.
@@ -171,7 +171,7 @@ func TestPasswordSet(t *testing.T) {
 	s := h.serve("--public-url", "https://notes.example.org")
 	s.start.require("password_is_set", "true")
 	s.start.require("login_link", "<nil>")
-	s.require(http.StatusOK, "__Host-knoten=", "POST", "/api/v1/login", `{"password":"`+password+`"}`, "")
+	s.require(http.StatusOK, "__Host-knoten=", "POST", "/api/v2/login", `{"password":"`+password+`"}`, "")
 	s.stop()
 	if strings.Contains(s.log.String(), password) {
 		t.Error("the log holds the password")
@@ -192,9 +192,9 @@ func TestTokenCommands(t *testing.T) {
 	h.requireFailure("exists", "token", "create", "day", "--access", "write")
 	s := h.serve()
 	login := "Authorization: Bearer " + day.text("token")
-	s.require(http.StatusOK, `"agent":"day"`, "GET", "/api/v1/me", "", login)
+	s.require(http.StatusOK, `"agent":"day"`, "GET", "/api/v2/me", "", login)
 	h.succeed("token", "revoke", "day")
-	s.require(http.StatusUnauthorized, "", "GET", "/api/v1/me", "", login)
+	s.require(http.StatusUnauthorized, "", "GET", "/api/v2/me", "", login)
 	s.stop()
 	if list := h.succeed("token", "list"); !strings.Contains(list, "REVOKED") || !strings.Contains(list, "last used") || !strings.Contains(list, "never used") {
 		t.Errorf("got %s", list)
@@ -235,7 +235,7 @@ func TestDeviceCommands(t *testing.T) {
 		t.Fatalf("the address is %q, %v", code.Address, err)
 	}
 	var paired struct{ Token string }
-	answer := s.require(http.StatusOK, `"name":"laptop"`, "POST", "/api/v1/pair", `{"secret":"`+code.Secret+`","name":"laptop"}`, "")
+	answer := s.require(http.StatusOK, `"name":"laptop"`, "POST", "/api/v2/pair", `{"secret":"`+code.Secret+`","name":"laptop"}`, "")
 	if err := json.Unmarshal([]byte(answer), &paired); err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestServerAndCommandsWriteTogether(t *testing.T) {
 		group.Go(func() {
 			for number := range each {
 				title := fmt.Sprintf("Server %d %d", writer, number)
-				for path, body := range map[string]string{"/api/v1/notes": `{"title":"` + title + `"}`, "/api/v1/notes/" + shared + "/append": `{"body":"` + title + `."}`} {
+				for path, body := range map[string]string{"/api/v2/notes": `{"title":"` + title + `"}`, "/api/v2/notes/" + shared + "/append": `{"body":"` + title + `."}`} {
 					if status, content, err := s.ask("POST", path, body, login); err != nil || status != http.StatusOK {
 						t.Errorf("%s: got %d %s, %v", title, status, content, err)
 					}
@@ -342,7 +342,7 @@ func TestKilledServerLosesNothingConfirmed(t *testing.T) {
 			group.Go(func() {
 				for number := 0; ; number++ {
 					body := fmt.Sprintf("round %d, writer %d, number %d", round, writer, number)
-					status, content, err := s.ask("POST", "/api/v1/notes", `{"title":"`+body+`","body":"`+body+`"}`, login)
+					status, content, err := s.ask("POST", "/api/v2/notes", `{"title":"`+body+`","body":"`+body+`"}`, login)
 					var note struct{ ID string }
 					if err != nil || status != http.StatusOK || json.Unmarshal([]byte(content), &note) != nil {
 						return
@@ -365,7 +365,7 @@ func TestKilledServerLosesNothingConfirmed(t *testing.T) {
 	h.succeed("check")
 	s := h.serve()
 	for id, body := range confirmed {
-		s.require(http.StatusOK, `"body":"`+body+`"`, "GET", "/api/v1/notes/"+id, "", login)
+		s.require(http.StatusOK, `"body":"`+body+`"`, "GET", "/api/v2/notes/"+id, "", login)
 	}
 	s.stop()
 }

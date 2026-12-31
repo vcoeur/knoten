@@ -45,8 +45,8 @@ describe("Markdown", () => {
     ["references as text", "[a][b]\n\n[b]: https://example.org", ["[a][b]", "", "[b]: https://example.org"]],
     [
       "unsafe links as text",
-      "[a](javascript:alert(1)) [b](/api/v1/notes)",
-      ["[a](javascript:alert(1)) [b](/api/v1/notes)"],
+      "[a](javascript:alert(1)) [b](/api/v2/notes)",
+      ["[a](javascript:alert(1)) [b](/api/v2/notes)"],
     ],
   ];
   for (const [name, text, seen] of cases) {
@@ -153,7 +153,7 @@ describe("a file", () => {
     const editor = new OpenEditor(`x\n\n![A map](attachment:${hash})`, files("image/png"));
     await editor.settle();
     const image = editor.find<HTMLImageElement>(".cm-picture");
-    expect(image?.getAttribute("src")).toBe(`/api/v1/attachments/${hash}/content`);
+    expect(image?.getAttribute("src")).toBe(`/api/v2/attachments/${hash}/content`);
     expect(image?.alt).toBe("A map");
   });
 

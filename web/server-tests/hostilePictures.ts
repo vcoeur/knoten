@@ -15,7 +15,7 @@ export const hostileDiagrams: Record<string, string> = {
   "label in YAML": `flowchart LR\n a@{ shape: rect, label: "${inYAML}" }`,
   "quoted image": `flowchart LR\n a@{ "img": "${elsewhere}/yaml.png", label: "x", w: 60, h: 60 }`,
   "escaped image": `flowchart LR\n a@{ "\\x69mg": "${elsewhere}/yaml2.png", label: "x", w: 60, h: 60 }`,
-  "own server": `flowchart LR\n a@{ "img": "/api/v1/notes", label: "x", w: 60, h: 60 }`,
+  "own server": `flowchart LR\n a@{ "img": "/api/v2/notes", label: "x", w: 60, h: 60 }`,
   icon: `flowchart LR\n a@{ icon: "logos:aws", label: "x" }`,
   "label of an edge": `flowchart LR\n a e1@--> b\n e1@{ label: "${inYAML}", animate: true }`,
   kanban: `kanban\n  a[A]\n    b[B]@{ ticket: "${inYAML}", assigned: "${inYAML}", "img": "${elsewhere}/k.png" }`,

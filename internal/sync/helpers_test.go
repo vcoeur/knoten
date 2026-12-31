@@ -121,7 +121,7 @@ func (s *site) pairingCode() access.PairingCode {
 type line struct {
 	inner http.RoundTripper
 	mutex sync.Mutex
-	asked []string // Such as "POST /api/v1/sync/push".
+	asked []string // Such as "POST /api/v2/sync/push".
 	// before is called for each request, with its number from 1. It can answer by itself or fail. Otherwise the server is asked.
 	before func(number int, request *http.Request) (*http.Response, error)
 	// after gets the answer of the server, and returns it, another one or an error.
@@ -161,7 +161,7 @@ func (l *line) set(before func(int, *http.Request) (*http.Response, error), afte
 	l.before, l.after, l.asked = before, after, nil
 }
 
-// count returns how many requests started with this text, such as "POST /api/v1/sync/files".
+// count returns how many requests started with this text, such as "POST /api/v2/sync/files".
 func (l *line) count(start string) (count int) {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()

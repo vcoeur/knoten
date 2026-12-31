@@ -113,7 +113,7 @@ it("keeps a property value that is not finished, and says why the note is not sa
 
 it("changes no value when the user goes through the types with the arrow keys", async () => {
   await logIn();
-  await call("POST", "/api/v1/notes", { title: "Ash", properties: { story: "a long text" } });
+  await call("POST", "/api/v2/notes", { title: "Ash", properties: { story: "a long text" } });
   await page.goto("/");
   await open("Ash");
   const type = page.getByLabel("Type: story");
@@ -167,12 +167,12 @@ it("counts a text that the browser refused to keep before logging out", async ()
 
 it("calls a note saved only if the server has what the page shows", async () => {
   await logIn();
-  const { id } = await call("POST", "/api/v1/notes", { title: "Secret", hidden: true });
+  const { id } = await call("POST", "/api/v2/notes", { title: "Secret", hidden: true });
   await page.goto(`/notes/${id}`);
   const box = page.getByLabel("Hidden from agents");
   await box.waitFor();
   let isCut = true;
-  await page.route("**/api/v1/notes/*", async (route) => {
+  await page.route("**/api/v2/notes/*", async (route) => {
     const method = route.request().method();
     if (!isCut || !["GET", "PATCH"].includes(method)) return route.continue();
     if (method === "PATCH") await route.fetch(); // The server does it, but its answer is lost.
@@ -193,7 +193,7 @@ it("takes a note for deleted if only the answer was lost", async () => {
   const { id } = read("Plum");
   await logIn();
   await open("Plum");
-  await page.route("**/api/v1/notes/*", async (route) => {
+  await page.route("**/api/v2/notes/*", async (route) => {
     if (route.request().method() !== "DELETE") return route.continue();
     await route.fetch();
     return route.abort();
@@ -225,7 +225,7 @@ it("puts the link to a file into the note for which it was uploaded", async () =
   const isWaiting = new Promise<void>((resolve) => {
     goOn = resolve;
   });
-  await page.route("**/api/v1/attachments", async (route) => {
+  await page.route("**/api/v2/attachments", async (route) => {
     await isWaiting;
     await route.continue();
   });
@@ -269,9 +269,9 @@ it("runs nothing from a hostile note, and shows no line in the differences that 
   const { link } = await page.evaluate(async (bad) => {
     const form = new FormData();
     form.set("file", new File(["<script>opener.ran=1</script>"], `${bad.replaceAll("/", "_")}.html`));
-    return (await fetch("/api/v1/attachments", { method: "POST", body: form })).json();
+    return (await fetch("/api/v2/attachments", { method: "POST", body: form })).json();
   }, bad);
-  const { id } = await call("POST", "/api/v1/notes", {
+  const { id } = await call("POST", "/api/v2/notes", {
     title: `${bad} title`,
     aliases: [`${bad} alias`],
     body: `${bad}\n\n#${tag} #plain\n\n[x](javascript:window.ran=1)\n\n${link}\n`,

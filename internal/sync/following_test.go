@@ -149,14 +149,14 @@ func TestSyncCountsConflictNotes(t *testing.T) {
 	// A conflict note is there although the sync fails after it, so it counts.
 	a.sync()
 	contradict("A maple.", "A willow.")
-	b.line.breakFrom(false, func(_ int, path string) bool { return path == "/api/v1/sync/push" })
+	b.line.breakFrom(false, func(_ int, path string) bool { return path == "/api/v2/sync/push" })
 	if done, err := b.Sync(t.Context()); !errors.Is(err, ErrUnreachable) || done.Conflicts != 1 {
 		t.Errorf("a sync that fails after a conflict gives %+v, %v", done, err)
 	}
 	b.line.calm()
 	b.sync()
 	contradict("A pine.", "A fir.")
-	b.line.breakFrom(false, func(_ int, path string) bool { return path == "/api/v1/sync/push" })
+	b.line.breakFrom(false, func(_ int, path string) bool { return path == "/api/v2/sync/push" })
 	f = b.follow(onlyChanges)
 	f.eventuallyLogs("sync failed")
 	f.stop()

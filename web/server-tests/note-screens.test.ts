@@ -13,7 +13,7 @@ const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, m
 async function createAsAgent(agent: string, note: object): Promise<string> {
   const { knoten } = here;
   const { token } = JSON.parse(knoten.run(["token", "create", agent, "--access", "write", "--json"]));
-  const answer = await fetch(`${knoten.url}/api/v1/notes`, {
+  const answer = await fetch(`${knoten.url}/api/v2/notes`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify(note),
@@ -83,7 +83,7 @@ it("does not remove a note for good that has changed since the list was shown, a
   expect(here.read(maple).body).toContain("much newer work");
   // The list has been read again, and shows the new title of the other one: so another page goes back to the old list.
   await entry("Diary of ten years").waitFor();
-  await page.route("**/api/v1/trash?*", async (route) => {
+  await page.route("**/api/v2/trash?*", async (route) => {
     const answer = await (await route.fetch()).text();
     await route.fulfill({ contentType: "application/json", body: answer.replace("Diary of ten years", "Shopping") });
   });
@@ -166,15 +166,15 @@ it("does not say that a text is in the inbox when it is not", async () => {
   await logIn(page, "/inbox");
   await text().click();
   const before = inboxTotal();
-  await refuse(page, "POST", "**/api/v1/inbox");
+  await refuse(page, "POST", "**/api/v2/inbox");
   await page.keyboard.type("first thought");
   await page.keyboard.press("Control+s");
   await page.getByRole("alert").getByText(refusal).waitFor();
   expect(await kept().count()).toBe(0);
   expect(await text().innerText()).toContain("first thought");
-  await page.unroute("**/api/v1/inbox");
+  await page.unroute("**/api/v2/inbox");
   // What is typed while the answer is on its way is not in the inbox either.
-  await page.route("**/api/v1/inbox", async (route) => {
+  await page.route("**/api/v2/inbox", async (route) => {
     if (route.request().method() === "POST") await pause(1000);
     await route.continue();
   });
@@ -285,7 +285,7 @@ it("shows a revision that was only asked for as one without differences", async 
     const body = JSON.stringify({ from: revision, new_revision: "ABCDEFGHIJKLMNOPQRSTUVWXYZ" });
     const headers = { "Content-Type": "application/json" };
     return (await (await fetch(address, { method: "PATCH", headers, body })).json()).changed;
-  }, `/api/v1/notes/${id}`);
+  }, `/api/v2/notes/${id}`);
   expect(isChanged).toBe(true);
   await page.goto(`/notes/${id}/history`);
   await expect.poll(() => versions().count()).toBe(2);
@@ -309,7 +309,7 @@ it("waits for the text of the note before it asks for its graph", async () => {
   here.create("Leaf", "");
   here.create("Tree", "nothing yet");
   await logIn(page, `/notes/${here.read("Tree").id}`);
-  await page.route("**/api/v1/notes/*", async (route) => {
+  await page.route("**/api/v2/notes/*", async (route) => {
     if (route.request().method() === "PATCH") await pause(800);
     await route.continue();
   });
@@ -357,7 +357,7 @@ it("ignores a late answer for another page of a list", async () => {
     total: 120,
   });
   await logIn(page);
-  await page.route("**/api/v1/inbox?*", async (route) => {
+  await page.route("**/api/v2/inbox?*", async (route) => {
     const offset = new URL(route.request().url()).searchParams.get("offset");
     if (offset === "50") await pause(1000);
     await route.fulfill({ json: pageOf(offset === "50" ? "second" : offset === "100" ? "third" : "first") });

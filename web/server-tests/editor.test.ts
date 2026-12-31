@@ -300,7 +300,7 @@ describe("a note that the user leaves", () => {
   it("gets the link of a file whose upload was not finished", async () => {
     const { page } = here;
     await openFromOther("Dropped");
-    await page.route("**/api/v1/attachments*", async (route) => {
+    await page.route("**/api/v2/attachments*", async (route) => {
       await pause(1_000);
       await route.continue();
     });

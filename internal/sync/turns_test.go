@@ -23,7 +23,7 @@ const greetingPath = "GET /api/v1/sync"
 func (d *device) onFile(before func(number int, request *http.Request) (*http.Response, error)) {
 	files, others := 0, d.line.before
 	d.line.set(func(number int, request *http.Request) (*http.Response, error) {
-		if strings.HasPrefix(request.URL.Path, "/api/v1/sync/files") && request.URL.Path != "/api/v1/sync/files/missing" {
+		if strings.HasPrefix(request.URL.Path, "/api/v2/sync/files") && request.URL.Path != "/api/v2/sync/files/missing" {
 			files++
 			return before(files, request)
 		}
@@ -156,7 +156,7 @@ func (d *device) makeServerLack(contents []string) {
 		missing.Data = append(missing.Data, hashOf(content))
 	}
 	d.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/files/missing" {
+		if request.URL.Path == "/api/v2/sync/files/missing" {
 			return answerWith(request, http.StatusOK, inJSON(missing)), nil
 		}
 		return nil, nil
@@ -191,7 +191,7 @@ func TestFilesGoOnWhileANoteWaitsForLater(t *testing.T) {
 		b.refuseEveryNoteAs(kind, "there is no room")
 		if wantError {
 			b.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-				if request.URL.Path == "/api/v1/sync/push" {
+				if request.URL.Path == "/api/v2/sync/push" {
 					return answerWith(request, http.StatusInsufficientStorage, `{"error":"disk_full","message":"there is no room"}`), nil
 				}
 				return nil, nil
@@ -354,7 +354,7 @@ func TestASyncOfMoreThanADayHasAnEnd(t *testing.T) {
 			contents := a.createWithFiles("Leaf", files)
 			takenAt := map[string]time.Time{}
 			a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-				if request.URL.Path != "/api/v1/sync/files/missing" {
+				if request.URL.Path != "/api/v2/sync/files/missing" {
 					return nil, nil
 				}
 				missing := exchange.SyncMissing{Data: []string{}, MaxSize: 1000}
@@ -401,7 +401,7 @@ func (d *device) liesAboutFiles(contents []string, isVaried, comparesAll bool) {
 	others, questions, pushes := d.line.before, 0, 0
 	d.line.set(func(number int, request *http.Request) (*http.Response, error) {
 		switch request.URL.Path {
-		case "/api/v1/sync/files/missing":
+		case "/api/v2/sync/files/missing":
 			lacking := contents
 			if half := len(contents) / 2; isVaried {
 				questions++
@@ -412,7 +412,7 @@ func (d *device) liesAboutFiles(contents []string, isVaried, comparesAll bool) {
 				missing.Data = append(missing.Data, hashOf(content))
 			}
 			return answerWith(request, http.StatusOK, inJSON(missing)), nil
-		case "/api/v1/sync/push":
+		case "/api/v2/sync/push":
 			if pushes++; comparesAll && pushes%2 == 1 {
 				return answerWith(request, http.StatusConflict, `{"error":"unknown_position","message":"the changes are not known"}`), nil
 			}
@@ -621,7 +621,7 @@ func TestAFileThatArrivesEndsTheFailuresInARow(t *testing.T) {
 func TestTheQuestionForFilesFails(t *testing.T) {
 	inBothDirections(t, 2, func(s *site, d *device, contents []string, moved func(Result) int) {
 		d.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-			if request.URL.Path == "/api/v1/sync/files/missing" {
+			if request.URL.Path == "/api/v2/sync/files/missing" {
 				return answerWith(request, http.StatusForbidden, "<html>No</html>"), nil
 			}
 			return nil, nil
@@ -653,7 +653,7 @@ func TestTheReasonOfARefusalStays(t *testing.T) {
 	tree := createIn(t, a.book, "Tree", "An oak.")
 	const refusal = "it breaks a rule"
 	a.line.set(nil, func(_ int, request *http.Request, answer *http.Response) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/push" {
+		if request.URL.Path == "/api/v2/sync/push" {
 			writeIn(t, a.book, tree.ID, "A beech.")
 			a.refuseEveryNote(refusal)
 		}
@@ -719,7 +719,7 @@ func TestFollowLogsAFaultWhileAFileIsRead(t *testing.T) {
 		return time.Now()
 	}
 	a.line.set(nil, func(_ int, request *http.Request, answer *http.Response) (*http.Response, error) {
-		isNext = request.URL.Path == "/api/v1/sync/files/missing"
+		isNext = request.URL.Path == "/api/v2/sync/files/missing"
 		return answer, nil
 	})
 	f := a.follow(onlyChanges)

@@ -39,7 +39,7 @@ func TestWhoMayUseEachRoute(t *testing.T) {
 	}
 	other := r.device("other")
 	ended := r.logIn()
-	r.ask("DELETE", "/api/v1/sessions", "", ended, r.origin()).require(http.StatusOK)
+	r.ask("DELETE", "/api/v2/sessions", "", ended, r.origin()).require(http.StatusOK)
 	r.secrets.perAddress.atOnce, r.secrets.inTotal.atOnce = 1e6, 1e6 // This test is not about guessing.
 
 	fixed := func(has level, headers ...header) func() (level, []header) {
@@ -99,11 +99,35 @@ func TestARouteMustSayWhoMayUseIt(t *testing.T) {
 		}
 	}
 	for _, method := range []string{"GET", "HEAD", "PUT", "POST", "OPTIONS", "TRACE", "KNOTEN"} {
-		for _, path := range []string{"/api/v1/nothing", "/api/v2/notes", "/api", "/favicon.ico", "/notes/x/y", "/login/x", "/assets/", "/api/v1/notes/x/y/z"} {
+		for _, path := range []string{"/api/v2/nothing", "/api/v3/notes", "/api/v2/sync", "/api", "/favicon.ico", "/notes/x/y", "/login/x", "/assets/", "/api/v2/notes/x/y/z"} {
 			r.ask(method, path, "").require(http.StatusNotFound)
 		}
 	}
-	r.ask("PUT", "/api/v1/notes", "").require(http.StatusNotFound, "no such call")
+	r.ask("PUT", "/api/v2/notes", "").require(http.StatusNotFound, "no such call")
+}
+
+// A program for knoten 1 must not take a note for missing. The answer is the same for everyone, whatever the address names.
+func TestTheAddressesOfVersion1(t *testing.T) {
+	r := newServer(t, withPages)
+	hidden := r.create("Secret", "x", true)
+	callers := map[string][]header{"a stranger": nil, "an agent": {r.token("helper", notes.WriteAccess)}, "a device": {r.device("laptop")}, "the owner": {r.logIn(), r.origin()}}
+	const want = `{"error":"old_address","message":"the calls of this server are at /api/v2 now. A device with knoten 1 must be updated before it can connect"}`
+	requireOld := func(method, path string) {
+		t.Helper()
+		for name, headers := range callers {
+			if got := r.ask(method, path, "", headers...).require(http.StatusGone); strings.TrimSpace(got.body) != want {
+				t.Errorf("%s %s as %s: %s", method, path, name, got.body)
+			}
+		}
+	}
+	for _, route := range routes {
+		if old, isMoved := strings.CutPrefix(route.path, "/api/v2/"); isMoved {
+			requireOld(route.method, "/api/v1/"+strings.NewReplacer("{id}", hidden.ID, "{revision}", hidden.RevisionID).Replace(old))
+		}
+	}
+	requireOld("GET", "/api/v1/notes/"+noID)
+	requireOld("POST", "/api/v1/sync")
+	r.ask("HEAD", "/api/v1/notes", "").require(http.StatusGone)
 }
 
 // The answers for agents are compared with those of a vault that never had a hidden note.
@@ -128,16 +152,16 @@ func TestAgentsNeverLearnOfHiddenNotes(t *testing.T) {
 	other := serve(t, base.key, openStore(t, without, base.key, store.Open))
 
 	ids := []string{tree.ID, leaf.ID, hidden.ID, twin.ID, trashed.ID, holder.ID, noID}
-	paths := []string{"/api/v1/notes", "/api/v1/notes?limit=1", "/api/v1/notes?tag=classified", "/api/v1/notes?title=Secret", "/api/v1/notes?title=Secre", "/api/v1/notes?title=Buried", "/api/v1/resolve?title=Secret", "/api/v1/resolve?title=Buried", "/api/v1/resolve?title=Tree",
-		"/api/v1/search?q=sees", "/api/v1/search?q=secret", "/api/v1/tags", "/api/v1/kinds", "/api/v1/unresolved", "/api/v1/duplicates", "/api/v1/trash", "/api/v1/inbox",
-		"/api/v1/attachments/" + file.Hash, "/api/v1/attachments/" + file.Hash + "/content"}
+	paths := []string{"/api/v2/notes", "/api/v2/notes?limit=1", "/api/v2/notes?tag=classified", "/api/v2/notes?title=Secret", "/api/v2/notes?title=Secre", "/api/v2/notes?title=Buried", "/api/v2/resolve?title=Secret", "/api/v2/resolve?title=Buried", "/api/v2/resolve?title=Tree",
+		"/api/v2/search?q=sees", "/api/v2/search?q=secret", "/api/v2/tags", "/api/v2/kinds", "/api/v2/unresolved", "/api/v2/duplicates", "/api/v2/trash", "/api/v2/inbox",
+		"/api/v2/attachments/" + file.Hash, "/api/v2/attachments/" + file.Hash + "/content"}
 	for _, id := range ids {
 		for _, end := range []string{"", "/links", "/backlinks", "/graph?depth=3", "/revisions"} {
-			paths = append(paths, "/api/v1/notes/"+id+end)
+			paths = append(paths, "/api/v2/notes/"+id+end)
 		}
 	}
 	for _, note := range []notes.Note{tree, hidden, twin, trashed} {
-		paths = append(paths, "/api/v1/revisions/"+note.RevisionID)
+		paths = append(paths, "/api/v2/revisions/"+note.RevisionID)
 	}
 	compare := func(method, path, body string, tokens [2]header) {
 		t.Helper()
@@ -155,7 +179,7 @@ func TestAgentsNeverLearnOfHiddenNotes(t *testing.T) {
 			continue
 		}
 		for _, note := range []notes.Note{hidden, trashed, holder} {
-			at := "/api/v1/notes/" + note.ID
+			at := "/api/v2/notes/" + note.ID
 			compare("PATCH", at, inJSON(map[string]string{"from": note.RevisionID, "body": "y"}), tokens)
 			compare("PATCH", at, `{"from":"OLD","body":"y"}`, tokens)
 			compare("DELETE", at, "", tokens)
@@ -164,14 +188,14 @@ func TestAgentsNeverLearnOfHiddenNotes(t *testing.T) {
 			compare("POST", at+"/restore", "", tokens)
 			compare("POST", at+"/revert", inJSON(map[string]string{"revision": note.RevisionID}), tokens)
 			compare("POST", at+"/unhide", "", tokens)
-			compare("POST", "/api/v1/notes/"+tree.ID+"/revert", inJSON(map[string]string{"revision": note.RevisionID}), tokens)
+			compare("POST", "/api/v2/notes/"+tree.ID+"/revert", inJSON(map[string]string{"revision": note.RevisionID}), tokens)
 		}
-		compare("PATCH", "/api/v1/notes/"+tree.ID, inJSON(map[string]string{"from": tree.RevisionID, "body": "attachment:" + file.Hash}), tokens)
+		compare("PATCH", "/api/v2/notes/"+tree.ID, inJSON(map[string]string{"from": tree.RevisionID, "body": "attachment:" + file.Hash}), tokens)
 	}
 	// The owner sees them, so the comparison above means something.
-	base.asOwner("GET", "/api/v1/notes/"+hidden.ID, "").require(http.StatusOK, "classified")
-	other.asOwner("GET", "/api/v1/notes/"+hidden.ID, "").require(http.StatusNotFound)
-	base.asOwner("GET", "/api/v1/attachments/"+file.Hash+"/content", "").require(http.StatusOK, "hidden content")
+	base.asOwner("GET", "/api/v2/notes/"+hidden.ID, "").require(http.StatusOK, "classified")
+	other.asOwner("GET", "/api/v2/notes/"+hidden.ID, "").require(http.StatusNotFound)
+	base.asOwner("GET", "/api/v2/attachments/"+file.Hash+"/content", "").require(http.StatusOK, "hidden content")
 }
 
 func TestSessionsAndLinks(t *testing.T) {
@@ -195,27 +219,27 @@ func TestSessionsAndLinks(t *testing.T) {
 	r.ask("GET", link, "").require(http.StatusUnauthorized, "does not work")
 
 	session := cookieOf(first)
-	r.ask("GET", "/api/v1/me", "", session).require(http.StatusOK, `"agent":null`, `"access":"owner"`)
-	r.ask("GET", "/api/v1/me", "", header(strings.Replace(string(session), "Cookie: ", "Cookie: "+r.site.cookieName+"=old; ", 1))).require(http.StatusOK)
+	r.ask("GET", "/api/v2/me", "", session).require(http.StatusOK, `"agent":null`, `"access":"owner"`)
+	r.ask("GET", "/api/v2/me", "", header(strings.Replace(string(session), "Cookie: ", "Cookie: "+r.site.cookieName+"=old; ", 1))).require(http.StatusOK)
 	second := r.logIn()
-	list := r.ask("GET", "/api/v1/sessions", "", second).require(http.StatusOK, `"total":2`)
+	list := r.ask("GET", "/api/v2/sessions", "", second).require(http.StatusOK, `"total":2`)
 	if list.text("data.0.current") == list.text("data.1.current") {
 		t.Errorf("one of them is the current one: %s", list.body)
 	}
 	for position := range 2 {
 		if id := list.text(fmt.Sprintf("data.%d.id", position)); list.text(fmt.Sprintf("data.%d.current", position)) == "false" {
-			ended := r.ask("DELETE", "/api/v1/sessions/"+id, "", second, r.origin()).require(http.StatusOK)
+			ended := r.ask("DELETE", "/api/v2/sessions/"+id, "", second, r.origin()).require(http.StatusOK)
 			if ended.header.Get("Set-Cookie") != "" {
 				t.Error("ending another session removes the cookie of this one")
 			}
 		}
 	}
-	r.ask("GET", "/api/v1/me", "", session).require(http.StatusUnauthorized)
-	gone := r.ask("DELETE", "/api/v1/sessions", "", second, r.origin()).require(http.StatusOK)
+	r.ask("GET", "/api/v2/me", "", session).require(http.StatusUnauthorized)
+	gone := r.ask("DELETE", "/api/v2/sessions", "", second, r.origin()).require(http.StatusOK)
 	if !strings.Contains(gone.header.Get("Set-Cookie"), "Max-Age=0") {
 		t.Errorf("the cookie stays: %s", gone.header.Get("Set-Cookie"))
 	}
-	r.ask("GET", "/api/v1/me", "", second).require(http.StatusUnauthorized)
+	r.ask("GET", "/api/v2/me", "", second).require(http.StatusUnauthorized)
 }
 
 func TestPasswordLogin(t *testing.T) {
@@ -225,7 +249,7 @@ func TestPasswordLogin(t *testing.T) {
 	}
 	body := inJSON(map[string]string{"password": ownerPassword})
 	logIn := func(headers ...header) response {
-		return r.ask("POST", "/api/v1/login", body, append(headers, r.host())...)
+		return r.ask("POST", "/api/v2/login", body, append(headers, r.host())...)
 	}
 	logIn().require(http.StatusUnauthorized, "none is set")
 	if err := r.Access.SetPassword(t.Context(), notes.Owner(), ownerPassword); err != nil {
@@ -235,8 +259,8 @@ func TestPasswordLogin(t *testing.T) {
 	if !strings.HasPrefix(cookie, "__Host-knoten=") || !strings.Contains(cookie, "; Secure") {
 		t.Errorf("got the cookie %s", cookie)
 	}
-	r.ask("POST", "/api/v1/login", `{"password":"wrong"}`, r.host()).require(http.StatusUnauthorized)
-	r.ask("POST", "/api/v1/login?password=x", "{}", r.host()).require(http.StatusBadRequest)
+	r.ask("POST", "/api/v2/login", `{"password":"wrong"}`, r.host()).require(http.StatusUnauthorized)
+	r.ask("POST", "/api/v2/login?password=x", "{}", r.host()).require(http.StatusBadRequest)
 	// Another site must not log the visitor in either.
 	logIn("Origin: https://evil.example").require(http.StatusForbidden)
 	logIn("Sec-Fetch-Site: cross-site").require(http.StatusForbidden)
@@ -244,26 +268,26 @@ func TestPasswordLogin(t *testing.T) {
 	if err := r.Access.SetPassword(t.Context(), notes.Owner(), ownerPassword+"!"); err != nil {
 		t.Fatal(err)
 	}
-	r.ask("GET", "/api/v1/me", "", session, r.host()).require(http.StatusUnauthorized)
+	r.ask("GET", "/api/v2/me", "", session, r.host()).require(http.StatusUnauthorized)
 }
 
 func TestTokensOverHTTP(t *testing.T) {
 	r := newServer(t)
-	made := r.asOwner("POST", "/api/v1/tokens", `{"name":"helper","access":"append","expires":"2099-01-31T00:00:00Z"}`).require(http.StatusOK, `"expires":"2099-01-31T00:00:00.000Z"`)
+	made := r.asOwner("POST", "/api/v2/tokens", `{"name":"helper","access":"append","expires":"2099-01-31T00:00:00Z"}`).require(http.StatusOK, `"expires":"2099-01-31T00:00:00.000Z"`)
 	helper := bearer(made.text("token"))
-	r.ask("GET", "/api/v1/me", "", helper).require(http.StatusOK, `"agent":"helper"`, `"access":"append"`)
-	created := r.ask("POST", "/api/v1/notes", `{"title":"From an agent"}`, helper).require(http.StatusOK)
-	r.asOwner("GET", "/api/v1/notes/"+created.text("id")+"/revisions", "").require(http.StatusOK, `"author":"agent:helper"`)
-	r.asOwner("POST", "/api/v1/tokens", `{"name":"helper","access":"read"}`).require(http.StatusConflict, `"error":"exists"`)
-	r.asOwner("POST", "/api/v1/tokens", `{"name":"other","access":"owner"}`).require(http.StatusBadRequest, `"error":"invalid"`)
-	r.asOwner("POST", "/api/v1/tokens", `{"name":"other","access":"read","expires":"2001-01-31T00:00:00Z"}`).require(http.StatusBadRequest)
-	list := r.asOwner("GET", "/api/v1/tokens", "").require(http.StatusOK, `"total":1`)
+	r.ask("GET", "/api/v2/me", "", helper).require(http.StatusOK, `"agent":"helper"`, `"access":"append"`)
+	created := r.ask("POST", "/api/v2/notes", `{"title":"From an agent"}`, helper).require(http.StatusOK)
+	r.asOwner("GET", "/api/v2/notes/"+created.text("id")+"/revisions", "").require(http.StatusOK, `"author":"agent:helper"`)
+	r.asOwner("POST", "/api/v2/tokens", `{"name":"helper","access":"read"}`).require(http.StatusConflict, `"error":"exists"`)
+	r.asOwner("POST", "/api/v2/tokens", `{"name":"other","access":"owner"}`).require(http.StatusBadRequest, `"error":"invalid"`)
+	r.asOwner("POST", "/api/v2/tokens", `{"name":"other","access":"read","expires":"2001-01-31T00:00:00Z"}`).require(http.StatusBadRequest)
+	list := r.asOwner("GET", "/api/v2/tokens", "").require(http.StatusOK, `"total":1`)
 	if strings.Contains(list.body, "knoten_") {
 		t.Errorf("the list shows a token: %s", list.body)
 	}
-	r.asOwner("POST", "/api/v1/tokens/revoke", `{"name":"helper"}`).require(http.StatusOK)
-	r.ask("GET", "/api/v1/me", "", helper).require(http.StatusUnauthorized)
-	r.asOwner("POST", "/api/v1/tokens/revoke", `{"name":"nobody"}`).require(http.StatusNotFound)
+	r.asOwner("POST", "/api/v2/tokens/revoke", `{"name":"helper"}`).require(http.StatusOK)
+	r.ask("GET", "/api/v2/me", "", helper).require(http.StatusUnauthorized)
+	r.asOwner("POST", "/api/v2/tokens/revoke", `{"name":"nobody"}`).require(http.StatusNotFound)
 	r.stop() // Waits until the use of the token is recorded.
 	tokens, err := r.Access.Tokens(t.Context(), notes.Owner())
 	if err != nil || len(tokens) != 1 || time.Since(tokens[0].LastUsed) > 2*time.Hour {
@@ -275,7 +299,7 @@ func TestTokensInAddressesAreRefused(t *testing.T) {
 	r := newServer(t)
 	secret := strings.TrimPrefix(string(r.token("helper", notes.ReadAccess)), "Authorization: Bearer ")
 	escaped := strings.Replace(secret, "knoten_", "%6bnoten%5F", 1)
-	for _, path := range []string{"/api/v1/notes?token=" + secret, "/api/v1/search?q=" + escaped, "/api/v1/notes/" + secret, "/api/v1/notes/" + escaped, "/" + secret, "/healthz?" + secret, "/api/v1/search?q=%zz" + secret} {
+	for _, path := range []string{"/api/v2/notes?token=" + secret, "/api/v2/search?q=" + escaped, "/api/v2/notes/" + secret, "/api/v2/notes/" + escaped, "/" + secret, "/healthz?" + secret, "/api/v2/search?q=%zz" + secret} {
 		got := r.ask("GET", path, "", bearer(secret)).require(http.StatusBadRequest, "Revoke this one")
 		if strings.Contains(got.body, secret[7:]) {
 			t.Errorf("the answer repeats the token: %s", got.body)
@@ -292,11 +316,11 @@ func TestOtherSitesAreRefused(t *testing.T) {
 		r.ask("GET", "/healthz", "", header("Host: "+host)).require(http.StatusOK)
 	}
 	for _, host := range []string{"evil.example", "evil.example" + port, "127.0.0.1", "127.0.0.1:1", "localhost.evil.example" + port, "notes.example.org"} {
-		r.ask("GET", "/api/v1/notes", "", header("Host: "+host), session).require(http.StatusBadRequest, "another name")
+		r.ask("GET", "/api/v2/notes", "", header("Host: "+host), session).require(http.StatusBadRequest, "another name")
 	}
 	create := func(status int, headers ...header) {
 		t.Helper()
-		got := r.ask("POST", "/api/v1/notes", inJSON(map[string]string{"title": fmt.Sprint("Note ", time.Now().UnixNano())}), headers...).require(status)
+		got := r.ask("POST", "/api/v2/notes", inJSON(map[string]string{"title": fmt.Sprint("Note ", time.Now().UnixNano())}), headers...).require(status)
 		for name := range got.header {
 			if strings.HasPrefix(name, "Access-Control-") {
 				t.Errorf("the header %s lets other sites in", name)
@@ -314,10 +338,10 @@ func TestOtherSitesAreRefused(t *testing.T) {
 	create(http.StatusForbidden, session, r.origin(), "Sec-Fetch-Site: cross-site", "Origin: https://evil.example")
 	create(http.StatusOK, helper)
 	create(http.StatusForbidden, helper, "Origin: https://evil.example")
-	r.ask("OPTIONS", "/api/v1/notes", "", "Origin: https://evil.example", "Access-Control-Request-Method: POST").require(http.StatusNotFound)
+	r.ask("OPTIONS", "/api/v2/notes", "", "Origin: https://evil.example", "Access-Control-Request-Method: POST").require(http.StatusNotFound)
 	// The types that a form of another site can send.
 	for _, mediaType := range []string{"text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", ""} {
-		r.ask("POST", "/api/v1/notes", `{"title":"Form"}`, helper, header("Content-Type: "+mediaType)).require(http.StatusBadRequest, "application/json")
+		r.ask("POST", "/api/v2/notes", `{"title":"Form"}`, helper, header("Content-Type: "+mediaType)).require(http.StatusBadRequest, "application/json")
 	}
 }
 
@@ -368,7 +392,7 @@ func TestGuessingPasswords(t *testing.T) {
 		t.Fatal(err)
 	}
 	try := func(password, from string) response {
-		return r.ask("POST", "/api/v1/login", inJSON(map[string]string{"password": password}), r.host(), header("X-Forwarded-For: "+from))
+		return r.ask("POST", "/api/v2/login", inJSON(map[string]string{"password": password}), r.host(), header("X-Forwarded-For: "+from))
 	}
 	home := "203.0.113.200"
 	try(ownerPassword, home).require(http.StatusOK)
@@ -406,9 +430,9 @@ func TestGuessingPasswords(t *testing.T) {
 func TestForwardedAddressNeedsATrustedProxy(t *testing.T) {
 	r := newServer(t)
 	for position := range r.passwords.perAddress.atOnce {
-		r.ask("POST", "/api/v1/login", `{"password":"x"}`, header(fmt.Sprintf("X-Forwarded-For: 192.0.2.%d", position))).require(http.StatusUnauthorized)
+		r.ask("POST", "/api/v2/login", `{"password":"x"}`, header(fmt.Sprintf("X-Forwarded-For: 192.0.2.%d", position))).require(http.StatusUnauthorized)
 	}
-	r.ask("POST", "/api/v1/login", `{"password":"x"}`, "X-Forwarded-For: 192.0.2.99").require(http.StatusTooManyRequests)
+	r.ask("POST", "/api/v2/login", `{"password":"x"}`, "X-Forwarded-For: 192.0.2.99").require(http.StatusTooManyRequests)
 }
 
 func TestWarningsAboutAProxy(t *testing.T) {
@@ -452,8 +476,8 @@ func TestOnlyAFewCookiesAreLookedUp(t *testing.T) {
 	after := func(count int) header {
 		return header("Cookie: " + strings.Repeat(r.site.cookieName+"=wrong; ", count) + session)
 	}
-	r.ask("GET", "/api/v1/me", "", after(mostSessionCookies-1)).require(http.StatusOK)
-	r.ask("GET", "/api/v1/me", "", after(mostSessionCookies)).require(http.StatusUnauthorized)
+	r.ask("GET", "/api/v2/me", "", after(mostSessionCookies-1)).require(http.StatusOK)
+	r.ask("GET", "/api/v2/me", "", after(mostSessionCookies)).require(http.StatusUnauthorized)
 }
 
 // Each check of a password needs 64 MB. A login that waits for the database keeps its turn, so the others must wait too.
@@ -468,7 +492,7 @@ func TestOnePasswordIsCheckedAtATime(t *testing.T) {
 	err := r.Store.Write(t.Context(), func(*sql.Tx) error {
 		for range logins {
 			go func() {
-				answers <- r.ask("POST", "/api/v1/login", inJSON(map[string]string{"password": ownerPassword}))
+				answers <- r.ask("POST", "/api/v2/login", inJSON(map[string]string{"password": ownerPassword}))
 			}()
 		}
 		for range logins - 1 {
@@ -494,13 +518,13 @@ func TestGuessingTokensAndLinks(t *testing.T) {
 	good := r.token("helper", notes.ReadAccess)
 	statuses := []int{}
 	for range r.secrets.perAddress.atOnce + 1 {
-		statuses = append(statuses, r.ask("GET", "/api/v1/me", "", bearer("knoten_"+strings.Repeat("B", 52))).status)
+		statuses = append(statuses, r.ask("GET", "/api/v2/me", "", bearer("knoten_"+strings.Repeat("B", 52))).status)
 	}
 	if statuses[0] != http.StatusUnauthorized || statuses[len(statuses)-1] != http.StatusTooManyRequests || !slices.IsSorted(statuses) {
 		t.Errorf("got %v", statuses)
 	}
 	r.ask("GET", "/login?code=x", "").require(http.StatusTooManyRequests)
-	r.ask("GET", "/api/v1/me", "", good).require(http.StatusOK) // The right one always works.
+	r.ask("GET", "/api/v2/me", "", good).require(http.StatusOK) // The right one always works.
 	r.ask("GET", strings.TrimPrefix(r.LoginLink, r.URL()), "").require(http.StatusSeeOther)
 }
 

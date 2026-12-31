@@ -109,7 +109,7 @@ func requireExample(t *testing.T, name, section string, key store.Key) {
 		t.Fatal("there is no example")
 	}
 	r, variables := newExampleServer(t, key)
-	if name == "GET /api/v1/conflicts" { // Only here: it would appear in the lists of the other examples.
+	if name == "GET /api/v2/conflicts" { // Only here: it would appear in the lists of the other examples.
 		r.conflict(r.syncDevice("tablet"), variables.Replace("$NOTE"), "An oak.", "An elm.")
 	}
 	lines, body, _ := strings.Cut(variables.Replace(example[1]), "\n\n")

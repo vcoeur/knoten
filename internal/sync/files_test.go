@@ -16,7 +16,7 @@ import (
 	"github.com/vcoeur/knoten/internal/server"
 )
 
-const getFilePath = "GET /api/v1/sync/files/"
+const getFilePath = "GET /api/v2/sync/files/"
 
 // countFiles returns how many files a device has fetched.
 func (d *device) countFetched() (count int) {
@@ -103,7 +103,7 @@ func TestTheFileOfAHiddenNoteFollowsIt(t *testing.T) {
 
 	diary := check(a.book.Create(t.Context(), notes.Owner(), notes.Content{Title: "Diary", Body: attachIn(t, a.book, "page.txt", "Nobody reads this")}, true))(t)
 	a.line.set(func(number int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/files" {
+		if request.URL.Path == "/api/v2/sync/files" {
 			status := check(a.Status(t.Context()))(t)
 			if got, err := s.notes.Get(t.Context(), notes.Owner(), diary.ID); err != nil || !got.Hidden || status.NotesToSend != 0 {
 				t.Errorf("when its file is sent, the note is %+v, %v on the server, and the laptop waits for %+v", got, err, status)
@@ -129,11 +129,11 @@ func TestAFileThatIsNotTheOneAskedFor(t *testing.T) {
 	a.sync()
 	asked, other := hashOf("Brown"), hashOf("Green")
 	b.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.Method != http.MethodGet || request.URL.Path != "/api/v1/sync/files/"+asked {
+		if request.Method != http.MethodGet || request.URL.Path != "/api/v2/sync/files/"+asked {
 			return nil, nil
 		}
 		elsewhere := request.Clone(request.Context())
-		elsewhere.URL.Path = "/api/v1/sync/files/" + other
+		elsewhere.URL.Path = "/api/v2/sync/files/" + other
 		return b.line.inner.RoundTrip(elsewhere)
 	}, nil)
 	result := check(b.Round(t.Context()))(t)
@@ -160,7 +160,7 @@ func TestAFileThatArrivesDamaged(t *testing.T) {
 	createIn(t, a.book, "Tree", "See "+attachIn(t, a.book, "bark.txt", content))
 	a.sync()
 	b.line.set(nil, func(_ int, request *http.Request, answer *http.Response) (*http.Response, error) {
-		if request.Method != http.MethodGet || !strings.HasPrefix(request.URL.Path, "/api/v1/sync/files/") {
+		if request.Method != http.MethodGet || !strings.HasPrefix(request.URL.Path, "/api/v2/sync/files/") {
 			return answer, nil
 		}
 		body := check(io.ReadAll(answer.Body))(t)
@@ -252,7 +252,7 @@ func (d *device) requireNoPause() {
 // refuseLargeFiles makes the line answer as a proxy that takes no body of more than 1000 bytes.
 func (d *device) refuseLargeFiles() {
 	d.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path != "/api/v1/sync/files" || request.ContentLength <= 1000 {
+		if request.URL.Path != "/api/v2/sync/files" || request.ContentLength <= 1000 {
 			return nil, nil
 		}
 		return answerWith(request, http.StatusRequestEntityTooLarge, "<html>Request entity too large</html>"), nil
@@ -309,7 +309,7 @@ func TestAPostponedFileWaitsAsLongAsTheServerAsks(t *testing.T) {
 	tree := createIn(t, a.book, "Tree", "See "+attachIn(t, a.book, "bark.txt", "Brown")+" and "+attachIn(t, a.book, "leaf.txt", "Green"))
 	a.sync()
 	b.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path != "/api/v1/sync/files/"+hashOf("Brown") {
+		if request.URL.Path != "/api/v2/sync/files/"+hashOf("Brown") {
 			return nil, nil
 		}
 		return answerWith(request, http.StatusServiceUnavailable, `{"error":"in_use","message":"others are at work"}`, "Retry-After", "3000"), nil
@@ -383,7 +383,7 @@ func TestAFileThatIsAttachedWhileFilesAreSent(t *testing.T) {
 	createIn(t, a.book, "Leaf", attachIn(t, a.book, "leaf.txt", "Green"))
 	isAttached := false
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/files/missing" && !isAttached {
+		if request.URL.Path == "/api/v2/sync/files/missing" && !isAttached {
 			isAttached = true
 			// Its hash comes before the one of the first file. Otherwise the same round could still list it.
 			createIn(t, a.book, "Bark", attachIn(t, a.book, "bark.txt", "Brown"))

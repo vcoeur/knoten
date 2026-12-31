@@ -2,6 +2,10 @@
 
 `knoten serve` answers the calls below. [server.md](server.md) tells how to start it and how to put it on the internet. The JSON is the same as that of the command line with `--json`: see [commands.md](commands.md).
 
+## The version
+
+The calls are at `/api/v2`. The calls of knoten 1 at `/api/v1` are gone: every address there gets the error `old_address`, whoever asks. Only [`GET /api/v1/sync`](#get-apiv1sync) stays, for every version. A device asks there first, so that it can tell when it does not fit the server.
+
 ## Asking
 
 - **An agent** sends its token with each request: `Authorization: Bearer knoten_…`. `knoten token create NAME --access read` makes one. A token in an address is refused.
@@ -9,7 +13,7 @@
 - **A device of the owner** sends its own token in the same way: `Authorization: Bearer knoten_device_…`. It gets the token once, for a pairing code: see [Devices](#devices).
 - If a request has a token and a cookie, only the token counts.
 - `Host` must be the name of the server. Changes that come from other web sites are refused. Reading is not, but browsers send no cookie with such a request, or do not show the answer to the other site.
-- A body is JSON with `Content-Type: application/json`, except for an uploaded file and a [file from a device](#post-apiv1syncfiles). An unknown field and an unknown parameter are errors.
+- A body is JSON with `Content-Type: application/json`, except for an uploaded file and a [file from a device](#post-apiv2syncfiles). An unknown field and an unknown parameter are errors.
 - **The shape of a JSON body is limited**, and a body that breaks one of these rules gets `over_limit` before it is read. Every note that keeps [the limits of a note](internals.md#what-a-note-is) fits them, however its text is escaped:
     - It has at most 750,000 values and names, and 400,000 in the calls for sync. Lists and objects count too.
     - Each name, text and number has at most 6000 bytes, as it is written in the JSON. Only these fields can be longer: `body`, `properties`, `set_properties`, `unset_properties`, the `text` for the inbox, and `body` and `properties` of a revision. Write their names exactly like this: with an escape or a capital letter in the name, the limit stays 6000 bytes.
@@ -54,6 +58,7 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 | 409 | `outdated` | The note has changed on the server. The device must get the new version and merge |
 | 409 | `changed_meanwhile` | The note was changed on the server all the time. Try again in the next round |
 | 409 | `waiting_full` | Too many revisions of other notes wait on the server for the rest of their notes. Finish those, or try again later |
+| 410 | `old_address` | The address begins with `/api/v1/`, as in knoten 1. The calls are at `/api/v2` now |
 | 413 | `over_limit` | A note, a name, a request or a file is too large |
 | 429 | `too_many_attempts` | Too many wrong passwords, tokens or codes. Wait for the seconds in `Retry-After` |
 | 500 | `damaged` | The database or an attachment is damaged. The owner can run `knoten check` |
@@ -62,7 +67,7 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 | 503 | `too_slow` | Finding the answer takes too long, for example because many notes share their aliases. Ask for less, such as a smaller `depth`. The same request will probably fail again |
 | 503 | `stopped` | The request took too long, or the server stops. A change may have been saved: look before you repeat it |
 | 503 | `newer_version` | A newer knoten has changed the database. Update the server |
-| 507 | `disk_full` | The disk of the server has less than 1 GB free, so it takes no notes from devices, except to [hide them](#post-apiv1syncpush). Files need [more](#post-apiv1syncfiles). Reading goes on |
+| 507 | `disk_full` | The disk of the server has less than 1 GB free, so it takes no notes from devices, except to [hide them](#post-apiv2syncpush). Files need [more](#post-apiv2syncfiles). Reading goes on |
 
 A request with too large headers gets 431 without JSON.
 
@@ -76,7 +81,7 @@ In the examples, `$NOTE` stands for the id of a note, `$REVISION` for its revisi
 
 These addresses are for browsers. A page holds no notes: its script asks for them with the calls below. If the program was built without the pages, the answer says so. What follows `?` in the address of a page is only for its script.
 
-`GET` for any other address gives the same page with the status `404`, and the page says that there is nothing. Below `/api/`, `/assets/`, `/static/` and `/healthz`, and for every other method, an unknown address gives the error `not_found`.
+`GET` for any other address gives the same page with the status `404`, and the page says that there is nothing. Below `/api/`, `/assets/`, `/static/` and `/healthz`, and for every other method, an unknown address gives the error `not_found`, or `old_address` below `/api/v1/`.
 
 | Address | What it is |
 |---|---|
@@ -117,14 +122,14 @@ The link that `knoten serve` prints. `code` works once and for 10 minutes. Answe
 GET /login?code=$CODE
 ```
 
-### `POST /api/v1/login`
+### `POST /api/v2/login`
 
 Needs: **nobody**
 
 Logs the owner in with the password, and sets the session cookie. If no password is set, the answer is the same as for a wrong one, and takes as long.
 
 ```http
-POST /api/v1/login
+POST /api/v2/login
 Content-Type: application/json
 
 {"password": "$PASSWORD"}
@@ -140,7 +145,7 @@ Content-Type: application/json
 }
 ```
 
-### `POST /api/v1/pair`
+### `POST /api/v2/pair`
 
 Needs: **nobody**
 
@@ -149,7 +154,7 @@ Makes a device for a pairing code. `secret` is the start of the code, not all of
 A code works once. If it is wrong, was used or is too old, the answer is the same `unauthorized`. After `invalid`, or `exists` for a name that another device has, the code still works.
 
 ```http
-POST /api/v1/pair
+POST /api/v2/pair
 Content-Type: application/json
 
 {"secret": "$PAIRING", "name": "tablet"}
@@ -166,28 +171,28 @@ Content-Type: application/json
 
 ## Who and how much
 
-### `GET /api/v1/me`
+### `GET /api/v2/me`
 
 Needs: **read**
 
 Who is asking. `agent` is null for the owner. `expires` is the end of the session or the token, or null.
 
 ```http
-GET /api/v1/me
+GET /api/v2/me
 ```
 
 ```json
 {"agent": null, "access": "owner", "expires": "2027-01-02T05:40:38.777Z"}
 ```
 
-### `GET /api/v1/limits`
+### `GET /api/v2/limits`
 
 Needs: **read**
 
 The limits of notes and requests, in bytes or in numbers.
 
 ```http
-GET /api/v1/limits
+GET /api/v2/limits
 ```
 
 ```json
@@ -207,14 +212,14 @@ GET /api/v1/limits
 
 ## Notes
 
-### `GET /api/v1/notes`
+### `GET /api/v2/notes`
 
 Needs: **read**
 
 The notes. `order` is `updated`, the latest change first, or `created`, the note that was made last first. It is `updated` if left out. `kind` and `tag` choose some of them. `limit` (50, at most 200) and `offset` choose the page. With `title` alone, it finds the one note with this title or alias. If there is none, the error has `close_titles`, and `in_trash` if there is one in the trash.
 
 ```http
-GET /api/v1/notes?kind=topic&limit=1
+GET /api/v2/notes?kind=topic&limit=1
 ```
 
 ```json
@@ -234,14 +239,14 @@ GET /api/v1/notes?kind=topic&limit=1
 }
 ```
 
-### `POST /api/v1/notes`
+### `POST /api/v2/notes`
 
 Needs: **append**
 
 Makes a note. Only `title` is needed. The others are `kind`, `body`, `aliases`, `properties` and, for the owner, `hidden`. The answer leaves the body out.
 
 ```http
-POST /api/v1/notes
+POST /api/v2/notes
 Content-Type: application/json
 
 {"title": "Bark", "body": "Part of a [[Tree]].", "properties": {"height": 2}}
@@ -261,14 +266,14 @@ Content-Type: application/json
 }
 ```
 
-### `GET /api/v1/resolve`
+### `GET /api/v2/resolve`
 
 Needs: **read**
 
 Where a link with this `title` leads: to the note with this title or alias. `note` is null if that is nowhere, also for a title that no note can have. This is quicker than the list with `title`, and looks for no similar titles. It takes a turn as a search does, so it can wait and then answer `in_use`.
 
 ```http
-GET /api/v1/resolve?title=trees
+GET /api/v2/resolve?title=trees
 ```
 
 ```json
@@ -285,14 +290,14 @@ GET /api/v1/resolve?title=trees
 }
 ```
 
-### `GET /api/v1/notes/{id}`
+### `GET /api/v2/notes/{id}`
 
 Needs: **read**
 
 A note in full, also from the trash.
 
 ```http
-GET /api/v1/notes/$NOTE
+GET /api/v2/notes/$NOTE
 ```
 
 ```json
@@ -313,7 +318,7 @@ GET /api/v1/notes/$NOTE
 }
 ```
 
-### `PATCH /api/v1/notes/{id}`
+### `PATCH /api/v2/notes/{id}`
 
 Needs: **write**
 
@@ -329,7 +334,7 @@ If nothing differs, the note keeps its revision, and `changed` is false.
 - An id that a revision of any note has, one in another form, or one that starts with `HIDDENBY` is `invalid`.
 
 ```http
-PATCH /api/v1/notes/$NOTE
+PATCH /api/v2/notes/$NOTE
 Content-Type: application/json
 
 {"from": "$REVISION", "title": "Oak", "set_properties": {"height": 20}}
@@ -349,14 +354,14 @@ Content-Type: application/json
 }
 ```
 
-### `POST /api/v1/notes/{id}/append`
+### `POST /api/v2/notes/{id}/append`
 
 Needs: **append**
 
 Adds a text at the end of a note. This needs no revision, because it cannot lose anything.
 
 ```http
-POST /api/v1/notes/$NOTE/append
+POST /api/v2/notes/$NOTE/append
 Content-Type: application/json
 
 {"body": "It grows slowly."}
@@ -376,14 +381,14 @@ Content-Type: application/json
 }
 ```
 
-### `DELETE /api/v1/notes/{id}`
+### `DELETE /api/v2/notes/{id}`
 
 Needs: **write**
 
 Moves a note to the trash. With `from`, only if it is still at this revision.
 
 ```http
-DELETE /api/v1/notes/$NOTE?from=$REVISION
+DELETE /api/v2/notes/$NOTE?from=$REVISION
 ```
 
 ```json
@@ -400,14 +405,14 @@ DELETE /api/v1/notes/$NOTE?from=$REVISION
 }
 ```
 
-### `POST /api/v1/notes/{id}/restore`
+### `POST /api/v2/notes/{id}/restore`
 
 Needs: **write**
 
 Takes a note out of the trash. `title` gives it another title, if its own is taken now. `from` is as for deleting. Both can be left out, and the body too.
 
 ```http
-POST /api/v1/notes/$TRASHED/restore
+POST /api/v2/notes/$TRASHED/restore
 Content-Type: application/json
 
 {"title": "Old tree"}
@@ -427,14 +432,14 @@ Content-Type: application/json
 }
 ```
 
-### `POST /api/v1/notes/{id}/revert`
+### `POST /api/v2/notes/{id}/revert`
 
 Needs: **write**
 
 Gives a note the content of one of its earlier revisions, as a new revision. `from` is as for deleting.
 
 ```http
-POST /api/v1/notes/$NOTE/revert
+POST /api/v2/notes/$NOTE/revert
 Content-Type: application/json
 
 {"revision": "$EARLIER"}
@@ -454,14 +459,14 @@ Content-Type: application/json
 }
 ```
 
-### `POST /api/v1/notes/{id}/hide`
+### `POST /api/v2/notes/{id}/hide`
 
 Needs: **owner**
 
 Hides a note from every agent. `from` is as for deleting.
 
 ```http
-POST /api/v1/notes/$NOTE/hide
+POST /api/v2/notes/$NOTE/hide
 ```
 
 ```json
@@ -478,14 +483,14 @@ POST /api/v1/notes/$NOTE/hide
 }
 ```
 
-### `POST /api/v1/notes/{id}/unhide`
+### `POST /api/v2/notes/{id}/unhide`
 
 Needs: **owner**
 
 Lets agents see a note again.
 
 ```http
-POST /api/v1/notes/$NOTE/unhide
+POST /api/v2/notes/$NOTE/unhide
 ```
 
 ```json
@@ -502,42 +507,42 @@ POST /api/v1/notes/$NOTE/unhide
 }
 ```
 
-### `POST /api/v1/notes/{id}/purge`
+### `POST /api/v2/notes/{id}/purge`
 
 Needs: **owner**
 
 Removes a note in the trash for good from this database, with its history. [Another device can still have it](internals.md#sync). `from` is as for deleting.
 
 ```http
-POST /api/v1/notes/$TRASHED/purge
+POST /api/v2/notes/$TRASHED/purge
 ```
 
 ```json
 {"purged_id": "01a2b0dd-7938-7da5-874d-9a2680c8b7c0"}
 ```
 
-### `POST /api/v1/notes/{id}/consulted`
+### `POST /api/v2/notes/{id}/consulted`
 
 Needs: **owner**
 
-Puts a note at the start of [the list of consulted notes](#get-apiv1consulted). The web pages do this when you open a note. The note does not change, and there is nothing to sync.
+Puts a note at the start of [the list of consulted notes](#get-apiv2consulted). The web pages do this when you open a note. The note does not change, and there is nothing to sync.
 
 ```http
-POST /api/v1/notes/$NOTE/consulted
+POST /api/v2/notes/$NOTE/consulted
 ```
 
 ```json
 {"consulted": true}
 ```
 
-### `GET /api/v1/consulted`
+### `GET /api/v2/consulted`
 
 Needs: **owner**
 
 The notes that you consulted last, the last one first, and each one once. The list is the same in every browser. It has the last 200 notes and belongs to this database: no sync takes it to another one, and no agent can read it. A note in the trash is left out until it is restored, and one that is purged is gone from the list. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/consulted
+GET /api/v2/consulted
 ```
 
 ```json
@@ -559,14 +564,14 @@ GET /api/v1/consulted
 
 ## Finding
 
-### `GET /api/v1/search`
+### `GET /api/v2/search`
 
 Needs: **read**
 
 Searches titles, aliases and texts for `q`. `kind` and `tag` are as in the list of notes. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/search?q=leaves
+GET /api/v2/search?q=leaves
 ```
 
 ```json
@@ -587,35 +592,35 @@ GET /api/v1/search?q=leaves
 }
 ```
 
-### `GET /api/v1/notes/{id}/links`
+### `GET /api/v2/notes/{id}/links`
 
 Needs: **read**
 
 The links in a note: those of the text in their order, then those in [its properties](internals.md#links-and-tags). `note` is null if a link leads nowhere. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/notes/$NOTE/links?limit=1&offset=1
+GET /api/v2/notes/$NOTE/links?limit=1&offset=1
 ```
 
 ```json
 {"data": [{"target": "Root", "heading": "", "text": "", "note": null}], "total": 2}
 ```
 
-### `GET /api/v1/notes/{id}/backlinks`
+### `GET /api/v2/notes/{id}/backlinks`
 
 Needs: **read**
 
 The notes that link to a note, in their text or in a property. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/notes/$NOTE/backlinks
+GET /api/v2/notes/$NOTE/backlinks
 ```
 
 ```json
 {"data": [], "total": 0}
 ```
 
-### `GET /api/v1/notes/{id}/graph`
+### `GET /api/v2/notes/{id}/graph`
 
 Needs: **read**
 
@@ -624,7 +629,7 @@ The notes around a note, and the links between them. `depth` is from 0 to 5, and
 An answer has at most 300 notes, the nearest ones, and at most 2,000 links. `more_nodes` and `more_edges` tell that notes, or links between these notes, are left out. Each note keeps the link by which it was found.
 
 ```http
-GET /api/v1/notes/$NOTE/graph?depth=1&direction=out
+GET /api/v2/notes/$NOTE/graph?depth=1&direction=out
 ```
 
 ```json
@@ -662,28 +667,28 @@ GET /api/v1/notes/$NOTE/graph?depth=1&direction=out
 }
 ```
 
-### `GET /api/v1/tags`
+### `GET /api/v2/tags`
 
 Needs: **read**
 
 The tags, and how many notes have each. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/tags
+GET /api/v2/tags
 ```
 
 ```json
 {"data": [{"tag": "inbox", "notes": 1}, {"tag": "wood", "notes": 1}], "total": 2}
 ```
 
-### `GET /api/v1/kinds`
+### `GET /api/v2/kinds`
 
 Needs: **read**
 
 The kinds, and how many notes have each. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/kinds
+GET /api/v2/kinds
 ```
 
 ```json
@@ -706,14 +711,14 @@ GET /api/v1/kinds
 }
 ```
 
-### `GET /api/v1/unresolved`
+### `GET /api/v2/unresolved`
 
 Needs: **read**
 
 The links that lead to no note, also those in properties. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/unresolved
+GET /api/v2/unresolved
 ```
 
 ```json
@@ -736,14 +741,14 @@ GET /api/v1/unresolved
 }
 ```
 
-### `GET /api/v1/duplicates`
+### `GET /api/v2/duplicates`
 
 Needs: **read**
 
 Groups of notes with one title. This happens when an agent takes the title of a hidden note. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/duplicates
+GET /api/v2/duplicates
 ```
 
 ```json
@@ -776,14 +781,14 @@ GET /api/v1/duplicates
 }
 ```
 
-### `GET /api/v1/trash`
+### `GET /api/v2/trash`
 
 Needs: **read**
 
 The notes in the trash, each with its `revision`. Send that as `from` to restore or purge exactly what you saw: if the note has changed since, the error is `conflict`. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/trash
+GET /api/v2/trash
 ```
 
 ```json
@@ -804,14 +809,14 @@ GET /api/v1/trash
 }
 ```
 
-### `GET /api/v1/conflicts`
+### `GET /api/v2/conflicts`
 
 Needs: **owner**
 
 The [conflict notes](internals.md#merging-two-versions) that the owner has not settled yet, the last received first. `conflict` is the note that keeps the version of a device, and `first` the note with the version of the server, also from the trash. `first` is null if that one was removed for good. Moving the conflict note to the trash or giving it another title settles the conflict. `note` keeps the conflicts of one note, by the id of either note; the one that this note was made for comes first. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/conflicts?note=$NOTE
+GET /api/v2/conflicts?note=$NOTE
 ```
 
 ```json
@@ -844,14 +849,14 @@ GET /api/v1/conflicts?note=$NOTE
 
 ## History
 
-### `GET /api/v1/notes/{id}/revisions`
+### `GET /api/v2/notes/{id}/revisions`
 
 Needs: **read**
 
 The history of a note, the latest first. `author` is null for an agent, which is never told. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/notes/$NOTE/revisions?limit=1
+GET /api/v2/notes/$NOTE/revisions?limit=1
 ```
 
 ```json
@@ -872,14 +877,14 @@ GET /api/v1/notes/$NOTE/revisions?limit=1
 }
 ```
 
-### `GET /api/v1/revisions/{revision}`
+### `GET /api/v2/revisions/{revision}`
 
 Needs: **read**
 
 A note as it was at a revision.
 
 ```http
-GET /api/v1/revisions/$EARLIER
+GET /api/v2/revisions/$EARLIER
 ```
 
 ```json
@@ -903,14 +908,14 @@ GET /api/v1/revisions/$EARLIER
 
 ## Capture
 
-### `GET /api/v1/inbox`
+### `GET /api/v2/inbox`
 
 Needs: **read**
 
 The notes to sort later. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/inbox
+GET /api/v2/inbox
 ```
 
 ```json
@@ -930,7 +935,7 @@ GET /api/v1/inbox
 }
 ```
 
-### `POST /api/v1/inbox`
+### `POST /api/v2/inbox`
 
 Needs: **append**
 
@@ -939,7 +944,7 @@ Keeps a text or a web address as a note to sort later, with a title made of the 
 **With `id`, the same request can be sent again when its answer was lost.** Only the owner can send it. It is the id that the note gets: a UUID of version 7 in lowercase, made with a safe random generator. If the note is there already and was made from the same text, the answer is the note as it is now, and `changed` is false. If another note has the id, also in the trash, or if the id has another form, the error is `invalid`. A note that was removed for good leaves nothing behind, so the request makes it again.
 
 ```http
-POST /api/v1/inbox
+POST /api/v2/inbox
 Content-Type: application/json
 
 {"text": "https://example.org/trees"}
@@ -961,14 +966,14 @@ Content-Type: application/json
 
 ## Attachments
 
-### `POST /api/v1/attachments`
+### `POST /api/v2/attachments`
 
 Needs: **append**
 
 Stores a file: a form with one part named `file`, as browsers and `curl --form file=@leaf.txt` send it. `link` is what to write in a note. A file that no note uses is removed when the owner cleans up, after a day at the earliest. The same content is stored once, and keeps its first name.
 
 ```http
-POST /api/v1/attachments
+POST /api/v2/attachments
 Content-Type: multipart/form-data; boundary=line
 
 --line
@@ -989,14 +994,14 @@ Brown
 }
 ```
 
-### `GET /api/v1/attachments/{hash}`
+### `GET /api/v2/attachments/{hash}`
 
 Needs: **read**
 
 What is known about a file. An agent gets 404 for a file that only the owner uploaded, until a note that it can read has the link to it.
 
 ```http
-GET /api/v1/attachments/$HASH
+GET /api/v2/attachments/$HASH
 ```
 
 ```json
@@ -1009,28 +1014,28 @@ GET /api/v1/attachments/$HASH
 }
 ```
 
-### `GET /api/v1/attachments/{hash}/content`
+### `GET /api/v2/attachments/{hash}/content`
 
 Needs: **read**
 
 The file itself. An agent gets 404 for the same files as above. PNG, JPEG, GIF, WebP and PDF have their type. Every other file is sent as a download of unknown type, because it could be a page with scripts. If the stored file is damaged, the connection is cut before the end.
 
 ```http
-GET /api/v1/attachments/$HASH/content
+GET /api/v2/attachments/$HASH/content
 ```
 
 ```html
 Green
 ```
 
-### `POST /api/v1/attachments/clean`
+### `POST /api/v2/attachments/clean`
 
 Needs: **owner**
 
 Removes the files that no note and no revision has used for a day.
 
 ```http
-POST /api/v1/attachments/clean
+POST /api/v2/attachments/clean
 ```
 
 ```json
@@ -1039,14 +1044,14 @@ POST /api/v1/attachments/clean
 
 ## Owner
 
-### `GET /api/v1/status`
+### `GET /api/v2/status`
 
 Needs: **owner**
 
 What is in the database.
 
 ```http
-GET /api/v1/status
+GET /api/v2/status
 ```
 
 ```json
@@ -1061,7 +1066,7 @@ GET /api/v1/status
 }
 ```
 
-### `GET /api/v1/connection`
+### `GET /api/v2/connection`
 
 Needs: **owner**
 
@@ -1081,12 +1086,12 @@ How this database syncs with the server that it is [connected to](internals.md#s
 | `stopped` | No sync can work with this connection any more |
 
 - `message` says it in the words of the log. After an error, it also has the reason and what to do, and can name an address. `error` is the kind of the error, also one that only [the commands](commands.md#output-for-programs) have, or `null`.
-- `syncing` is true while a sync runs, and from the moment when one was [asked for](#post-apiv1connectionsync) until it begins. Once it is false, the other fields tell how that sync ended.
+- `syncing` is true while a sync runs, and from the moment when one was [asked for](#post-apiv2connectionsync) until it begins. Once it is false, the other fields tell how that sync ended.
 - `last_success` is when the last sync that worked ended. `waiting`, `more_waiting` and `need_owner` are what it left, as in the answer of [`knoten sync`](commands.md#sync), and stay after an error. `waiting` lists 100 at most, `more_waiting` counts the others, and `need_owner` counts in both. Only what this server did is there, not a `knoten sync` beside it.
 - The other fields are those of `knoten sync status`, as the database is now. `notes_to_hide` counts the notes that are hidden here and that agents can perhaps still read on the other server.
 
 ```http
-GET /api/v1/connection
+GET /api/v2/connection
 ```
 
 ```json
@@ -1123,18 +1128,18 @@ GET /api/v1/connection
 }
 ```
 
-### `POST /api/v1/connection/sync`
+### `POST /api/v2/connection/sync`
 
 Needs: **owner**
 
-Asks for a sync now, and does not wait for it. The answer is the one of [the call above](#get-apiv1connection), with `syncing`: ask that call again until it is false.
+Asks for a sync now, and does not wait for it. The answer is the one of [the call above](#get-apiv2connection), with `syncing`: ask that call again until it is false.
 
 - If a sync runs already, one more follows it, however often this is called.
 - Without a connection it does nothing, and `state` is `not_connected`. It also does nothing if `state` is `bad_connection` or `stopped`.
 - After an error, or if the other server had no room for a note, knoten waits before it asks that server again. **This pause stays**, and `syncing` is then false: the server may have asked for it, or needs the time. If too many unfinished notes wait on the server (`waiting_full`), the sync itself has worked: `state` is `waits` or `needs_owner`, and `error` is `null`. Only if the server could not be reached, this call tries at once.
 
 ```http
-POST /api/v1/connection/sync
+POST /api/v2/connection/sync
 ```
 
 ```json
@@ -1171,7 +1176,7 @@ POST /api/v1/connection/sync
 }
 ```
 
-### `POST /api/v1/pages/here`
+### `POST /api/v2/pages/here`
 
 Needs: **owner**
 
@@ -1180,7 +1185,7 @@ A web page says that it is open: when it starts, about once a minute after that,
 The server of `knoten open` [stops after its last page was closed](server.md#on-your-computer). A page that was not heard for 5 minutes no longer counts, but only a goodbye can stop the server, never a silence. `knoten serve` answers in the same way, and never stops by itself.
 
 ```http
-POST /api/v1/pages/here
+POST /api/v2/pages/here
 
 {"page": "2094417283-771906554"}
 ```
@@ -1189,14 +1194,14 @@ POST /api/v1/pages/here
 {"here": true}
 ```
 
-### `POST /api/v1/pages/gone`
+### `POST /api/v2/pages/gone`
 
 Needs: **owner**
 
 A web page says goodbye, because it is closed or left. If no other page is open, the server of `knoten open` waits about 5 seconds, syncs a last time and stops. A page that comes meanwhile prevents that. The name of a page that has said goodbye does not count again: a page that comes back needs a new one.
 
 ```http
-POST /api/v1/pages/gone
+POST /api/v2/pages/gone
 
 {"page": "2094417283-771906554"}
 ```
@@ -1205,28 +1210,28 @@ POST /api/v1/pages/gone
 {"here": false}
 ```
 
-### `GET /api/v1/check`
+### `GET /api/v2/check`
 
 Needs: **owner**
 
 Reads everything and reports damage. This can take minutes, and only one check runs at a time.
 
 ```http
-GET /api/v1/check
+GET /api/v2/check
 ```
 
 ```json
 {"ok": true, "data": [], "total": 0}
 ```
 
-### `GET /api/v1/sessions`
+### `GET /api/v2/sessions`
 
 Needs: **owner**
 
 The logins that have not ended. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/sessions?limit=1
+GET /api/v2/sessions?limit=1
 ```
 
 ```json
@@ -1244,42 +1249,42 @@ GET /api/v1/sessions?limit=1
 }
 ```
 
-### `DELETE /api/v1/sessions`
+### `DELETE /api/v2/sessions`
 
 Needs: **owner**
 
 Ends every session, also this one, and every login link and pairing code that was not used yet. Tokens and devices go on working.
 
 ```http
-DELETE /api/v1/sessions
+DELETE /api/v2/sessions
 ```
 
 ```json
 {"ended": true}
 ```
 
-### `DELETE /api/v1/sessions/{session}`
+### `DELETE /api/v2/sessions/{session}`
 
 Needs: **owner**
 
 Ends one session, by its `id`.
 
 ```http
-DELETE /api/v1/sessions/$SESSION
+DELETE /api/v2/sessions/$SESSION
 ```
 
 ```json
 {"ended": true}
 ```
 
-### `GET /api/v1/tokens`
+### `GET /api/v2/tokens`
 
 Needs: **owner**
 
 The tokens of agents, also revoked ones, without their secret. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/tokens
+GET /api/v2/tokens
 ```
 
 ```json
@@ -1298,14 +1303,14 @@ GET /api/v1/tokens
 }
 ```
 
-### `POST /api/v1/tokens`
+### `POST /api/v2/tokens`
 
 Needs: **owner**
 
 Makes a token. `access` is `read`, `append` or `write`. `expires` can be left out. `token` is only shown in this answer.
 
 ```http
-POST /api/v1/tokens
+POST /api/v2/tokens
 Content-Type: application/json
 
 {"name": "reader", "access": "read", "expires": "2099-01-31T00:00:00Z"}
@@ -1323,14 +1328,14 @@ Content-Type: application/json
 }
 ```
 
-### `POST /api/v1/tokens/revoke`
+### `POST /api/v2/tokens/revoke`
 
 Needs: **owner**
 
 Makes a token useless for good. Its name cannot be used again.
 
 ```http
-POST /api/v1/tokens/revoke
+POST /api/v2/tokens/revoke
 Content-Type: application/json
 
 {"name": "helper"}
@@ -1352,7 +1357,7 @@ Content-Type: application/json
 A device is a computer of the owner with a database of its own. It is paired once:
 
 1. The owner makes a pairing code, with the call below or with `knoten device add`, and copies it to the device.
-2. The device takes the code apart, and sends its secret and a name with `POST /api/v1/pair` to the address in the code.
+2. The device takes the code apart, and sends its secret and a name with `POST /api/v2/pair` to the address in the code.
 3. It keeps the token, its own `id` and the `server_id` of the answer.
 
 A pairing code is one text without spaces, in three parts:
@@ -1367,14 +1372,14 @@ The checksum only shows that a part is missing. Anyone can make a code, so a dev
 
 The calls that move notes are described under [Sync](#sync).
 
-### `GET /api/v1/devices`
+### `GET /api/v2/devices`
 
 Needs: **owner**
 
 The devices, also removed ones, without their token. `last_used` is only kept to the hour. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
-GET /api/v1/devices
+GET /api/v2/devices
 ```
 
 ```json
@@ -1392,14 +1397,14 @@ GET /api/v1/devices
 }
 ```
 
-### `POST /api/v1/devices/code`
+### `POST /api/v2/devices/code`
 
 Needs: **owner**
 
 Makes a pairing code with the address of this server. It works once and for 10 minutes, and is only shown in this answer. A code from before no longer works. Starting the server, changing or removing the password, or ending every session ends it too.
 
 ```http
-POST /api/v1/devices/code
+POST /api/v2/devices/code
 ```
 
 ```json
@@ -1409,14 +1414,14 @@ POST /api/v1/devices/code
 }
 ```
 
-### `DELETE /api/v1/devices/{device}`
+### `DELETE /api/v2/devices/{device}`
 
 Needs: **owner**
 
 Removes a device, by its `id`. Its next request is refused. The notes that are on it stay there. Its name can be used again.
 
 ```http
-DELETE /api/v1/devices/$LAPTOP
+DELETE /api/v2/devices/$LAPTOP
 ```
 
 ```json
@@ -1478,7 +1483,7 @@ An answer that was lost does no harm: send the same request again.
 
 Needs: **device**
 
-What a device must know before it syncs: the version of these calls, the identity and the time of the server, and its own name there. If `protocol` or `server_id` is not what the device expects, it must not sync.
+What a device must know before it syncs: the version of these calls, the identity and the time of the server, and its own name there. If `protocol` or `server_id` is not what the device expects, it must not sync. `protocol` is 1 for knoten 1, and 2 for knoten 2. This address is the same in every version.
 
 ```http
 GET /api/v1/sync
@@ -1487,21 +1492,21 @@ Authorization: Bearer $DEVICE_TOKEN
 
 ```json
 {
-  "protocol": 1,
+  "protocol": 2,
   "server_id": "5f0c7a3e9b1d48264c8e0f7a2b6d9513",
   "time": "2026-12-27T05:40:37.119Z",
   "device": "laptop"
 }
 ```
 
-### `GET /api/v1/sync/changes`
+### `GET /api/v2/sync/changes`
 
 Needs: **device**
 
 The notes that changed after a position, each once, with its current revision. Notes in the trash and hidden ones are there too. `after` and `proof` are needed, and `limit` (200, at most 200) is the size of the page. `last` is `after` for the next page, and `newest` is the next `proof`.
 
 ```http
-GET /api/v1/sync/changes?after=0&proof=0&limit=2
+GET /api/v2/sync/changes?after=0&proof=0&limit=2
 Authorization: Bearer $DEVICE_TOKEN
 ```
 
@@ -1525,7 +1530,7 @@ Authorization: Bearer $DEVICE_TOKEN
 }
 ```
 
-### `POST /api/v1/sync/read`
+### `POST /api/v2/sync/read`
 
 Needs: **device**
 
@@ -1539,7 +1544,7 @@ One answer has about 4 MB of revisions, or one that is larger, alone, and at mos
 `newest` is there for each note, also with `not_found`. It is the next `proof`, but only once the note is merged or given up.
 
 ```http
-POST /api/v1/sync/read
+POST /api/v2/sync/read
 Authorization: Bearer $DEVICE_TOKEN
 
 {"proof": "$PROOF", "notes": [{"id": "$NOTE", "have": ["$EARLIER"], "after": ""}]}
@@ -1581,7 +1586,7 @@ Authorization: Bearer $DEVICE_TOKEN
 }
 ```
 
-### `POST /api/v1/sync/push`
+### `POST /api/v2/sync/push`
 
 Needs: **device**
 
@@ -1594,7 +1599,7 @@ A long history comes in several requests: only the last one names the note in `a
 **The server accepts a revision only if it continues from the current one.** Otherwise the note is `outdated`. If it has the revision already, it says `accepted` again. `newest` is the next `proof`, and null unless the note was accepted.
 
 ```http
-POST /api/v1/sync/push
+POST /api/v2/sync/push
 Authorization: Bearer $DEVICE_TOKEN
 
 {
@@ -1636,7 +1641,7 @@ Authorization: Bearer $DEVICE_TOKEN
 }
 ```
 
-### `POST /api/v1/sync/files/missing`
+### `POST /api/v2/sync/files/missing`
 
 Needs: **device**
 
@@ -1645,7 +1650,7 @@ Which files the server lacks, of up to 1000 hashes. `max_size` is the size in by
 Each hash comes back once at most, also if it was asked twice. A file that the server has stays there for at least 23 hours after this answer, even if no note uses it yet.
 
 ```http
-POST /api/v1/sync/files/missing
+POST /api/v2/sync/files/missing
 Authorization: Bearer $DEVICE_TOKEN
 
 {"hashes": ["$HASH", "18f285592896ec8ead1b69d90ee4080300ba8dc31665a6ad97550c8f81b15502"]}
@@ -1660,7 +1665,7 @@ Authorization: Bearer $DEVICE_TOKEN
 }
 ```
 
-### `POST /api/v1/sync/files`
+### `POST /api/v2/sync/files`
 
 Needs: **device**
 
@@ -1681,7 +1686,7 @@ Sends one file. The body is **one line of JSON, and the content directly after t
 | `stopped` | The same. The server stopped, or the time was over |
 
 ```http
-POST /api/v1/sync/files
+POST /api/v2/sync/files
 Authorization: Bearer $DEVICE_TOKEN
 
 {"hash": "18f285592896ec8ead1b69d90ee4080300ba8dc31665a6ad97550c8f81b15502", "size": 5, "name": "bark.txt", "media_type": "text/plain", "agent_name": null, "agent_media_type": null}
@@ -1698,7 +1703,7 @@ Brown
 }
 ```
 
-### `GET /api/v1/sync/files/{hash}`
+### `GET /api/v2/sync/files/{hash}`
 
 Needs: **device**
 
@@ -1707,7 +1712,7 @@ Gets one file, in the form in which it is sent: a line of JSON, then the content
 A file that the server lacks too gets `content_missing` or `not_found`. A text can name a file that nobody has, so this can last for ever.
 
 ```http
-GET /api/v1/sync/files/$HASH
+GET /api/v2/sync/files/$HASH
 Authorization: Bearer $DEVICE_TOKEN
 ```
 

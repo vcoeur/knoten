@@ -39,7 +39,7 @@ func TestEveryPageIsTheStartPage(t *testing.T) {
 			t.Errorf("%s: got %v %s", path, got.header, got.body)
 		}
 	}
-	for _, path := range []string{"/api", "/api/v1", "/api/v1/nothing", "/api/index.html", "/assets/", "/assets/index.html", "/static/index.html", "/healthz/x", "/static/../index.html"} {
+	for _, path := range []string{"/api", "/api/v1", "/api/v2/nothing", "/api/index.html", "/assets/", "/assets/index.html", "/static/index.html", "/healthz/x", "/static/../index.html"} {
 		got := r.ask("GET", path, "").require(http.StatusNotFound)
 		if strings.Contains(got.body, "doctype") || got.header.Get("Content-Security-Policy") != contentPolicy {
 			t.Errorf("%s is a page: %v %s", path, got.header, got.body)
@@ -112,7 +112,7 @@ func TestPictureFrame(t *testing.T) {
 	}
 	// Only the files with a hash can be read by other sites, and only with CORS. They hold nothing of the notes.
 	for path, isOpen := range map[string]bool{"/assets/main-1.js": true, "/assets/font-1.woff2": true, "/": false, "/static/frame.html": false, "/static/first.js": false,
-		"/assets/none-1.js": false, "/api/v1/me": false, "/healthz": false} {
+		"/assets/none-1.js": false, "/api/v2/me": false, "/healthz": false} {
 		got := r.ask("GET", path, "", "Origin: null").header
 		if (got.Get("Access-Control-Allow-Origin") == "*") != isOpen || got.Get("Cross-Origin-Resource-Policy") != "same-origin" ||
 			got.Get("Access-Control-Allow-Credentials") != "" {
@@ -138,8 +138,8 @@ func TestResolve(t *testing.T) {
 	r := newServer(t)
 	r.create("Tree", "", false)
 	reader := r.token("reader", notes.ReadAccess)
-	r.ask("GET", "/api/v1/resolve?title=TREE", "", reader).require(http.StatusOK, `"title":"Tree"`)
+	r.ask("GET", "/api/v2/resolve?title=TREE", "", reader).require(http.StatusOK, `"title":"Tree"`)
 	for _, title := range []string{"Root", "", "a%7Cb", "a%0Ab", strings.Repeat("x", 1001)} {
-		r.ask("GET", "/api/v1/resolve?title="+title, "", reader).require(http.StatusOK, `{"note":null}`)
+		r.ask("GET", "/api/v2/resolve?title="+title, "", reader).require(http.StatusOK, `{"note":null}`)
 	}
 }

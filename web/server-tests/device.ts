@@ -37,7 +37,7 @@ export class TestDevice {
 
   private async call(method: string, path: string, body?: unknown) {
     const headers = { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" };
-    const answer = await send(`${this.url}/api/v1/sync/${path}`, { method, headers, body: JSON.stringify(body) });
+    const answer = await send(`${this.url}/api/v2/sync/${path}`, { method, headers, body: JSON.stringify(body) });
     if (!answer.ok) throw new Error(await answer.text());
     return answer.json();
   }
@@ -68,7 +68,7 @@ export class TestDevice {
 /** Pairs a device with the login of the page. */
 export async function connectDevice(page: Page, url: string, name: string): Promise<TestDevice> {
   const code = await page.evaluate(async () => {
-    const answer = await fetch("/api/v1/devices/code", { method: "POST" });
+    const answer = await fetch("/api/v2/devices/code", { method: "POST" });
     return (await answer.json()).code as string;
   });
   return new TestDevice(url, (await pairDevice(url, code, name)).token, name);

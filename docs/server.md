@@ -39,7 +39,7 @@ This does all of it in one step: it starts the server, logs you in and shows you
 
 ```bash
 knoten token create helper --access read --expires 2027-01-31
-curl --header "Authorization: Bearer knoten_..." http://127.0.0.1:7979/api/v1/search?q=oak
+curl --header "Authorization: Bearer knoten_..." http://127.0.0.1:7979/api/v2/search?q=oak
 ```
 
 This needs a `knoten serve` that runs. The server of `knoten open` stops when you close its last window.
@@ -75,7 +75,7 @@ knoten sync
 - "Sync now" in the web pages of the device makes it sync at once, or once more after a sync that runs. It ends the pause only if the server could not be reached. Every other pause stays: the server may have asked for it, or needs the time.
 - `knoten sync` tries at once, but does not shorten the pause of a `knoten serve` that runs. A new start does.
 - A file that cannot be sent or fetched does not slow the notes. Only that file is tried again later: after a minute, then after longer each time, up to an hour. The same holds for a file that the server takes and still lacks at the next sync, or says that it has and does not give. A file that one side refuses for good is tried again after a day.
-- It stops trying if the server does not know the device any more, if another server or another version answers, or if the two databases are copies. After you have connected the database again, it goes on without a new start. After an update of the server, start it again.
+- It stops trying if the server does not know the device any more, if another server or another version answers, or if the two databases are copies. After you have connected the database again, it goes on without a new start. After an update of the server, start it again. The server and the device need [versions with the same first number](install.md#updating).
 - A sync is stopped after 12 hours, and the next one goes on from there.
 - Its log says when sync works, fails or stops, once for each change. It never has a title, an id, the address of the server or the name of the device. If notes or files need you, or wait for a later try, it only says how many: `knoten sync` lists them. While a sync has no time for all files, it does not count them: it says at most that some wait, or keeps to what it said before. If a sync makes conflict notes, the log says how many.
 - The settings in the web pages of the device show the same, and which notes and files wait. Only you see that, never an agent.
@@ -144,7 +144,7 @@ location / {
     proxy_request_buffering off;
     proxy_buffering off;
 
-    # `GET /api/v1/check` can take minutes.
+    # `GET /api/v2/check` can take minutes.
     proxy_read_timeout 1h;
     add_header Strict-Transport-Security "max-age=31536000" always;
 }
@@ -163,18 +163,18 @@ The web pages ask for the password. A program can log in with a call, for exampl
 
 ```bash
 umask 077
-curl --cookie-jar knoten-login --json @- https://notes.example.org/api/v1/login
-curl --cookie knoten-login https://notes.example.org/api/v1/notes
-curl --cookie knoten-login --header "Origin: https://notes.example.org" --json '{"title": "Oak"}' https://notes.example.org/api/v1/notes
+curl --cookie-jar knoten-login --json @- https://notes.example.org/api/v2/login
+curl --cookie knoten-login https://notes.example.org/api/v2/notes
+curl --cookie knoten-login --header "Origin: https://notes.example.org" --json '{"title": "Oak"}' https://notes.example.org/api/v2/notes
 ```
 
-`umask 077` keeps the file with the login private. The first call waits for `{"password": "..."}`, a new line and Ctrl+D, so that the password does not stay in the history of the shell. The terminal shows it while you type. A change also needs `Origin`, as in the last line. Whoever has the file `knoten-login` is logged in as you for 7 days: delete it, after `DELETE /api/v1/sessions` if someone may have seen it.
+`umask 077` keeps the file with the login private. The first call waits for `{"password": "..."}`, a new line and Ctrl+D, so that the password does not stay in the history of the shell. The terminal shows it while you type. A change also needs `Origin`, as in the last line. Whoever has the file `knoten-login` is logged in as you for 7 days: delete it, after `DELETE /api/v2/sessions` if someone may have seen it.
 
 | Command or call | What it does |
 |---|---|
 | `knoten password set` | Sets or changes the password, and ends every login. A login link or a pairing code that was not used yet stops working too |
 | `knoten password remove` | Removes it, and ends every login, login link and pairing code. Tokens and devices go on working |
-| `DELETE /api/v1/sessions` | Ends every login, login link and pairing code. Tokens and devices go on working |
+| `DELETE /api/v2/sessions` | Ends every login, login link and pairing code. Tokens and devices go on working |
 
 The settings of the web pages can end one login or all of them, make and revoke tokens, and list, add and remove devices. A pairing code from there holds the `--public-url` of the server, or its address on this computer if it has none.
 
@@ -214,7 +214,7 @@ It must not replace `Content-Security-Policy` or `X-Frame-Options` either.
 
 ## What is logged
 
-One line for each request, on standard error: the time, the method, the pattern of the address such as `/api/v1/notes/{id}`, the status, how long it took and the kind of error. If a device asks for a damaged note, the line has the status 200 and `error=damaged`, because the other notes in the answer are good: `knoten check` finds out more. Never a title, a search, an id, a token, a pairing code, the name of a device, a cookie or the address of a visitor. If a request fails inside knoten, the log has the place in the program.
+One line for each request, on standard error: the time, the method, the pattern of the address such as `/api/v2/notes/{id}`, the status, how long it took and the kind of error. If a device asks for a damaged note, the line has the status 200 and `error=damaged`, because the other notes in the answer are good: `knoten check` finds out more. Never a title, a search, an id, a token, a pairing code, the name of a device, a cookie or the address of a visitor. If a request fails inside knoten, the log has the place in the program.
 
 If the database itself [syncs with a server](#your-own-devices), a line tells each time that this starts to work, fails, stops or ends, or makes conflict notes. It can name the folder of the database, if the file with the connection cannot be used.
 

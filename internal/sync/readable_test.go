@@ -83,7 +83,7 @@ func (l *line) breakFrom(isAnswered bool, isBroken func(number int, path string)
 // damageNotes makes the device refuse each note that comes from the server.
 func (l *line) damageNotes() {
 	l.set(nil, func(_ int, request *http.Request, answer *http.Response) (*http.Response, error) {
-		if request.URL.Path != "/api/v1/sync/read" {
+		if request.URL.Path != "/api/v2/sync/read" {
 			return answer, nil
 		}
 		return replace(answer, func(parts *exchange.SyncResults[exchange.SyncPart]) {
@@ -125,11 +125,11 @@ func TestNotesThatAgentsCanStillRead(t *testing.T) {
 		{"changed on the server, and the line breaks after the list", func(p pair) {
 			writeIn(p.T, p.notes, p.tree, "An elm.")
 			hideIn(p.T, p.a.book, p.tree)
-			breakAt(p, "/api/v1/sync/read", false)
+			breakAt(p, "/api/v2/sync/read", false)
 		}, 1},
 		{"changed on the server, and hidden after the list came", func(p pair) {
 			writeIn(p.T, p.notes, p.tree, "An elm.")
-			breakAt(p, "/api/v1/sync/read", false)
+			breakAt(p, "/api/v2/sync/read", false)
 			hideIn(p.T, p.a.book, p.tree)
 		}, 1},
 		{"changed on the server, and this device refuses that", func(p pair) {
@@ -152,13 +152,13 @@ func TestNotesThatAgentsCanStillRead(t *testing.T) {
 			hideIn(p.T, p.a.book, p.tree)
 			p.a.sync()
 			showIn(p.T, p.notes, p.tree)
-			breakAt(p, "/api/v1/sync/read", false)
+			breakAt(p, "/api/v2/sync/read", false)
 		}, 1},
 		{"shown to agents, sent without an answer, and hidden again", func(p pair) {
 			hideIn(p.T, p.a.book, p.tree)
 			p.a.sync()
 			showIn(p.T, p.a.book, p.tree)
-			breakAt(p, "/api/v1/sync/push", true)
+			breakAt(p, "/api/v2/sync/push", true)
 			hideIn(p.T, p.a.book, p.tree)
 		}, 1},
 		{"never sent", func(p pair) {

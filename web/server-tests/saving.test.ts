@@ -55,7 +55,7 @@ it("keeps the question about a text that is brought back during a save", async (
   await here.page.close();
   here.knoten.run(["append", "Fir", "--body", "IMPORTANT, written by someone else"]);
   const page = await here.context.newPage();
-  await page.route("**/api/v1/notes/*", async (route) => {
+  await page.route("**/api/v2/notes/*", async (route) => {
     if (route.request().method() === "PATCH") await new Promise((resolve) => setTimeout(resolve, 1500));
     return route.continue();
   });
@@ -75,7 +75,7 @@ it("keeps the question about a text that is brought back during a save", async (
 /** Lets the first change of a note get lost on its way, and returns it, so that it can arrive late. */
 async function loseFirstChange(page: Page, act: () => Promise<void>): Promise<unknown> {
   let lost: unknown = null;
-  await page.route("**/api/v1/notes/*", (route) => {
+  await page.route("**/api/v2/notes/*", (route) => {
     if (lost || route.request().method() !== "PATCH") return route.continue();
     lost = route.request().postDataJSON();
     return route.abort();
@@ -88,7 +88,7 @@ async function loseFirstChange(page: Page, act: () => Promise<void>): Promise<un
 it("does not let a late request make a note visible that was hidden again", async () => {
   const { page } = here;
   await logIn(page);
-  const { id, revision } = await call(page, "POST", "/api/v1/notes", { title: "Secret", hidden: true });
+  const { id, revision } = await call(page, "POST", "/api/v2/notes", { title: "Secret", hidden: true });
   await page.goto(`/notes/${id}`);
   await hiddenBox(page).waitFor();
   const lost = await loseFirstChange(page, () => hiddenBox(page).uncheck());
@@ -96,18 +96,18 @@ it("does not let a late request make a note visible that was hidden again", asyn
   await hiddenBox(page).check();
   await saved(page);
   expect(readNote(id).revision).not.toBe(revision);
-  await expect(call(page, "PATCH", `/api/v1/notes/${id}`, lost)).rejects.toThrow("conflict");
+  await expect(call(page, "PATCH", `/api/v2/notes/${id}`, lost)).rejects.toThrow("conflict");
   expect(readNote(id).hidden).toBe(true);
 });
 
 it("remembers after a reload that a request can still make the note visible", async () => {
   const { page, context } = here;
   await logIn(page);
-  const { id, revision } = await call(page, "POST", "/api/v1/notes", { title: "Private", hidden: true });
+  const { id, revision } = await call(page, "POST", "/api/v2/notes", { title: "Private", hidden: true });
   await page.goto(`/notes/${id}`);
   await hiddenBox(page).waitFor();
   const lost = await loseFirstChange(page, () => hiddenBox(page).uncheck());
-  await page.route("**/api/v1/notes/*", (route) => route.abort());
+  await page.route("**/api/v2/notes/*", (route) => route.abort());
   await hiddenBox(page).check();
   await pause(page);
   await page.close({ runBeforeUnload: false });
@@ -115,7 +115,7 @@ it("remembers after a reload that a request can still make the note visible", as
   await later.goto(`/notes/${id}`);
   await expect.poll(() => readNote(id).revision).not.toBe(revision);
   await expect.poll(() => keptTexts(later)).toEqual([]);
-  await expect(call(later, "PATCH", `/api/v1/notes/${id}`, lost)).rejects.toThrow("conflict");
+  await expect(call(later, "PATCH", `/api/v2/notes/${id}`, lost)).rejects.toThrow("conflict");
   expect(readNote(id).hidden).toBe(true);
   expect(await later.getByRole("button", { name: "Bring it back" }).count()).toBe(0);
 });
@@ -127,7 +127,7 @@ async function holdNextChange(page: Page): Promise<(isSentOn: boolean) => void> 
   const isSentOn = new Promise<boolean>((resolve) => {
     answer = resolve;
   });
-  await page.route("**/api/v1/notes/*", async (route) => {
+  await page.route("**/api/v2/notes/*", async (route) => {
     if (isHeld || route.request().method() !== "PATCH") return route.continue();
     isHeld = true;
     return (await isSentOn) ? route.continue() : route.abort();
@@ -141,11 +141,11 @@ const offers = (page: Page) => page.getByRole("button", { name: "Bring it back" 
 it("warns after a reload until no request can show the note, although a typed text waits to be brought back", async () => {
   const { page, context } = here;
   await logIn(page);
-  const { id } = await call(page, "POST", "/api/v1/notes", { title: "Diary", body: "one", hidden: true });
+  const { id } = await call(page, "POST", "/api/v2/notes", { title: "Diary", body: "one", hidden: true });
   await page.goto(`/notes/${id}`);
   await hiddenBox(page).waitFor();
   const lost = await loseFirstChange(page, () => hiddenBox(page).uncheck());
-  await page.route("**/api/v1/notes/*", (route) =>
+  await page.route("**/api/v2/notes/*", (route) =>
     route.request().method() === "PATCH" ? route.abort() : route.continue(),
   );
   await hiddenBox(page).check();
@@ -164,7 +164,7 @@ it("warns after a reload until no request can show the note, although a typed te
   await later.getByRole("button", { name: "Save", exact: true }).click();
   // The hint to save goes away when the save begins, and this sentence only when no request can arrive any more.
   await later.getByText("Agents may still be able to read this note.").waitFor({ state: "detached" });
-  await expect(call(later, "PATCH", `/api/v1/notes/${id}`, lost)).rejects.toThrow("conflict");
+  await expect(call(later, "PATCH", `/api/v2/notes/${id}`, lost)).rejects.toThrow("conflict");
   expect(readNote(id)).toMatchObject({ hidden: true, body: "one" });
   expect(await offers(later).count()).toBe(1);
 });
@@ -184,13 +184,13 @@ async function closeWithoutAnswer(id: string): Promise<unknown> {
 it("still offers the text of a closed tab after another one was typed, because its request cannot arrive any more", async () => {
   const { page, context } = here;
   await logIn(page);
-  const { id } = await call(page, "POST", "/api/v1/notes", { title: "Hawthorn", body: "one", hidden: true });
+  const { id } = await call(page, "POST", "/api/v2/notes", { title: "Hawthorn", body: "one", hidden: true });
   const lost = await closeWithoutAnswer(id);
   const later = await context.newPage();
   await later.goto(`/notes/${id}`);
   await offers(later).waitFor();
   await warning(later).waitFor({ state: "detached" });
-  await expect(call(later, "PATCH", `/api/v1/notes/${id}`, lost)).rejects.toThrow("conflict");
+  await expect(call(later, "PATCH", `/api/v2/notes/${id}`, lost)).rejects.toThrow("conflict");
   await text(later).fill("typed later");
   await later.keyboard.press("Control+s");
   await saved(later);
@@ -203,14 +203,14 @@ it("still offers the text of a closed tab after another one was typed, because i
 it("shows the text of a closed tab as saved if its request arrives just before the barrier", async () => {
   const { page, context } = here;
   await logIn(page);
-  const { id } = await call(page, "POST", "/api/v1/notes", { title: "Blackthorn", body: "one", hidden: true });
+  const { id } = await call(page, "POST", "/api/v2/notes", { title: "Blackthorn", body: "one", hidden: true });
   const lost = await closeWithoutAnswer(id);
   const later = await context.newPage();
   const answer = await holdNextChange(later);
   await later.goto(`/notes/${id}`);
   await offers(later).waitFor();
   await warning(later).waitFor();
-  await call(later, "PATCH", `/api/v1/notes/${id}`, lost);
+  await call(later, "PATCH", `/api/v2/notes/${id}`, lost);
   answer(true);
   await text(later).getByText("typed first").waitFor();
   await offers(later).waitFor({ state: "detached" });
@@ -221,17 +221,17 @@ it("shows the text of a closed tab as saved if its request arrives just before t
 it("does not forget during a question that a closed tab can still show the note", async () => {
   const { page, context } = here;
   await logIn(page);
-  const { id, revision } = await call(page, "POST", "/api/v1/notes", { title: "Medlar", body: "one", hidden: true });
+  const { id, revision } = await call(page, "POST", "/api/v2/notes", { title: "Medlar", body: "one", hidden: true });
   await page.goto(`/notes/${id}`);
   await text(page).fill("mine");
-  await call(page, "PATCH", `/api/v1/notes/${id}`, { from: revision, body: "theirs" });
+  await call(page, "PATCH", `/api/v2/notes/${id}`, { from: revision, body: "theirs" });
   await page.keyboard.press("Control+s");
   await page.getByText(/changed this note/).waitFor();
   const other = await context.newPage();
   await other.goto(`/notes/${id}`);
   await hiddenBox(other).waitFor();
   const lost = await loseFirstChange(other, () => hiddenBox(other).uncheck());
-  await other.route("**/api/v1/notes/*", (route) =>
+  await other.route("**/api/v2/notes/*", (route) =>
     route.request().method() === "PATCH" ? route.abort() : route.continue(),
   );
   await hiddenBox(other).check();
@@ -249,7 +249,7 @@ it("does not forget during a question that a closed tab can still show the note"
   await page.getByRole("button", { name: "Take the other version" }).click();
   await page.getByRole("button", { name: "Confirm" }).click();
   await page.getByText(/changed this note/).waitFor({ state: "detached" });
-  await expect(call(page, "PATCH", `/api/v1/notes/${id}`, lost)).rejects.toThrow("conflict");
+  await expect(call(page, "PATCH", `/api/v2/notes/${id}`, lost)).rejects.toThrow("conflict");
   expect(readNote(id)).toMatchObject({ hidden: true, body: "theirs" });
 });
 
@@ -257,10 +257,10 @@ it("hides a note by a click during a question, although only someone else has ma
   const { page } = here;
   await logIn(page);
   const letter = { title: "Letter", body: "one", hidden: true };
-  const { id, revision } = await call(page, "POST", "/api/v1/notes", letter);
+  const { id, revision } = await call(page, "POST", "/api/v2/notes", letter);
   await page.goto(`/notes/${id}`);
   await text(page).fill("a private text");
-  await call(page, "PATCH", `/api/v1/notes/${id}`, { from: revision, hidden: false, body: "theirs" });
+  await call(page, "PATCH", `/api/v2/notes/${id}`, { from: revision, hidden: false, body: "theirs" });
   await page.keyboard.press("Control+s");
   await page.getByText(/changed this note/).waitFor();
   await page.getByText("Agents may still be able to read this note.").waitFor();
@@ -275,7 +275,7 @@ it("hides a note at once, although a property is not finished", async () => {
   const { page } = here;
   const warning = page.getByText("Agents may still be able to read this note.");
   await logIn(page);
-  const { id } = await call(page, "POST", "/api/v1/notes", { title: "Yew", properties: { height: 1 } });
+  const { id } = await call(page, "POST", "/api/v2/notes", { title: "Yew", properties: { height: 1 } });
   await page.goto(`/notes/${id}`);
   await page.getByLabel("height", { exact: true }).fill("1.");
   await hiddenBox(page).check();
@@ -320,7 +320,7 @@ it("names who has changed the note, and hides it during the question", async () 
 it("says that an action waits for the server", async () => {
   const { page } = here;
   await typeUnsavable(page, "Maple");
-  await page.route("**/api/v1/notes/*", async (route) => {
+  await page.route("**/api/v2/notes/*", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     return route.continue();
   });
@@ -338,7 +338,7 @@ it("stays with the note that the user has opened while another one is deleted", 
   here.create("Alder", "one");
   here.create("Aspen", "two [[Alder]]");
   await logIn(page, `/notes/${here.read("Alder").id}`);
-  await page.route("**/api/v1/notes/*", async (route) => {
+  await page.route("**/api/v2/notes/*", async (route) => {
     if (route.request().method() === "DELETE") await new Promise((resolve) => setTimeout(resolve, 1500));
     return route.continue();
   });
@@ -357,7 +357,7 @@ it("shows a note as it is now although an earlier visit was cut short", async ()
   const { id } = here.read("Ash");
   await logIn(page, `/notes/${here.read("Elm").id}`);
   await text(page).waitFor();
-  await page.route(`**/api/v1/notes/${id}`, async (route) => {
+  await page.route(`**/api/v2/notes/${id}`, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1000));
     return route.continue();
   });
@@ -376,8 +376,8 @@ it("shows a note as it is now although an earlier visit was cut short", async ()
 it("makes the types of a property from the value of this note, not of the one before", async () => {
   const { page } = here;
   await logIn(page);
-  const one = await call(page, "POST", "/api/v1/notes", { title: "One", properties: { p: "7" } });
-  const two = await call(page, "POST", "/api/v1/notes", { title: "Two", body: "[[One]]", properties: { p: 7 } });
+  const one = await call(page, "POST", "/api/v2/notes", { title: "One", properties: { p: "7" } });
+  const two = await call(page, "POST", "/api/v2/notes", { title: "Two", body: "[[One]]", properties: { p: 7 } });
   await page.goto(`/notes/${one.id}`);
   const type = page.getByLabel("Type: p");
   await type.selectOption("number"); // The value is 7 now, and the field remembers "7".
@@ -413,7 +413,7 @@ it("keeps a text for the inbox that was not sent, although an older entry has th
   }
   const before = total();
   let isCut = true;
-  await page.route("**/api/v1/inbox", (route) =>
+  await page.route("**/api/v2/inbox", (route) =>
     isCut && route.request().method() === "POST" ? route.abort() : route.continue(),
   );
   await page.keyboard.insertText("and nails");
@@ -433,7 +433,7 @@ it("does not put a text into the inbox twice after a lost answer, also after a c
   const total = () => JSON.parse(knoten.run(["inbox", "list", "--json"])).total;
   const before = total();
   await logIn(page, "/inbox");
-  await page.route("**/api/v1/inbox", async (route) => {
+  await page.route("**/api/v2/inbox", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     await route.fetch(); // The server does it, but its answer is lost.
     return route.abort();
@@ -481,7 +481,7 @@ async function loseTab(id: string, work: (page: Page) => Promise<void>): Promise
   await page.goto(`/notes/${id}`);
   await hiddenBox(page).waitFor();
   const sent: unknown[] = [];
-  await page.route("**/api/v1/notes/*", (route) => {
+  await page.route("**/api/v2/notes/*", (route) => {
     if (route.request().method() !== "PATCH") return route.continue();
     sent.push(route.request().postDataJSON());
     return route.abort();
@@ -501,9 +501,9 @@ const question = (page: Page) => page.getByText(/changed this note/);
 it("asks again about a text that was brought back, after a barrier and a closed tab", async () => {
   const { page, context } = here;
   await logIn(page);
-  const { id, revision } = await call(page, "POST", "/api/v1/notes", { title: "Birch", body: "one" });
+  const { id, revision } = await call(page, "POST", "/api/v2/notes", { title: "Birch", body: "one" });
   await loseTab(id, writeOldText);
-  await call(page, "PATCH", `/api/v1/notes/${id}`, { from: revision, body: "theirs" });
+  await call(page, "PATCH", `/api/v2/notes/${id}`, { from: revision, body: "theirs" });
   const first = await context.newPage();
   await first.goto(`/notes/${id}`);
   await offers(first).click();
@@ -531,16 +531,16 @@ it("asks again about a text that was brought back, after a barrier and a closed 
 it("does not count an answer that was given while a text is brought back over a slow network", async () => {
   const { page, context } = here;
   await logIn(page);
-  const { id, revision } = await call(page, "POST", "/api/v1/notes", { title: "Cedar", body: "one" });
+  const { id, revision } = await call(page, "POST", "/api/v2/notes", { title: "Cedar", body: "one" });
   await loseTab(id, writeOldText);
-  const { revision: second } = await call(page, "PATCH", `/api/v1/notes/${id}`, { from: revision, body: "theirs" });
+  const { revision: second } = await call(page, "PATCH", `/api/v2/notes/${id}`, { from: revision, body: "theirs" });
   await page.goto(`/notes/${id}`);
   await offers(page).waitFor();
   await page.getByLabel("Title", { exact: true }).fill("Cedar of mine");
-  await call(page, "PATCH", `/api/v1/notes/${id}`, { from: second, title: "Cedar of theirs" });
+  await call(page, "PATCH", `/api/v2/notes/${id}`, { from: second, title: "Cedar of theirs" });
   await page.keyboard.press("Control+s");
   await question(page).waitFor();
-  await context.route("**/api/v1/**", async (route) => {
+  await context.route("**/api/v2/**", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 700));
     await route.continue();
   });
@@ -555,7 +555,7 @@ it("does not count an answer that was given while a text is brought back over a 
 it("offers the last wish of a closed tab if its earlier request arrives while the page looks", async () => {
   const { page } = here;
   await logIn(page);
-  const { id } = await call(page, "POST", "/api/v1/notes", { title: "Whitebeam", body: "one", hidden: true });
+  const { id } = await call(page, "POST", "/api/v2/notes", { title: "Whitebeam", body: "one", hidden: true });
   const late = await loseTab(id, async (tab) => {
     await hiddenBox(tab).uncheck();
     await hiddenBox(tab).check();
@@ -563,9 +563,9 @@ it("offers the last wish of a closed tab if its earlier request arrives while th
   const other = await here.context.newPage();
   await other.goto("/");
   let reads = 0;
-  await page.route(`**/api/v1/notes/${id}`, async (route) => {
+  await page.route(`**/api/v2/notes/${id}`, async (route) => {
     // The page has read the note once. It reads it again before it removes the text.
-    if (route.request().method() === "GET" && ++reads === 2) await call(other, "PATCH", `/api/v1/notes/${id}`, late);
+    if (route.request().method() === "GET" && ++reads === 2) await call(other, "PATCH", `/api/v2/notes/${id}`, late);
     return route.continue();
   });
   await page.goto(`/notes/${id}`);
@@ -582,7 +582,7 @@ async function holdUploads(page: Page) {
   const isGood = new Promise<boolean>((resolve) => {
     end = resolve;
   });
-  await page.route("**/api/v1/attachments", async (route) => ((await isGood) ? route.continue() : route.abort()));
+  await page.route("**/api/v2/attachments", async (route) => ((await isGood) ? route.continue() : route.abort()));
   return end;
 }
 // The server keeps the first name of equal files, so other tests must not have the same content.
@@ -655,7 +655,7 @@ it("names each of several files that could not be attached, while the note is op
   here.create("Poplar", "one");
   await logIn(page, `/notes/${here.read("Poplar").id}`);
   let count = 0;
-  await page.route("**/api/v1/attachments", (route) => (++count === 2 ? route.continue() : route.abort()));
+  await page.route("**/api/v2/attachments", (route) => (++count === 2 ? route.continue() : route.abort()));
   const files = ["first", "second", "third"].map((name) => ({
     ...leaf,
     name: `${name}.txt`,
@@ -735,11 +735,11 @@ it("does not let the sign that turns a text around reach the words beside a name
   const { link } = await page.evaluate(async (name) => {
     const form = new FormData();
     form.set("file", new File(["Green"], `leaf ${name}`));
-    return (await fetch("/api/v1/attachments", { method: "POST", body: form })).json();
+    return (await fetch("/api/v2/attachments", { method: "POST", body: form })).json();
   }, turned);
   const properties = { [turned]: "https://example.org/" };
-  const { id } = await call(page, "POST", "/api/v1/notes", { title: `Kept ${turned}`, body: link, properties });
-  await call(page, "POST", "/api/v1/notes", { title: `Back ${turned}`, body: `[[Kept ${turned}]]` });
+  const { id } = await call(page, "POST", "/api/v2/notes", { title: `Kept ${turned}`, body: link, properties });
+  await call(page, "POST", "/api/v2/notes", { title: `Back ${turned}`, body: `[[Kept ${turned}]]` });
   await page.goto(`/notes/${id}`);
   const alone = (name: string) => page.locator("aside bdi", { hasText: name });
   await alone(`leaf ${turned}`).waitFor();

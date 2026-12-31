@@ -331,7 +331,7 @@ func (r *remote) sendFile(ctx context.Context, file notes.SharedFile, write func
 		err = write(target)
 	}()
 	body := payload{stream: io.MultiReader(strings.NewReader(line), content), size: int64(len(line)) + file.Size}
-	err = r.send(ctx, http.MethodPost, "/api/v1/sync/files", body, func(*http.Response) error { return nil })
+	err = r.send(ctx, http.MethodPost, "/api/v2/sync/files", body, func(*http.Response) error { return nil })
 	content.CloseWithError(errRequestEnded)
 	if readErr = <-written; errors.Is(readErr, errRequestEnded) {
 		readErr = nil
@@ -341,7 +341,7 @@ func (r *remote) sendFile(ctx context.Context, file notes.SharedFile, write func
 
 // fetchFile asks for a file, and gives what describes it and its content to receive. Nothing of the content is kept here.
 func (r *remote) fetchFile(ctx context.Context, contentHash string, receive func(exchange.SyncFile, io.Reader) error) error {
-	return r.send(ctx, http.MethodGet, "/api/v1/sync/files/"+contentHash, payload{}, func(answer *http.Response) error {
+	return r.send(ctx, http.MethodGet, "/api/v2/sync/files/"+contentHash, payload{}, func(answer *http.Response) error {
 		content := bufio.NewReaderSize(answer.Body, fileLineSize)
 		line, err := content.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) || err == io.EOF {

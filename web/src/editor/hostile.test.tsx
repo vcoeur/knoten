@@ -31,7 +31,7 @@ function expectHarmless(editor: OpenEditor) {
     );
     for (const { name, value } of element.attributes) {
       expect(name).not.toMatch(/^on|^srcdoc$|^href$/);
-      if (name === "src") expect(value).toMatch(/^(\/api\/v1\/attachments\/|blob:)/);
+      if (name === "src") expect(value).toMatch(/^(\/api\/v2\/attachments\/|blob:)/);
       if (name === "style") expect(value).not.toMatch(/url|expression|@import/i);
     }
   }
@@ -43,7 +43,7 @@ const notes: Record<string, string> = {
   "link labels": `[${script}](https://example.org) [[A|${script}]] [[${script}]] [[${attribute}]] ![${attribute}](attachment:${hash})`,
   addresses: `[a](javascript:window.hacked=1) [b](JaVaScRiPt:x) [c](data:text/html,x) <javascript:x> [d](&#106;avascript:x) [e](//example.org) [f](vbscript:x) [g](java\\script:x)`,
   "a title of a link": `[a](https://example.org "${attribute}")`,
-  images: `![a](https://example.org/a.png) ![b](//example.org/a.png) ![c](data:image/svg+xml,<svg/>) ![d](/api/v1/notes)`,
+  images: `![a](https://example.org/a.png) ![b](//example.org/a.png) ![c](data:image/svg+xml,<svg/>) ![d](/api/v2/notes)`,
   headings: `# ${script}\n\n${script}\n===`,
   tags: `#a${script} #b"onclick=x`,
   code: `\`${script}\`\n\n\`\`\`${script}\n${script}\n\`\`\``,

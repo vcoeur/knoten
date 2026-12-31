@@ -59,7 +59,7 @@ it("tells by itself how the sync goes, from the connection to the end of the dev
   await section(page).getByRole("status").getByText("Sync has stopped").waitFor(long);
   await section(page).getByText("The server does not know this device any more.").waitFor();
   await section(page).getByText("1 note", { exact: true }).waitFor();
-  const answer = await page.evaluate(async () => (await fetch("/api/v1/connection")).text());
+  const answer = await page.evaluate(async () => (await fetch("/api/v2/connection")).text());
   expect(answer).toContain(device.id);
   expect(answer + (await page.content())).not.toMatch(/knoten_(device|pair)_/);
 

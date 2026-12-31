@@ -211,7 +211,7 @@ func TestFollowStopsForGood(t *testing.T) {
 		"removed": {func(a *device) {
 			check(s.access.RemoveDevice(t.Context(), notes.Owner(), check(a.Connection())(t).DeviceID))(t)
 		}, ErrDeviceRemoved},
-		"another server":   {answerGreeting(`{"protocol":1,"server_id":"ANOTHER","device":"laptop","time":"2026-01-01T00:00:00.000Z"}`), ErrOtherServer},
+		"another server":   {answerGreeting(`{"protocol":2,"server_id":"ANOTHER","device":"laptop","time":"2026-01-01T00:00:00.000Z"}`), ErrOtherServer},
 		"another protocol": {answerGreeting(`{"protocol":99,"server_id":"ANOTHER","device":"laptop","time":"2026-01-01T00:00:00.000Z"}`), ErrOtherProtocol},
 		"the same database": {func(a *device) {
 			identity := check(a.identity(t.Context()))(t)
@@ -219,7 +219,7 @@ func TestFollowStopsForGood(t *testing.T) {
 			if err := os.WriteFile(a.ConnectionPath(), []byte(text), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			answerGreeting(`{"protocol":1,"server_id":"` + identity + `","device":"laptop","time":"2026-01-01T00:00:00.000Z"}`)(a)
+			answerGreeting(`{"protocol":2,"server_id":"` + identity + `","device":"laptop","time":"2026-01-01T00:00:00.000Z"}`)(a)
 		}, ErrSameDatabase},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -339,7 +339,7 @@ func TestFollowSeesAChangeDuringARound(t *testing.T) {
 	var leaf notes.Note
 	addLeaf := sync.OnceFunc(func() { leaf = createIn(t, a.book, "Leaf", "Green.") })
 	a.line.set(nil, func(_ int, request *http.Request, answer *http.Response) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/files/missing" {
+		if request.URL.Path == "/api/v2/sync/files/missing" {
 			addLeaf()
 		}
 		return answer, nil
@@ -391,7 +391,7 @@ func TestFollowCountsAllThatWaits(t *testing.T) {
 	}
 	createIn(t, a.book, "Tree", links.String())
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path != "/api/v1/sync/files" {
+		if request.URL.Path != "/api/v2/sync/files" {
 			return nil, nil
 		}
 		return answerWith(request, http.StatusInsufficientStorage, `{"error":"disk_full","message":"too little space"}`), nil

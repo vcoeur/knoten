@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	pushPath    = "POST /api/v1/sync/push"
-	readPath    = "POST /api/v1/sync/read"
-	changesPath = "GET /api/v1/sync/changes"
-	filePath    = "POST /api/v1/sync/files"
-	missingPath = "POST /api/v1/sync/files/missing"
+	pushPath    = "POST /api/v2/sync/push"
+	readPath    = "POST /api/v2/sync/read"
+	changesPath = "GET /api/v2/sync/changes"
+	filePath    = "POST /api/v2/sync/files"
+	missingPath = "POST /api/v2/sync/files/missing"
 )
 
 // requireQuiet requires that another round of a device sends and receives nothing.
@@ -228,7 +228,7 @@ func TestANoteThatChangesOnTheServerMeanwhile(t *testing.T) {
 	changeBeforeEachPush := func(most int) {
 		changes = 0
 		a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-			if request.URL.Path == "/api/v1/sync/push" && changes < most {
+			if request.URL.Path == "/api/v2/sync/push" && changes < most {
 				changes++
 				writeIn(t, b.book, tree.ID, fmt.Sprintf("An oak.\n\nIt is old.\n\nSeen %d times.\n", changes))
 				b.sync()
@@ -303,7 +303,7 @@ func TestTheProofComesWithARequestForRevisions(t *testing.T) {
 	bark := createIn(t, b.book, "Bark", "Brown.")
 	b.sync()
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/read" { // The laptop asks for a note that the restored server never had.
+		if request.URL.Path == "/api/v2/sync/read" { // The laptop asks for a note that the restored server never had.
 			s.restore(backup)
 			a.line.inner.(*http.Transport).CloseIdleConnections()
 		}
@@ -336,7 +336,7 @@ func TestAMissingParentMakesTheDeviceCompareEverything(t *testing.T) {
 	kind := "missing_parent"
 	refused := exchange.SyncResults[exchange.SyncPushed]{Data: []exchange.SyncPushed{{ID: tree.ID, NoteFailure: exchange.NoteFailure{Error: &kind}}}}
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/push" {
+		if request.URL.Path == "/api/v2/sync/push" {
 			return answerWith(request, http.StatusOK, inJSON(refused)), nil
 		}
 		return nil, nil

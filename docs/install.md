@@ -237,7 +237,9 @@ The other files beside the database belong to it. Do not move or delete them whi
 
 ## Updating
 
-If you have a server and devices, update all of them: a device stops syncing if the server has another version of sync.
+**The same first number means that a server and its devices understand each other.** So 2.0 syncs with 2.1, but not with 1.1. With different first numbers, no note moves, and the device says which side must be updated. Its changes wait and are not lost.
+
+If the first number changes, update the server and all devices on the same day: until then, a note that you hide on a device can stay readable for agents on the server. Then start `knoten serve` or `knoten open` again on each device. A program that uses [the HTTP API](api.md#the-version) must be changed too.
 
 A new version can change the database, and an older program then refuses it with the error `newer_version`. So keep a backup **and** the old program. A backup never replaces a file: if you have one of this name from the last update, take another name or delete it first.
 

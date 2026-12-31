@@ -153,7 +153,7 @@ it("makes a token, shows it once, and revokes it", async () => {
   const secret = await tokens.locator("code").innerText();
   expect(secret).toMatch(/^knoten_/);
   await tokens.getByText(/Until Jan 31, 2099/).waitFor();
-  const asAgent = () => fetch(`${knoten.url}/api/v1/me`, { headers: { Authorization: `Bearer ${secret}` } });
+  const asAgent = () => fetch(`${knoten.url}/api/v2/me`, { headers: { Authorization: `Bearer ${secret}` } });
   expect(await (await asAgent()).json()).toMatchObject({ agent: "helper", access: "append" });
   await page.reload();
   await tokens.getByText("helper").waitFor();
@@ -211,11 +211,11 @@ it("ends another login, and all of them", async () => {
   const logins = page.getByRole("region", { name: "Logins" });
   await page.reload();
   await logins.getByRole("button", { name: "End", exact: true }).first().click();
-  await expect.poll(async () => (await other.context.request.get("/api/v1/me")).status()).toBe(401);
+  await expect.poll(async () => (await other.context.request.get("/api/v2/me")).status()).toBe(401);
   await other.context.close();
   await logins.getByRole("button", { name: "End all logins" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "End all logins" }).click();
   await page.waitForURL("**/login");
-  expect((await context.request.get("/api/v1/me")).status()).toBe(401);
+  expect((await context.request.get("/api/v2/me")).status()).toBe(401);
   expect(problems).toEqual([]);
 });

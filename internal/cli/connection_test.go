@@ -25,7 +25,7 @@ func (s *served) logIn() ownerPage {
 
 func (o ownerPage) connection() document {
 	o.Helper()
-	body := o.require(http.StatusOK, "", "GET", "/api/v1/connection", "", o.cookie)
+	body := o.require(http.StatusOK, "", "GET", "/api/v2/connection", "", o.cookie)
 	if strings.Contains(body, "knoten_") {
 		o.Errorf("the answer has a token: %s", body)
 	}
@@ -110,7 +110,7 @@ func TestTheOwnerSyncsAtOnce(t *testing.T) {
 	page := laptop.serve().logIn()
 	syncNow := func() document {
 		t.Helper()
-		body := page.require(http.StatusOK, `"syncing":`, "POST", "/api/v1/connection/sync", "", page.cookie)
+		body := page.require(http.StatusOK, `"syncing":`, "POST", "/api/v2/connection/sync", "", page.cookie)
 		return answer{t, "sync now", body, "", 0}.document()
 	}
 	none := syncNow()

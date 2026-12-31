@@ -174,7 +174,7 @@ describe("a property with links", () => {
 
   it("opens a file under its name, and tells that one is missing", async () => {
     await show(["pdf", `"attachment:${hash("f")}"`], ["lost", `["attachment:${hash("0")}"]`]);
-    expect(addresses()).toEqual([["leaf.pdf", `/api/v1/attachments/${hash("f")}/content`]]);
+    expect(addresses()).toEqual([["leaf.pdf", `/api/v2/attachments/${hash("f")}/content`]]);
     expect(anchors()[0].rel).toBe("noopener noreferrer");
     expect(labelled("lost")?.textContent).toBe(`${en.note.missingFile} 000000000000…`);
   });

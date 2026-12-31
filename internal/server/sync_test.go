@@ -79,7 +79,7 @@ func (d *syncDevice) call(method, path string, body, answer any) error {
 	}
 	name, _, _ := strings.Cut(path, "?")
 	d.calls[name]++
-	got := d.server.ask(method, "/api/v1/sync/"+path, text, d.login)
+	got := d.server.ask(method, "/api/v2/sync/"+path, text, d.login)
 	if got.status != http.StatusOK {
 		return d.errorOf(got.text("error"))
 	}
@@ -372,18 +372,18 @@ func TestDevicesExchangeNotes(t *testing.T) {
 	writeIn(t, laptop.Notebook, secret.ID, "sees nobody at all")
 	writeIn(t, laptop.Notebook, tree.ID, "one of the laptop\n\ntwo\n\nthree\n")
 	writeIn(t, tablet.Notebook, tree.ID, "one\n\ntwo\n\nthree of the tablet\n")
-	r.ask("GET", "/api/v1/notes/"+secret.ID, "", helper).require(http.StatusOK)
+	r.ask("GET", "/api/v2/notes/"+secret.ID, "", helper).require(http.StatusOK)
 	for range 2 {
 		tablet.sync()
 		laptop.sync()
 	}
 	r.requireSame(laptop, tablet)
-	r.ask("GET", "/api/v1/notes/"+secret.ID, "", helper).require(http.StatusNotFound)
+	r.ask("GET", "/api/v2/notes/"+secret.ID, "", helper).require(http.StatusNotFound)
 	merged, err := r.Notes.Get(t.Context(), notes.Owner(), tree.ID)
 	if check(t, merged, err).Body != "one of the laptop\n\ntwo\n\nthree of the tablet\n" || merged.Properties != properties {
 		t.Errorf("the server has %+v", merged)
 	}
-	r.asOwner("GET", "/api/v1/notes/"+secret.ID, "").require(http.StatusOK, "sees nobody at all")
+	r.asOwner("GET", "/api/v2/notes/"+secret.ID, "").require(http.StatusOK, "sees nobody at all")
 
 	r.stop()
 	for _, private := range append([]string{"private", tree.ID, tree.RevisionID}, r.devices()[0].ID, r.devices()[1].ID) {
@@ -527,7 +527,7 @@ func TestReadingANoteThatIsGone(t *testing.T) {
 		t.Errorf("the device wants %+v and has the proof %+v after %+v", left, laptop.state().Proof, before)
 	}
 	r.requireSame(laptop)
-	got := r.ask("POST", "/api/v1/sync/read", inJSON(exchange.SyncReadRequest{Proof: laptop.proof(), Notes: []exchange.SyncReadNote{{ID: gone.ID}, {ID: stays.ID}}}), laptop.login).require(http.StatusOK)
+	got := r.ask("POST", "/api/v2/sync/read", inJSON(exchange.SyncReadRequest{Proof: laptop.proof(), Notes: []exchange.SyncReadNote{{ID: gone.ID}, {ID: stays.ID}}}), laptop.login).require(http.StatusOK)
 	if got.text("data.0.error") != "not_found" || got.text("data.0.newest") != positionText(laptop.state().Proof) || got.text("data.0.head") != "<nil>" || got.text("data.1.error") != "<nil>" {
 		t.Errorf("got %s", got.body)
 	}
@@ -553,11 +553,11 @@ func TestAServerRestoredFromABackup(t *testing.T) {
 	restored.create("Another", "", false)
 	state := laptop.state()
 	for _, query := range []url.Values{{"after": {positionText(state.Read)}, "proof": {"0"}}, {"after": {"0"}, "proof": {positionText(state.Proof)}}} {
-		restored.ask("GET", "/api/v1/sync/changes?"+query.Encode(), "", laptop.login).require(http.StatusConflict, `"error":"unknown_position"`)
+		restored.ask("GET", "/api/v2/sync/changes?"+query.Encode(), "", laptop.login).require(http.StatusConflict, `"error":"unknown_position"`)
 	}
 	read := exchange.SyncReadRequest{Proof: laptop.proof(), Notes: []exchange.SyncReadNote{{ID: sent.ID}}}
-	restored.ask("POST", "/api/v1/sync/read", inJSON(read), laptop.login).require(http.StatusConflict, `"error":"unknown_position"`)
-	restored.ask("POST", "/api/v1/sync/push", inJSON(laptop.pushOf(sent)), laptop.login).require(http.StatusConflict, `"error":"unknown_position"`)
+	restored.ask("POST", "/api/v2/sync/read", inJSON(read), laptop.login).require(http.StatusConflict, `"error":"unknown_position"`)
+	restored.ask("POST", "/api/v2/sync/push", inJSON(laptop.pushOf(sent)), laptop.login).require(http.StatusConflict, `"error":"unknown_position"`)
 	if _, isThere := revisionsOf(t, restored.Notes)[sent.ID]; isThere {
 		t.Error("the restored server has accepted a note without a proof")
 	}
@@ -606,7 +606,7 @@ func TestADeviceRemovedInTheMiddle(t *testing.T) {
 	if check(t, result, err).Accepted || result.Error != nil {
 		t.Errorf("got %+v", result)
 	}
-	finish := r.slowRequest("/api/v1/sync/push", inJSON(laptop.pushOf(first)), laptop.login)
+	finish := r.slowRequest("/api/v2/sync/push", inJSON(laptop.pushOf(first)), laptop.login)
 	laptop.remove()
 	finish().require(http.StatusUnauthorized, `"error":"unauthorized"`)
 	// Its revisions wait for nobody else, not even for a device with the same name.
@@ -623,15 +623,15 @@ func TestADeviceRemovedInTheMiddle(t *testing.T) {
 // Someone with a stolen session or token starts a request, and sends the rest of its body only after the owner has ended everything.
 func TestWhatEndsWhileABodyArrives(t *testing.T) {
 	r := newServer(t, public)
-	endSessions := func(r *running) { r.asOwner("DELETE", "/api/v1/sessions", "").require(http.StatusOK) }
+	endSessions := func(r *running) { r.asOwner("DELETE", "/api/v2/sessions", "").require(http.StatusOK) }
 	for name, test := range map[string]struct {
 		path, body string
 		login      header
 		end        func(*running)
 	}{
-		"a pairing code": {"/api/v1/devices/code", "{}", r.logIn(), endSessions},
-		"a token":        {"/api/v1/tokens", `{"name":"stranger","access":"write"}`, "", endSessions},
-		"a note of an agent": {"/api/v1/notes", `{"title":"Late"}`, r.token("helper", notes.WriteAccess), func(r *running) {
+		"a pairing code": {"/api/v2/devices/code", "{}", r.logIn(), endSessions},
+		"a token":        {"/api/v2/tokens", `{"name":"stranger","access":"write"}`, "", endSessions},
+		"a note of an agent": {"/api/v2/notes", `{"title":"Late"}`, r.token("helper", notes.WriteAccess), func(r *running) {
 			token, err := r.Access.RevokeToken(t.Context(), notes.Owner(), "helper")
 			check(t, token, err)
 		}},
@@ -660,7 +660,7 @@ func TestOnlyDevicesSync(t *testing.T) {
 			if body == "" {
 				method = "GET"
 			}
-			if got := r.ask(method, "/api/v1/sync/"+path, body, headers...); got.status != http.StatusForbidden {
+			if got := r.ask(method, "/api/v2/sync/"+path, body, headers...); got.status != http.StatusForbidden {
 				t.Errorf("%s: %s gives %d", name, path, got.status)
 			}
 		}
@@ -678,7 +678,7 @@ func TestBadRequestsForSync(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.hugeJSONSize = 20_000 })
 	laptop := r.device("laptop")
 	for query, part := range map[string]string{"": "after is needed", "after=0": "proof is needed", "after=0&proof=": "position", "after=5&proof=0": "position", "after=0&proof=0&limit=201": "limit"} {
-		r.ask("GET", "/api/v1/sync/changes?"+query, "", laptop).require(http.StatusBadRequest, `"error":"usage"`, part)
+		r.ask("GET", "/api/v2/sync/changes?"+query, "", laptop).require(http.StatusBadRequest, `"error":"usage"`, part)
 	}
 	many := make([]exchange.SyncReadNote, mostSyncNotes+1)
 	accept := make([]exchange.SyncAccept, mostSyncNotes+1)
@@ -698,12 +698,12 @@ func TestBadRequestsForSync(t *testing.T) {
 		{"push", inJSON(exchange.SyncPushRequest{Proof: zero, Accept: accept}), 413, "at most"},
 		{"push", `{"proof":"` + strings.Repeat("0", 20_000) + `"}`, 413, "20000 bytes"},
 	} {
-		r.ask("POST", "/api/v1/sync/"+test.path, test.body, laptop).require(test.status, test.part)
+		r.ask("POST", "/api/v2/sync/"+test.path, test.body, laptop).require(test.status, test.part)
 	}
-	r.ask("POST", "/api/v1/sync/push", `{"proof":"0"}`, laptop).require(http.StatusOK, `{"data":[]}`)
+	r.ask("POST", "/api/v2/sync/push", `{"proof":"0"}`, laptop).require(http.StatusOK, `{"data":[]}`)
 	revisions := func(count int) string { return `{"proof":"0","revisions":[{}` + strings.Repeat(",{}", count-1) + `]}` }
-	r.ask("POST", "/api/v1/sync/push", revisions(notes.MaxPartRevisions+1), laptop).require(http.StatusRequestEntityTooLarge, "1000 revisions")
-	r.ask("POST", "/api/v1/sync/push", revisions(notes.MaxPartRevisions), laptop).require(http.StatusOK, `"error":"bad_revision"`)
+	r.ask("POST", "/api/v2/sync/push", revisions(notes.MaxPartRevisions+1), laptop).require(http.StatusRequestEntityTooLarge, "1000 revisions")
+	r.ask("POST", "/api/v2/sync/push", revisions(notes.MaxPartRevisions), laptop).require(http.StatusOK, `"error":"bad_revision"`)
 }
 
 func TestAFullDiskTakesNoNotes(t *testing.T) {
@@ -712,7 +712,7 @@ func TestAFullDiskTakesNoNotes(t *testing.T) {
 	note := createIn(t, laptop.Notebook, "Note", "")
 	usual := r.limits.freeSpace
 	r.limits.freeSpace = 1 << 63
-	got := r.ask("POST", "/api/v1/sync/push", inJSON(laptop.pushOf(note)), laptop.login).require(http.StatusInsufficientStorage, `"error":"disk_full"`, "too little free space")
+	got := r.ask("POST", "/api/v2/sync/push", inJSON(laptop.pushOf(note)), laptop.login).require(http.StatusInsufficientStorage, `"error":"disk_full"`, "too little free space")
 	if strings.Contains(got.body, filepath.Dir(storePath(t, r))) {
 		t.Errorf("the answer names a folder: %s", got.body)
 	}
@@ -757,7 +757,7 @@ func TestAPartNeedsAKnownProof(t *testing.T) {
 	laptop := r.syncDevice("laptop")
 	push := laptop.pushOf(createIn(t, laptop.Notebook, "Note", ""))
 	push.Proof, push.Accept = &exchange.Position{Number: 77, Mark: "0123456789abcdef"}, nil
-	r.ask("POST", "/api/v1/sync/push", inJSON(push), laptop.login).require(http.StatusConflict, `"error":"unknown_position"`)
+	r.ask("POST", "/api/v2/sync/push", inJSON(push), laptop.login).require(http.StatusConflict, `"error":"unknown_position"`)
 	if waiting := r.waitingRevisions(); waiting != 0 {
 		t.Errorf("%d revisions wait", waiting)
 	}
@@ -772,18 +772,18 @@ func TestBodiesOfManyShortValues(t *testing.T) {
 		login                  header
 		most                   int
 	}{
-		{"/api/v1/sync/push", `{"proof":"0","revisions":[`, "{}", `]}`, laptop.login, mostSyncValues},
-		{"/api/v1/sync/push", `{"proof":"0","revisions":[`, "0", `]}`, laptop.login, mostSyncValues},
-		{"/api/v1/sync/read", `{"proof":"0","notes":[`, "0", `]}`, laptop.login, mostSyncValues},
-		{"/api/v1/notes", `{"title":"Many","properties":{"a":[`, "[]", `]}}`, helper, mostValues},
-		{"/api/v1/notes", `{"title":"Many","other":[`, "0", `]}`, helper, mostValues},
+		{"/api/v2/sync/push", `{"proof":"0","revisions":[`, "{}", `]}`, laptop.login, mostSyncValues},
+		{"/api/v2/sync/push", `{"proof":"0","revisions":[`, "0", `]}`, laptop.login, mostSyncValues},
+		{"/api/v2/sync/read", `{"proof":"0","notes":[`, "0", `]}`, laptop.login, mostSyncValues},
+		{"/api/v2/notes", `{"title":"Many","properties":{"a":[`, "[]", `]}}`, helper, mostValues},
+		{"/api/v2/notes", `{"title":"Many","other":[`, "0", `]}`, helper, mostValues},
 	} {
 		body := test.start + strings.Repeat(test.item+",", test.most) + test.item + test.end
 		r.ask("POST", test.path, body, test.login).require(http.StatusRequestEntityTooLarge, `"error":"over_limit"`, fmt.Sprint(test.most, " JSON values"))
 	}
 
 	most := `{"a":[` + strings.Repeat("[],", (notes.MaxDetailsSize-100)/3) + `[]]}`
-	r.ask("POST", "/api/v1/notes", `{"title":"Most values","properties":`+most+`}`, helper).require(http.StatusOK)
+	r.ask("POST", "/api/v2/notes", `{"title":"Most values","properties":`+most+`}`, helper).require(http.StatusOK)
 	properties, err := notes.ParseProperties([]byte(most))
 	check(t, properties, err)
 	_, err = laptop.Create(t.Context(), notes.Owner(), notes.Content{Title: "Most values on the laptop", Properties: properties}, false)
@@ -815,10 +815,10 @@ func TestTheLargestNotesPass(t *testing.T) {
 		title := fmt.Sprint(long, number)
 		saved, err := laptop.Create(t.Context(), agent, notes.Content{Title: title, Kind: strings.Repeat("k", notes.MaxNameSize), Body: strings.Repeat("\x01", notes.MaxBodySize>>(8*number)), Properties: parsed}, false)
 		check(t, saved, err)
-		r.ask("POST", "/api/v1/notes", `{"title":"Small","properties":`+properties+`}`, helper).require(http.StatusOK)
+		r.ask("POST", "/api/v2/notes", `{"title":"Small","properties":`+properties+`}`, helper).require(http.StatusOK)
 		found, err := r.Notes.Resolve(t.Context(), notes.Owner(), "Small")
 		check(t, found, err)
-		r.ask("DELETE", "/api/v1/notes/"+found.ID, "", helper).require(http.StatusOK)
+		r.ask("DELETE", "/api/v2/notes/"+found.ID, "", helper).require(http.StatusOK)
 	}
 	aliases := make([]string, 1000)
 	for number := range aliases {
@@ -830,11 +830,11 @@ func TestTheLargestNotesPass(t *testing.T) {
 	}
 	note, err := laptop.Create(t.Context(), notes.Owner(), notes.Content{Title: long, Aliases: aliases, Body: tags.String()}, false)
 	check(t, note, err)
-	r.ask("POST", "/api/v1/inbox", inJSON(map[string]string{"text": strings.Repeat("x", notes.MaxBodySize-100)}), helper).require(http.StatusOK)
+	r.ask("POST", "/api/v2/inbox", inJSON(map[string]string{"text": strings.Repeat("x", notes.MaxBodySize-100)}), helper).require(http.StatusOK)
 	changed := r.create("Changed", "", false)
 	key := strings.Repeat("k", notes.MaxDetailsSize-100)
 	for _, change := range []string{`"set_properties":{"` + key + `":0}`, `"unset_properties":["` + key + `"]`} {
-		r.ask("PATCH", "/api/v1/notes/"+changed.ID, `{"from":"`+changed.RevisionID+`",`+change+`}`, helper).require(http.StatusOK, `"changed":true`)
+		r.ask("PATCH", "/api/v2/notes/"+changed.ID, `{"from":"`+changed.RevisionID+`",`+change+`}`, helper).require(http.StatusOK, `"changed":true`)
 		now, err := r.Notes.Get(t.Context(), notes.Owner(), changed.ID)
 		changed = check(t, now, err)
 	}
@@ -868,17 +868,17 @@ func TestANearlyFullDiskStillHidesNotes(t *testing.T) {
 	for name, push := range map[string]exchange.SyncPushRequest{"a visible note": visible, "a visible note too": both, "a visible note first": visibleFirst, "a large note": hide(large),
 		"what waits":     {Proof: hiding.Proof, Accept: hiding.Accept},
 		"what waits too": {Proof: hiding.Proof, Revisions: hiding.Revisions, Accept: slices.Concat(hiding.Accept, waits.Accept)}} {
-		if got := r.ask("POST", "/api/v1/sync/push", inJSON(push), laptop.login); got.status != http.StatusInsufficientStorage {
+		if got := r.ask("POST", "/api/v2/sync/push", inJSON(push), laptop.login); got.status != http.StatusInsufficientStorage {
 			t.Errorf("%s: status %d: %.300s", name, got.status, got.body)
 		}
 	}
 	usual := r.limits.freeSpaceToHide
 	r.limits.freeSpaceToHide = 1 << 63
-	r.ask("POST", "/api/v1/sync/push", inJSON(hiding), laptop.login).require(http.StatusInsufficientStorage)
+	r.ask("POST", "/api/v2/sync/push", inJSON(hiding), laptop.login).require(http.StatusInsufficientStorage)
 	r.limits.freeSpaceToHide = usual
-	r.ask("GET", "/api/v1/notes/"+secret.ID, "", helper).require(http.StatusOK)
-	r.ask("POST", "/api/v1/sync/push", inJSON(hiding), laptop.login).require(http.StatusOK, `"accepted":true`)
-	r.ask("GET", "/api/v1/notes/"+secret.ID, "", helper).require(http.StatusNotFound)
+	r.ask("GET", "/api/v2/notes/"+secret.ID, "", helper).require(http.StatusOK)
+	r.ask("POST", "/api/v2/sync/push", inJSON(hiding), laptop.login).require(http.StatusOK, `"accepted":true`)
+	r.ask("GET", "/api/v2/notes/"+secret.ID, "", helper).require(http.StatusNotFound)
 }
 
 // The status is 200, so only the kind of the error tells the owner.
@@ -891,10 +891,10 @@ func TestTheLogTellsOfADamagedNote(t *testing.T) {
 		return err
 	})
 	check(t, 0, err)
-	r.ask("POST", "/api/v1/sync/read", fmt.Sprintf(`{"proof":"0","notes":[{"id":%q}]}`, note.ID), laptop).require(http.StatusOK, `"error":"damaged"`, brokenMessage)
+	r.ask("POST", "/api/v2/sync/read", fmt.Sprintf(`{"proof":"0","notes":[{"id":%q}]}`, note.ID), laptop).require(http.StatusOK, `"error":"damaged"`, brokenMessage)
 	r.stop()
 	log := r.log.String()
-	if !strings.Contains(log, "route=/api/v1/sync/read status=200") || !strings.Contains(log, "error=damaged") || strings.Contains(log, "private") || strings.Contains(log, note.ID) {
+	if !strings.Contains(log, "route=/api/v2/sync/read status=200") || !strings.Contains(log, "error=damaged") || strings.Contains(log, "private") || strings.Contains(log, note.ID) {
 		t.Errorf("got the log\n%s", log)
 	}
 }
@@ -910,32 +910,32 @@ func TestDevicesTakeTurns(t *testing.T) {
 	r := newServer(t, func(s *settings) { s.limits.turn = 50 * time.Millisecond })
 	laptop, tablet, phone := r.syncDevice("laptop"), r.syncDevice("tablet"), r.syncDevice("phone")
 	helper := r.token("helper", notes.WriteAccess)
-	const changes = "/api/v1/sync/changes?after=0&proof=0"
+	const changes = "/api/v2/sync/changes?after=0&proof=0"
 	busy := func(method, path, body string, login header) {
 		t.Helper()
 		r.ask(method, path, body, login).require(http.StatusServiceUnavailable, `"error":"in_use"`)
 	}
-	finishLaptop := r.slowRequest("/api/v1/sync/push", `{"proof":"0"}`, laptop.login)
+	finishLaptop := r.slowRequest("/api/v2/sync/push", `{"proof":"0"}`, laptop.login)
 	busy("GET", changes, "", laptop.login) // One request of each device.
 	r.ask("GET", changes, "", tablet.login).require(http.StatusOK)
-	finishTablet := r.slowRequest("/api/v1/sync/read", `{"proof":"0"}`, tablet.login)
-	busy("POST", "/api/v1/sync/push", `{"proof":"0"}`, phone.login) // Two bodies for all devices, however slow they are.
+	finishTablet := r.slowRequest("/api/v2/sync/read", `{"proof":"0"}`, tablet.login)
+	busy("POST", "/api/v2/sync/push", `{"proof":"0"}`, phone.login) // Two bodies for all devices, however slow they are.
 	r.ask("GET", changes, "", phone.login).require(http.StatusOK)
 	// Neither the owner nor an agent waits for a slow line.
 	large := inJSON(map[string]string{"title": "Large", "body": strings.Repeat("wood ", 300_000)})
-	r.asOwner("POST", "/api/v1/notes", large).require(http.StatusOK)
-	r.ask("POST", "/api/v1/notes", strings.Replace(large, "Large", "Other", 1), helper).require(http.StatusOK)
+	r.asOwner("POST", "/api/v2/notes", large).require(http.StatusOK)
+	r.ask("POST", "/api/v2/notes", strings.Replace(large, "Large", "Other", 1), helper).require(http.StatusOK)
 	finishLaptop().require(http.StatusOK)
 	finishTablet().require(http.StatusOK)
 
 	// The work itself takes turns with the large notes of agents, and never the turn of the owner.
 	done, err := r.largeNotes.Take(t.Context(), "other", time.Second)
 	check(t, 0, err)
-	busy("POST", "/api/v1/sync/push", `{"proof":"0"}`, phone.login)
+	busy("POST", "/api/v2/sync/push", `{"proof":"0"}`, phone.login)
 	done()
 	done, err = r.largeNotes.Take(t.Context(), "", time.Second)
 	check(t, 0, err)
-	r.ask("POST", "/api/v1/sync/push", `{"proof":"0"}`, phone.login).require(http.StatusOK)
+	r.ask("POST", "/api/v2/sync/push", `{"proof":"0"}`, phone.login).require(http.StatusOK)
 	done()
 	if atWork := len(r.transfers) + len(r.deviceCalls.Of("\x00"+r.devices()[0].ID)); atWork != 0 {
 		t.Errorf("%d places are still taken", atWork)
@@ -949,7 +949,7 @@ func TestSlowLinesOfDevices(t *testing.T) {
 	})
 	laptop := r.device("laptop")
 	const body = `{"proof":"0"}`
-	head := r.head("POST /api/v1/sync/push", laptop, "Content-Type: application/json", header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n"
+	head := r.head("POST /api/v2/sync/push", laptop, "Content-Type: application/json", header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n"
 	stalled := r.connect(head + body[:3])
 	if answer, err := http.ReadResponse(bufio.NewReader(stalled), nil); err != nil || answer.StatusCode != http.StatusBadRequest {
 		t.Errorf("a line that stops: got %+v, %v", answer, err)
@@ -965,7 +965,7 @@ func TestSlowLinesOfDevices(t *testing.T) {
 
 	note := r.create("Large", strings.Repeat("0123456789abcdef", notes.MaxBodySize/16), false)
 	question := fmt.Sprintf(`{"proof":"0","notes":[{"id":%q}]}`, note.ID)
-	reading := r.connect(r.head("POST /api/v1/sync/read", laptop, "Content-Type: application/json", header(fmt.Sprintf("Content-Length: %d", len(question)))) + "\r\n" + question)
+	reading := r.connect(r.head("POST /api/v2/sync/read", laptop, "Content-Type: application/json", header(fmt.Sprintf("Content-Length: %d", len(question)))) + "\r\n" + question)
 	answer, err := http.ReadResponse(bufio.NewReader(reading), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -981,8 +981,8 @@ func TestSlowLinesOfDevices(t *testing.T) {
 	if got != answer.ContentLength || got < notes.MaxBodySize {
 		t.Errorf("%d of %d bytes arrived", got, answer.ContentLength)
 	}
-	deaf := r.connect(r.head("POST /api/v1/sync/read", laptop, "Content-Type: application/json", header(fmt.Sprintf("Content-Length: %d", len(question)))) + "\r\n" + question)
-	r.eventually("the server gives up", func() bool { return strings.Count(r.log.String(), "route=/api/v1/sync/read") == 2 })
+	deaf := r.connect(r.head("POST /api/v2/sync/read", laptop, "Content-Type: application/json", header(fmt.Sprintf("Content-Length: %d", len(question)))) + "\r\n" + question)
+	r.eventually("the server gives up", func() bool { return strings.Count(r.log.String(), "route=/api/v2/sync/read") == 2 })
 	if got, _ := io.Copy(io.Discard, deaf); got >= notes.MaxBodySize {
 		t.Error("the whole answer was sent to someone who does not read")
 	}

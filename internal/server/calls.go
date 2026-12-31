@@ -549,7 +549,7 @@ func showStatus(q *request) (any, error) {
 	return document, err
 }
 
-// showConnection is about this database as a device of another server. The calls under /api/v1/sync are for the devices of this one.
+// showConnection is about this database as a device of another server. The calls under /api/v2/sync are for the devices of this one.
 func showConnection(q *request) (any, error) {
 	if q.server.SyncState == nil {
 		return exchange.NotConnected(), nil

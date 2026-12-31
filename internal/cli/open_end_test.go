@@ -40,7 +40,7 @@ func (w window) another(name string) window {
 
 func (w window) say(word string) {
 	w.Helper()
-	request, err := http.NewRequest("POST", w.address+"/api/v1/pages/"+word, strings.NewReader(`{"page":"`+w.name+`"}`))
+	request, err := http.NewRequest("POST", w.address+"/api/v2/pages/"+word, strings.NewReader(`{"page":"`+w.name+`"}`))
 	if err != nil {
 		w.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func (w window) close() {
 
 func (w window) requireWorks() {
 	w.Helper()
-	if status, answer := w.get(w.address+"/api/v1/status", w.cookie); status != http.StatusOK {
+	if status, answer := w.get(w.address+"/api/v2/status", w.cookie); status != http.StatusOK {
 		w.Fatalf("the window %s gets %d %s", w.name, status, answer)
 	}
 }
@@ -228,7 +228,7 @@ func TestOpenWaitsForAServerThatEnds(t *testing.T) {
 	o := h.open()
 	w := h.openWindow(1, "one")
 	upload, content := io.Pipe()
-	request, err := http.NewRequest("POST", w.address+"/api/v1/attachments", upload)
+	request, err := http.NewRequest("POST", w.address+"/api/v2/attachments", upload)
 	if err != nil {
 		t.Fatal(err)
 	}

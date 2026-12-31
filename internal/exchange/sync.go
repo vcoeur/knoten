@@ -9,8 +9,8 @@ import (
 	"github.com/vcoeur/knoten/internal/notes"
 )
 
-// SyncProtocol is the version of the calls for sync. A device and a server with different ones do not sync.
-const SyncProtocol = 1
+// SyncProtocol is the version of the calls for sync, and the first number of the version of knoten. A device and a server with different ones do not sync.
+const SyncProtocol = 2
 
 // SyncServer is what a device must know of the server before it syncs.
 type SyncServer struct {

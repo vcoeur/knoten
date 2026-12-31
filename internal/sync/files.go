@@ -117,7 +117,7 @@ func (r *round) fewestTriesFirst(hashes []string, key func(contentHash string) s
 // askMissing asks which of some files the server lacks.
 func (r *round) askMissing(hashes []string) (missing exchange.SyncMissing, isMissing map[string]bool, err error) {
 	request := exchange.SyncMissingRequest{Hashes: hashes}
-	missing, err = ask[exchange.SyncMissing](r.ctx, r.server, http.MethodPost, "/api/v1/sync/files/missing", request, listAnswer)
+	missing, err = ask[exchange.SyncMissing](r.ctx, r.server, http.MethodPost, "/api/v2/sync/files/missing", request, listAnswer)
 	if err != nil {
 		return missing, nil, err
 	}

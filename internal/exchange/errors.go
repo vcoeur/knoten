@@ -23,6 +23,7 @@ const (
 	KindOverLimit        = "over_limit"
 	KindForbidden        = "forbidden"
 	KindNotFound         = "not_found"
+	KindOldAddress       = "old_address"
 	KindConfirmation     = "confirmation_needed"
 	KindKey              = "key"
 	KindFile             = "file"
@@ -65,6 +66,7 @@ var ErrorKinds = []ErrorKind{
 	// Before not_found, which it is too.
 	{"content_missing", 1, http.StatusNotFound, "a note names the attachment, but its content is not here: another device may still send it", []error{notes.ErrContentMissing}},
 	{KindNotFound, 1, http.StatusNotFound, "there is no such note, revision or attachment", []error{notes.ErrNotFound}},
+	{KindOldAddress, 0, http.StatusGone, "the address belongs to knoten 1: the calls are at /api/v2 now", nil},
 	{KindAmbiguous, 1, http.StatusConflict, "several notes in the trash have this name: use an id", nil},
 	{"conflict", 1, http.StatusConflict, "the note has changed since the revision given with --from", []error{notes.ErrConflict}},
 	{"title_taken", 1, http.StatusConflict, "another note has this title", []error{notes.ErrTitleTaken}},

@@ -49,7 +49,7 @@ func TestADeviceIsPaired(t *testing.T) {
 			t.Errorf("the token shows in %s", shown)
 		}
 	}
-	if !strings.Contains(strings.Join(d.line.all(), " "), "POST /api/v1/pair") || len(d.line.all()) != 1 {
+	if !strings.Contains(strings.Join(d.line.all(), " "), "POST /api/v2/pair") || len(d.line.all()) != 1 {
 		t.Errorf("pairing asked %v", d.line.all())
 	}
 

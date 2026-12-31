@@ -37,7 +37,7 @@ describe("a picture", () => {
         cookies: await attempt(() => document.cookie),
         storage: await attempt(() => localStorage.length),
         parent: await attempt(() => parent.document.title),
-        notes: await attempt(() => fetch("/api/v1/notes")),
+        notes: await attempt(() => fetch("/api/v2/notes")),
         image: await attempt(
           () =>
             new Promise((resolve, reject) => {

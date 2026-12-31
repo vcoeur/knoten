@@ -177,7 +177,7 @@ func TestOpenStartsAServer(t *testing.T) {
 		t.Errorf("the record beside the database is %s", record)
 	}
 	cookie := h.requireLogin(link)
-	if status, answer := h.get(address+"/api/v1/status", cookie); status != http.StatusOK || !strings.Contains(answer, `"notes":1`) {
+	if status, answer := h.get(address+"/api/v2/status", cookie); status != http.StatusOK || !strings.Contains(answer, `"notes":1`) {
 		t.Errorf("the session gives %d %s", status, answer)
 	}
 	if status, page := h.get(address+"/", ""); status != http.StatusOK || !strings.Contains(page, "pages of a test") {

@@ -114,9 +114,9 @@ type pairRequest struct {
 // later every note. Anyone can make a code with a valid form.
 //
 // The server refuses with a *ServerError: ErrCodeRefused, or access.ErrBadDeviceName or access.ErrDeviceNameTaken, after which the code
-// still works, or too many attempts, with the time to wait. ErrSameDatabase means that the device was made but cannot be used. The other
-// errors are ErrRoundRunning, ErrAlreadyConnected, ErrBadConnection, access.ErrBadAddress, ErrUnreachable, ErrRedirected, ErrBadAnswer,
-// a *DatabaseError, and the one of ctx.
+// still works, or too many attempts, with the time to wait. ErrOtherProtocol means that the server is older.
+// ErrSameDatabase means that the device was made but cannot be used. The other errors are ErrRoundRunning, ErrAlreadyConnected,
+// ErrBadConnection, access.ErrBadAddress, ErrUnreachable, ErrRedirected, ErrBadAnswer, a *DatabaseError, and the one of ctx.
 func (d *Device) Connect(ctx context.Context, code access.PairingCode, name string) (Connection, error) {
 	release, err := d.lock()
 	if err != nil {
@@ -137,7 +137,7 @@ func (d *Device) Connect(ctx context.Context, code access.PairingCode, name stri
 	}
 	name = norm.NFC.String(name)
 	server := &remote{client: d.client, address: code.Address, silence: d.silence}
-	paired, err := ask[exchange.PairedDevice](ctx, server, http.MethodPost, "/api/v1/pair", pairRequest{code.Secret, name}, smallAnswer)
+	paired, err := ask[exchange.PairedDevice](ctx, server, http.MethodPost, "/api/v2/pair", pairRequest{code.Secret, name}, smallAnswer)
 	if err != nil {
 		return Connection{}, explainPairing(err)
 	}
@@ -170,6 +170,10 @@ func explainPairing(err error) error {
 		return err
 	}
 	switch refused.Status {
+	case http.StatusNotFound:
+		if refused.Kind == exchange.KindNotFound { // Only a knoten server says so, and every one since 2.0 has this call.
+			return fmt.Errorf("%w: it does not know this call, so it is older. Update the server, and then connect with a new code", ErrOtherProtocol)
+		}
 	case http.StatusUnauthorized:
 		refused.cause = ErrCodeRefused
 	case http.StatusBadRequest:

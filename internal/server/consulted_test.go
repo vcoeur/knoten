@@ -10,7 +10,7 @@ import (
 	"github.com/vcoeur/knoten/internal/notes"
 )
 
-const consultedPath = "/api/v1/consulted"
+const consultedPath = "/api/v2/consulted"
 
 func requireTitles(t *testing.T, page response, want ...string) {
 	t.Helper()
@@ -29,7 +29,7 @@ func TestConsultedNotesOfTheOwner(t *testing.T) {
 	tree, leaf, root := r.create("Tree", "", false), r.create("Leaf", "", false), r.create("Root", "", true)
 	open := func(id string) response {
 		t.Helper()
-		return r.asOwner("POST", "/api/v1/notes/"+id+"/consulted", "")
+		return r.asOwner("POST", "/api/v2/notes/"+id+"/consulted", "")
 	}
 	for _, note := range []notes.Note{tree, leaf, root, tree} {
 		if got := open(note.ID).require(http.StatusOK); got.body != `{"consulted":true}`+"\n" {
@@ -46,7 +46,7 @@ func TestConsultedNotesOfTheOwner(t *testing.T) {
 	r.asOwner("GET", consultedPath+"?limit=201", "").require(http.StatusBadRequest, `"error":"usage"`)
 	open(noID).require(http.StatusNotFound, `"error":"not_found"`)
 
-	now := r.asOwner("GET", "/api/v1/notes/"+tree.ID, "").require(http.StatusOK)
+	now := r.asOwner("GET", "/api/v2/notes/"+tree.ID, "").require(http.StatusOK)
 	if now.text("revision") != tree.RevisionID || now.text("updated") != tree.Updated.UTC().Format("2006-01-02T15:04:05.000Z") {
 		t.Errorf("the note has changed: %s", now.body)
 	}
@@ -63,12 +63,12 @@ func TestAgentsLearnNothingOfConsultedNotes(t *testing.T) {
 		t.Helper()
 		all = append(all, r.ask("GET", consultedPath, "", writer).require(http.StatusForbidden).body)
 		for _, id := range []string{hidden.ID, visible.ID, noID} {
-			all = append(all, r.ask("POST", "/api/v1/notes/"+id+"/consulted", "", writer).require(http.StatusForbidden, `"error":"forbidden"`).body)
+			all = append(all, r.ask("POST", "/api/v2/notes/"+id+"/consulted", "", writer).require(http.StatusForbidden, `"error":"forbidden"`).body)
 		}
 		return all
 	}
 	before := answers()
-	r.asOwner("POST", "/api/v1/notes/"+hidden.ID+"/consulted", "").require(http.StatusOK)
+	r.asOwner("POST", "/api/v2/notes/"+hidden.ID+"/consulted", "").require(http.StatusOK)
 	for position, after := range answers() {
 		if after != before[position] || after != before[0] {
 			t.Errorf("answer %d is %s, and was %s", position, after, before[position])
@@ -93,10 +93,10 @@ func TestOrderOfTheNotes(t *testing.T) {
 	}
 	for query, want := range map[string][]string{"": {"First", "Second"}, "?order=": {"First", "Second"}, "?order=updated": {"First", "Second"},
 		"?order=created": {"Second", "First"}, "?order=created&limit=1&offset=1": {"First"}, "?order=created&kind=note": {"Second", "First"}} {
-		requireTitles(t, r.ask("GET", "/api/v1/notes"+query, "", helper).require(http.StatusOK, `"total":2`), want...)
+		requireTitles(t, r.ask("GET", "/api/v2/notes"+query, "", helper).require(http.StatusOK, `"total":2`), want...)
 	}
-	requireTitles(t, r.asOwner("GET", "/api/v1/notes?order=created", ""), "Second", "Hidden", "First")
+	requireTitles(t, r.asOwner("GET", "/api/v2/notes?order=created", ""), "Second", "Hidden", "First")
 	for _, query := range []string{"?order=title", "?order=Created", "?order=created&order=updated", "?title=First&order=created"} {
-		r.ask("GET", "/api/v1/notes"+query, "", helper).require(http.StatusBadRequest, `"error":"usage"`)
+		r.ask("GET", "/api/v2/notes"+query, "", helper).require(http.StatusBadRequest, `"error":"usage"`)
 	}
 }

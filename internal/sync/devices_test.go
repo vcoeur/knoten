@@ -381,7 +381,7 @@ func (w *world) afterAnswer(p *program, request *http.Request, answer *http.Resp
 		return answer, nil
 	}
 	if round := p.running; round != nil {
-		if w.mayRefuse && request.URL.Path == "/api/v1/sync/read" && answer.StatusCode == http.StatusOK && w.chance(10) {
+		if w.mayRefuse && request.URL.Path == "/api/v2/sync/read" && answer.StatusCode == http.StatusOK && w.chance(10) {
 			answer = w.damage(p, answer)
 		}
 		if !w.isInside && w.chance(80) { // The answer of a server that is another one by the time it arrives.
@@ -608,12 +608,12 @@ func (w *world) hidingOf(p *program) map[string]notes.UnsentNote {
 // note that has changed on the server since is no fault, because the device must pull it first.
 func (w *world) requireHidingFirst(p *program, path string) {
 	round := p.running
-	isAboutFiles := strings.HasPrefix(path, "/api/v1/sync/files")
-	if path != "/api/v1/sync/changes" && path != "/api/v1/sync/read" && !isAboutFiles {
+	isAboutFiles := strings.HasPrefix(path, "/api/v2/sync/files")
+	if path != "/api/v2/sync/changes" && path != "/api/v2/sync/read" && !isAboutFiles {
 		return
 	}
 	hiding := w.hidingOf(p)
-	if path != "/api/v1/sync/read" && round.restores == w.restores {
+	if path != "/api/v2/sync/read" && round.restores == w.restores {
 		for id, note := range hiding {
 			if _, isKnown := round.toHide[id]; isKnown && note.ConfirmedID != "" && !p.refused[id] &&
 				len(textsIn(w.T, w.database, `SELECT id FROM notes WHERE id = ? AND revision_id = ? AND hidden = 0`, id, note.ConfirmedID)) > 0 {
@@ -1074,7 +1074,7 @@ func (w *world) restoreOnceMore() {
 	}
 	soon := &soonRestored{event: "restores at the end", backUpAt: 1 + w.random.IntN(10)}
 	if w.chance(2) {
-		soon.path, soon.backUpAt = "/api/v1/sync/push", 1+w.random.IntN(4)
+		soon.path, soon.backUpAt = "/api/v2/sync/push", 1+w.random.IntN(4)
 	}
 	soon.restoreAt = soon.backUpAt + 1 + w.random.IntN(3)
 	w.soonRestored = soon

@@ -122,7 +122,7 @@ func TestAServerThatStandsStill(t *testing.T) {
 	s.prepare()
 	a := s.laptop
 	a.silence = 300 * time.Millisecond
-	for _, path := range []string{"/api/v1/sync", "/api/v1/sync/read", "/api/v1/sync/files/" + s.fetched} {
+	for _, path := range []string{"/api/v1/sync", "/api/v2/sync/read", "/api/v2/sync/files/" + s.fetched} {
 		a.line.set(nil, func(_ int, request *http.Request, answer *http.Response) (*http.Response, error) {
 			if request.URL.Path == path {
 				answer.Body = &standStill{request.Context(), answer.Body, 20}
@@ -131,7 +131,7 @@ func TestAServerThatStandsStill(t *testing.T) {
 		})
 		start := time.Now()
 		result, err := a.Round(t.Context())
-		if path == "/api/v1/sync/read" || path == "/api/v1/sync" {
+		if path == "/api/v2/sync/read" || path == "/api/v1/sync" {
 			if !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "too long") || result.RetryAfter <= 0 {
 				t.Errorf("with a still %s: %+v, %v", path, result, err)
 			}
@@ -165,7 +165,7 @@ func TestAFileThatIsSentSlowly(t *testing.T) {
 	createIn(t, a.book, "Tree", "See "+attachIn(t, a.book, "leaf.txt", strings.Repeat("Green ", 1000)))
 	a.silence = time.Second // Much longer than one pause, for a slow computer.
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/files" {
+		if request.URL.Path == "/api/v2/sync/files" {
 			request.Body = &slowly{request.Body, a.silence / 30, 3000} // At least 47 pauses.
 		}
 		return nil, nil
@@ -200,7 +200,7 @@ func TestALateCloseOfTheRequest(t *testing.T) {
 	createIn(t, a.book, "Tree", "An oak.")
 	a.silence = 300 * time.Millisecond
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path != "/api/v1/sync/push" {
+		if request.URL.Path != "/api/v2/sync/push" {
 			return nil, nil
 		}
 		check(io.CopyN(io.Discard, request.Body, request.ContentLength))(t) // Without the Read that finds the end.
@@ -253,7 +253,7 @@ func TestAServerThatDoesNotReadOrAnswer(t *testing.T) {
 			return a.line.inner.RoundTrip(elsewhere)
 		}, nil)
 	}
-	sendTo("/api/v1/sync/files", deaf.Addr().String())
+	sendTo("/api/v2/sync/files", deaf.Addr().String())
 	start := time.Now()
 	result, err := a.Round(t.Context())
 	if err != nil || result.NotesSent != 1 || len(result.Waiting) != 1 || result.Waiting[0].FileHash != hashOf(content) || result.Waiting[0].NeedsOwner ||
@@ -319,25 +319,25 @@ func TestAnswersThatCannotBeRight(t *testing.T) {
 		body       string
 		want       error
 	}{
-		{"another protocol", "/api/v1/sync", 200, greeting(2, connection.ServerID), ErrOtherProtocol},
-		{"another server", "/api/v1/sync", 200, greeting(1, "5f0c7a3e9b1d48264c8e0f7a2b6d9513"), ErrOtherServer},
+		{"another protocol", "/api/v1/sync", 200, greeting(1, connection.ServerID), ErrOtherProtocol},
+		{"another server", "/api/v1/sync", 200, greeting(2, "5f0c7a3e9b1d48264c8e0f7a2b6d9513"), ErrOtherServer},
 		{"a page of a proxy", "/api/v1/sync", 200, "<html>Log in to the network</html>", ErrBadAnswer},
-		{"too many bytes", "/api/v1/sync", 200, greeting(1, connection.ServerID) + strings.Repeat(" ", smallAnswer), ErrBadAnswer},
-		{"a date that is none", "/api/v1/sync", 200, `{"protocol":1,"server_id":"` + connection.ServerID + `","time":"now","device":"laptop"}`, ErrBadAnswer},
-		{"changes without an end", "/api/v1/sync/changes", 200, `{"data":[],"last":"0","newest":"0","more":true}`, ErrBadAnswer},
-		{"changes that go back", "/api/v1/sync/changes", 200,
+		{"too many bytes", "/api/v1/sync", 200, greeting(2, connection.ServerID) + strings.Repeat(" ", smallAnswer), ErrBadAnswer},
+		{"a date that is none", "/api/v1/sync", 200, `{"protocol":2,"server_id":"` + connection.ServerID + `","time":"now","device":"laptop"}`, ErrBadAnswer},
+		{"changes without an end", "/api/v2/sync/changes", 200, `{"data":[],"last":"0","newest":"0","more":true}`, ErrBadAnswer},
+		{"changes that go back", "/api/v2/sync/changes", 200,
 			`{"data":[{"id":"01a2b5d8-f2b9-7fe2-9bbe-9d1d1f7d9ece","revision":"B2RHY5YCLLHRZIKP7SYXJHKVPT","number":1}],"last":"1-af84c2ab269c92ae","newest":"1-af84c2ab269c92ae","more":false}`,
 			ErrBadAnswer},
-		{"a position that is none", "/api/v1/sync/changes", 200, `{"data":[],"last":"7","newest":"0","more":false}`, ErrBadAnswer},
-		{"a server that fails", "/api/v1/sync/changes", 500, "<html>Bad gateway</html>", nil},
-		{"a proxy that asks for a login", "/api/v1/sync/changes", 401, "<html>Log in to the network</html>", nil},
-		{"too many attempts", "/api/v1/sync/changes", 429, `{"error":"too_many_attempts","message":"wait"}`, nil},
-		{"no note in the answer", "/api/v1/sync/read", 200, `{"data":[]}`, ErrBadAnswer},
-		{"another note in the answer", "/api/v1/sync/read", 200, otherNote, ErrBadAnswer},
-		{"too many values", "/api/v1/sync/read", 200, `{"data":[` + strings.Repeat("[],", mostValues) + `[]]}`, ErrBadAnswer},
-		{"a server that is busy", "/api/v1/sync/read", 503, `{"error":"in_use","message":"another program uses the database of Diary"}`, nil},
+		{"a position that is none", "/api/v2/sync/changes", 200, `{"data":[],"last":"7","newest":"0","more":false}`, ErrBadAnswer},
+		{"a server that fails", "/api/v2/sync/changes", 500, "<html>Bad gateway</html>", nil},
+		{"a proxy that asks for a login", "/api/v2/sync/changes", 401, "<html>Log in to the network</html>", nil},
+		{"too many attempts", "/api/v2/sync/changes", 429, `{"error":"too_many_attempts","message":"wait"}`, nil},
+		{"no note in the answer", "/api/v2/sync/read", 200, `{"data":[]}`, ErrBadAnswer},
+		{"another note in the answer", "/api/v2/sync/read", 200, otherNote, ErrBadAnswer},
+		{"too many values", "/api/v2/sync/read", 200, `{"data":[` + strings.Repeat("[],", mostValues) + `[]]}`, ErrBadAnswer},
+		{"a server that is busy", "/api/v2/sync/read", 503, `{"error":"in_use","message":"another program uses the database of Diary"}`, nil},
 		// The last one, because the rounds before it have sent what hides a note, and this one gets through to the other notes.
-		{"no result for a note", "/api/v1/sync/push", 200, `{"data":[]}`, ErrBadAnswer},
+		{"no result for a note", "/api/v2/sync/push", 200, `{"data":[]}`, ErrBadAnswer},
 	}
 	for _, one := range cases {
 		a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
@@ -376,7 +376,7 @@ func TestAServerWithAFullDisk(t *testing.T) {
 	a := s.laptop
 	full := `{"error":"disk_full","message":"the disk of the server has too little free space"}`
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/push" || request.URL.Path == "/api/v1/sync/files" {
+		if request.URL.Path == "/api/v2/sync/push" || request.URL.Path == "/api/v2/sync/files" {
 			return answerWith(request, http.StatusInsufficientStorage, full), nil
 		}
 		return nil, nil
@@ -396,7 +396,7 @@ func TestAServerWithAFullDisk(t *testing.T) {
 
 	// Only the files find no room: the notes go without them.
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/files" {
+		if request.URL.Path == "/api/v2/sync/files" {
 			return answerWith(request, http.StatusInsufficientStorage, full), nil
 		}
 		return nil, nil
@@ -417,7 +417,7 @@ func TestOneNoteWithAProblemStopsNoOther(t *testing.T) {
 	isRoot := func(id string) bool { return id == s.root }
 	disturb := func() {
 		a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-			if request.URL.Path != "/api/v1/sync/push" {
+			if request.URL.Path != "/api/v2/sync/push" {
 				return nil, nil
 			}
 			// The server refuses one note for good: it gets the request without that note, and the answer says why.
@@ -438,7 +438,7 @@ func TestOneNoteWithAProblemStopsNoOther(t *testing.T) {
 				results.Data = append(results.Data, exchange.SyncPushed{ID: s.root, NoteFailure: exchange.NoteFailure{Error: &kind, Message: &refusal}})
 			}), nil
 		}, func(_ int, request *http.Request, answer *http.Response) (*http.Response, error) {
-			if request.URL.Path != "/api/v1/sync/read" {
+			if request.URL.Path != "/api/v2/sync/read" {
 				return answer, nil
 			}
 			return replace(answer, func(parts *exchange.SyncResults[exchange.SyncPart]) { // One note arrives damaged.
@@ -492,7 +492,7 @@ func (d *device) refuseEveryNote(refusal string) { d.refuseEveryNoteAs("bad_revi
 
 func (d *device) refuseEveryNoteAs(kind, refusal string) {
 	d.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path != "/api/v1/sync/push" {
+		if request.URL.Path != "/api/v2/sync/push" {
 			return nil, nil
 		}
 		var pushed exchange.SyncPushRequest
@@ -603,7 +603,7 @@ func TestAnotherProgramPairsAgain(t *testing.T) {
 
 	// The first comparison with a server is no error, also if the pairing before had one.
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/changes" {
+		if request.URL.Path == "/api/v2/sync/changes" {
 			return answerWith(request, http.StatusConflict, `{"error":"unknown_position","message":"the changes are not known"}`), nil
 		}
 		return nil, nil
@@ -637,7 +637,7 @@ func TestAServerThatRepeatsPartsOfANote(t *testing.T) {
 		reads := 0
 		ctx, cancel := context.WithCancel(t.Context())
 		b.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-			if request.URL.Path != "/api/v1/sync/read" {
+			if request.URL.Path != "/api/v2/sync/read" {
 				return nil, nil
 			}
 			if reads++; reads > 10 { // A device that does not stop by itself is stopped here.
@@ -679,7 +679,7 @@ func TestAServerThatAlwaysAsksToCompare(t *testing.T) {
 	a.sync()
 	createIn(t, a.book, "Leaf", "Green.")
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/changes" {
+		if request.URL.Path == "/api/v2/sync/changes" {
 			return answerWith(request, http.StatusConflict, `{"error":"unknown_position","message":"the changes of Diary are not known"}`), nil
 		}
 		return nil, nil
@@ -768,7 +768,7 @@ func TestANoteThatIsPurgedOnTheServer(t *testing.T) {
 	createIn(t, b.book, "Leaf", "Green.")
 	b.sync()
 	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/api/v1/sync/read" {
+		if request.URL.Path == "/api/v2/sync/read" {
 			trashIn(t, s.notes, tree.ID)
 			note := check(s.notes.Get(t.Context(), notes.Owner(), tree.ID))(t)
 			if err := s.notes.Purge(t.Context(), notes.Owner(), tree.ID, note.RevisionID); err != nil {

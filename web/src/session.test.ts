@@ -48,7 +48,7 @@ const readText = (body: Blob) =>
 const pass = (time: number) => vi.advanceTimersByTimeAsync(time);
 /** The names with which the page has said since the last question that it is here. */
 function names(): string[] {
-  const found = said.map((line) => line.replace("POST /api/v1/pages/here ", ""));
+  const found = said.map((line) => line.replace("POST /api/v2/pages/here ", ""));
   said = [];
   return found;
 }
@@ -107,8 +107,8 @@ it("says goodbye when it goes, and comes back with a new name", async () => {
   expect(said).toEqual([]);
   vi.useRealTimers(); // Reading a Blob needs them.
   expect(beacons.map(({ path, body }) => [path, body.type])).toEqual([
-    ["/api/v1/pages/gone", "application/json"],
-    ["/api/v1/pages/gone", "application/json"],
+    ["/api/v2/pages/gone", "application/json"],
+    ["/api/v2/pages/gone", "application/json"],
   ]);
   const texts = await Promise.all(beacons.map(({ body }) => readText(body)));
   expect(texts.map((text) => JSON.parse(text))).toEqual([{ page: firstName }, { page: name }]);
