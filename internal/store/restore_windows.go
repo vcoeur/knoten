@@ -35,7 +35,7 @@ func copyBackup(ctx context.Context, backup, target string) error {
 }
 
 // openUnchanging opens a file for reading, so that nobody can write to it, rename it or delete it until it is closed.
-// It returns ErrInUse if a program has the file open for writing. Programs that only read it do not matter.
+// It returns ErrInUse if a program has the file open for writing. SQLite opens a WAL for writing even if it only reads.
 func openUnchanging(path string) (*os.File, error) {
 	name, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
