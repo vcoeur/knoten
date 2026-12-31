@@ -388,9 +388,9 @@ func (p *program) disconnectCommand() *cobra.Command {
 }
 
 // disconnectQuestion warns of notes that nothing would hide on the server any more. It is empty if there are none, or if the connection
-// is missing or damaged, because then no sync can hide them.
+// is missing or damaged, so that such a connection can always be removed.
 func disconnectQuestion(status sync.Status, err error) string {
-	const advice = "`knoten sync` first would hide them there. Disconnect all the same?"
+	const advice = "If this is the right server, `knoten sync` first hides them there. Disconnect all the same?"
 	switch {
 	case errors.Is(err, sync.ErrBadConnection):
 		return ""
