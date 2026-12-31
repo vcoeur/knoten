@@ -181,15 +181,23 @@ function WaitingFile({ hash }: { hash: string }) {
 
 function Details({ sync }: { sync: SyncState }) {
   const texts = useTexts();
-  const { connection, notes_to_send, notes_to_receive, files_to_receive } = sync;
+  const { state, connection, notes_to_send, notes_to_receive, files_to_receive } = sync;
   if (!connection) return null;
+  // The state is that of the last sync: a file can still be on its way in the next one, or stay away for ever.
+  const isLeft = state === "works" && files_to_receive > 0;
+  const toReceive = (
+    <>
+      {texts.sync.notesAndFiles(notes_to_receive, files_to_receive)}
+      {isLeft && <span className="block text-xs text-muted-foreground">{texts.sync.notGiven(files_to_receive)}</span>}
+    </>
+  );
   return (
     <Facts
       facts={[
         [texts.sync.address, <Name key="address" name={connection.address} />],
         [texts.sync.device, <DeviceName key="device" name={connection.name} id={connection.device_id} />],
         [texts.sync.toSend, texts.notes(notes_to_send)],
-        [texts.sync.toReceive, texts.sync.notesAndFiles(notes_to_receive, files_to_receive)],
+        [texts.sync.toReceive, toReceive],
       ]}
     />
   );

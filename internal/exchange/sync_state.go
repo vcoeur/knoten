@@ -12,7 +12,7 @@ type SyncStatus struct {
 	Connection     *Connection   `json:"connection"` // Nil if there is none.
 	HasSynced      bool          `json:"has_synced"` // False also when everything must be compared again.
 	NotesToSend    int           `json:"notes_to_send"`
-	NotesToHide    int           `json:"notes_to_hide"` // Of those to send: agents can still read them on the server.
+	NotesToHide    int           `json:"notes_to_hide"` // Hidden here, and agents can perhaps still read them on the server.
 	NotesToReceive int           `json:"notes_to_receive"`
 	FilesToReceive int           `json:"files_to_receive"`
 	Problems       []SyncProblem `json:"problems"`

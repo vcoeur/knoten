@@ -167,6 +167,9 @@ var steps = []step{
 	{"Unsent", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Unsent(ctx, v, true, 0, MaxPageSize)
 	}},
+	{"Unsynced", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Unsynced(ctx, v, 10)
+	}},
 	{"SyncState", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.SyncState(ctx, v)
 	}},

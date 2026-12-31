@@ -444,6 +444,35 @@ func TestAProblemForgetsWhatWasReceived(t *testing.T) {
 	w.settle()
 }
 
+// This device hides a conflict note as soon as it is complete, because the note that it belongs to is hidden here.
+func TestAConflictNoteThatWillBeHiddenCounts(t *testing.T) {
+	w := newSyncWorld(t, 2)
+	a, b := w.devices[0], w.devices[1]
+	note := w.sharedNote(Content{Title: "Trip", Body: "in Rome\n"})
+	edit(t, w.server.Notebook, note.ID, Change{Body: pointer("in Paris\n")})
+	edit(t, b.Notebook, note.ID, Change{Body: pointer("in Oslo\n")})
+	w.syncAll(b)
+	separate := requireOneConflict(t, b, note.ID)
+	edit(t, a.Notebook, note.ID, Change{Hidden: pointer(true)})
+	requireCount := func(when string, want int) {
+		t.Helper()
+		found, err := a.Unsynced(t.Context(), Owner(), 10)
+		if must(t, found, err).NotesToHide != want {
+			t.Errorf("%s, the counts are %+v, want %d to hide", when, found, want)
+		}
+	}
+	w.takeChanges(a)
+	requireCount("before anything of the conflict note is here", 1)
+	_, err := w.move(w.server, a, fromServer, separate.ID, nil, "")
+	must(t, 0, err)
+	requireCount("once it waits here", 2)
+	w.syncAll(a)
+	requireCount("after a round", 0)
+	if there := getNote(t, w.server, separate.ID); !there.Hidden {
+		t.Errorf("on the server it is %+v", there)
+	}
+}
+
 // Two devices send at once. Both continue from the same revision, so only one can be accepted.
 func TestOnlyOneOfTwoIsAccepted(t *testing.T) {
 	w := newSyncWorld(t, 2)

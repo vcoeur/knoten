@@ -334,7 +334,7 @@ func describeSyncStatus(status sync.Status) string {
 	fmt.Fprintf(&text, "Server      %s\nDevice      %q, with the id %s\nHas synced  %s\nTo send     %d notes\nTo receive  %d notes, %d files\n",
 		status.Connection.Address, status.Connection.Name, status.Connection.DeviceID, hasSynced, status.NotesToSend, status.NotesToReceive, status.FilesToReceive)
 	if status.NotesToHide > 0 {
-		fmt.Fprintf(&text, "%d OF THE NOTES TO SEND ARE HIDDEN HERE AND NOT YET ON THE SERVER, so agents can still read them there if they were sent before\n", status.NotesToHide)
+		fmt.Fprintf(&text, "%d NOTES ARE HIDDEN HERE AND PERHAPS NOT YET ON THE SERVER, so agents can perhaps still read them there\n", status.NotesToHide)
 	}
 	if len(status.Problems) > 0 {
 		text.WriteString("Problems of the last try:\n")

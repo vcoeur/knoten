@@ -321,23 +321,28 @@ export const en = {
     lastThatWorked: (date: string) => `The last one that worked: ${date}.`,
     noneWorked: "None has worked since knoten was started.",
     reasons: {
-      unreachable: "The server cannot be reached. It may be stopped, or the network is down.",
+      unreachable:
+        "The server cannot be reached. It may be stopped, or the network is down or asks for a login first, as in a hotel.",
+      bad_changes:
+        "The answer cannot be used, and is perhaps not from knoten: the network may ask for a login first, as in a hotel, or another program is at this address.",
       unauthorized:
         "The server does not know this device any more. Run `knoten disconnect`, and then `knoten connect` with a new code.",
       wrong_server:
-        "At this address is another server, another version of knoten or a copy of this database. The message says what to do.",
-      server_failed: "The server refuses, or something goes wrong in it.",
+        "This address leads to another server, another version of knoten, a copy of this database or a login page of the network. The message says what to do.",
+      server_failed: "The server refuses, something goes wrong in it, or something else answers in its place.",
       disk_full: "The disk of the server has too little free space.",
       too_many_attempts: "The server asks to wait.",
     } as Record<string, string>,
     message: "Message",
     toHide: (count: number) =>
-      `${count === 1 ? "1 note is" : `${count} notes are`} hidden here, but not on the server yet. Agents can still read ${count === 1 ? "it" : "them"} there, if ${count === 1 ? "it was" : "they were"} sent before.`,
+      `${count === 1 ? "1 note is" : `${count} notes are`} hidden here, but perhaps not on the server yet. Agents may still be able to read ${count === 1 ? "it" : "them"} there.`,
     address: "Server",
     device: "This device",
     toSend: "To send",
     toReceive: "To receive",
     notesAndFiles: (ofNotes: number, ofFiles: number) => `${notes(ofNotes)}, ${files(ofFiles)}`,
+    notGiven: (count: number) =>
+      `Not here yet. If that does not change, perhaps nobody has ${count === 1 ? "this file" : "these files"}.`,
     needYouList: "Needs you",
     waitList: "Waits for a later sync",
     problemList: "Problems of the last try",
@@ -350,6 +355,7 @@ export const en = {
       over_limit: "Too large.",
       disk_full: "Too little free space.",
       damaged: "Damaged.",
+      bad_changes: "The answer is perhaps not from knoten.",
       changed_meanwhile: "Changed during the sync.",
     } as Record<string, string>,
   },
