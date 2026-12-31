@@ -195,7 +195,12 @@ function TrashedNote({
         )}
         <ConfirmButton
           label={texts.trash.purge}
-          question={<Sentence text={texts.trash.purgeQuestion} name={note.title} />}
+          question={
+            <>
+              <Sentence text={texts.trash.purgeQuestion} name={note.title} />
+              {note.hidden && ` ${texts.trash.purgeHidden}`}
+            </>
+          }
           isForGood
           onAsk={ask}
           onConfirm={purge}

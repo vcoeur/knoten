@@ -205,7 +205,7 @@ There, read both, put what you want to keep into the first note, and delete the 
 
 ### Stopping, and a lost device
 
-`knoten disconnect` on a device ends the sync there. Every note stays on both sides. Then remove the device on the server:
+`knoten disconnect` on a device ends the sync there. Every note stays on both sides. It asks first if agents can perhaps still read notes on the server that are hidden here. Then remove the device on the server:
 
 ```bash
 knoten device list

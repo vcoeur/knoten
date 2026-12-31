@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -388,6 +390,53 @@ func TestDisconnectDuringASync(t *testing.T) {
 		t.Errorf("after Ctrl+C, the sync ended with the exit code %d", code)
 	}
 	h.succeed("disconnect")
+}
+
+// After the end of the connection, nothing here can hide a note on the server any more.
+func TestDisconnectAsksIfNotesMayBeReadable(t *testing.T) {
+	s, laptop := newVault(t).serve(), newVault(t)
+	laptop.connectTo(s, "laptop")
+	for _, title := range []string{"Tree", "Leaf"} {
+		laptop.create(title)
+	}
+	laptop.succeed("sync")
+	laptop.succeed("hide", "Tree")
+	laptop.succeed("hide", "Leaf")
+	message := laptop.requireFailure("confirmation_needed", "disconnect").text("message")
+	for _, part := range []string{"on the server: 2.", "`knoten sync` first", "--yes"} {
+		if !strings.Contains(message, part) {
+			t.Errorf("%q is not in %s", part, message)
+		}
+	}
+	laptop.json("sync", "status").require("connection.name", "laptop")
+
+	connection := laptop.readFile(laptop.path("notes.db.connection"))
+	laptop.json("disconnect", "--yes").require("connection.name", "laptop")
+	laptop.requireFailure("not_connected", "disconnect") // The notes still count, but no server is left to disconnect.
+	laptop.write("notes.db.connection", "damaged")
+	laptop.json("disconnect").require("connection", "<nil>")
+
+	laptop.write("notes.db.connection", connection)
+	laptop.succeed("sync")
+	laptop.json("disconnect").require("connection.name", "laptop") // The server hides them now.
+	s.stop()
+}
+
+func TestDisconnectWithoutTheCount(t *testing.T) {
+	h := newVault(t)
+	h.connectByHand("http://127.0.0.1:1")
+	opened := h.openStore()
+	err := opened.Write(t.Context(), func(transaction *sql.Tx) error {
+		_, err := transaction.ExecContext(t.Context(), `DROP TABLE sync_wanted`)
+		return err
+	})
+	if err := errors.Join(err, opened.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if message := h.requireFailure("confirmation_needed", "disconnect").text("message"); !strings.Contains(message, "not known") {
+		t.Errorf("got %s", message)
+	}
+	h.json("disconnect", "--yes").require("connection.name", "laptop")
 }
 
 // What went across before an error is said, because it stays.

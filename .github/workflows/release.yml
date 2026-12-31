@@ -1,8 +1,8 @@
 name: release
 
 # A tag such as v1.2.3 publishes knoten: first the packages on PyPI, then the image on ghcr.io. The packages for macOS follow
-# when their tests have passed, and nothing else waits for them. A version that is out never changes, so a run can be repeated: it goes
-# on with what is missing.
+# when their tests have passed, and nothing else waits for them. Each of the two uploads to PyPI waits until the owner approves it. A
+# version that is out never changes, so a run can be repeated: it goes on with what is missing.
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # environment: pypi # For an approval before each upload. First make it on GitHub, then use this line, then name it on PyPI.
+    environment: pypi # Its settings on GitHub ask the owner to approve each upload. Without them, nobody is asked.
     permissions:
       id-token: write # PyPI knows the workflow by this token. There is no password.
     steps:
@@ -55,7 +55,7 @@ jobs:
     needs: [checks, build-and-publish, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # environment: pypi # As in `build-and-publish`.
+    environment: pypi # As in `build-and-publish`, with an approval of its own.
     permissions:
       id-token: write
     steps:

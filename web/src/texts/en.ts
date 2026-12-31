@@ -256,6 +256,7 @@ export const en = {
     restore: "Restore",
     purge: "Remove for good",
     purgeQuestion: (title: string) => `“${named(title)}” and its whole history are lost.`,
+    purgeHidden: "If this note was hidden after the last sync, agents may still be able to read it on the server.",
     restored: (title: string) => `“${named(title)}” is restored.`,
     purged: (title: string) => `“${named(title)}” is removed for good.`,
     changed: "The note has changed in the meantime. It is not removed.",

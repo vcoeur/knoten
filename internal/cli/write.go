@@ -349,7 +349,11 @@ func (p *program) purgeCommand() *cobra.Command {
 		if !note.InTrash() {
 			return result{}, fmt.Errorf("note %s: %w", note.ID, notes.ErrNotInTrash)
 		}
-		if err := p.confirm(ctx, isConfirmed, fmt.Sprintf("Remove %q and its whole history for good?", note.Title)); err != nil {
+		question := fmt.Sprintf("Remove %q and its whole history for good?", note.Title)
+		if note.Hidden {
+			question = "If this note was hidden after the last sync, agents may still be able to read it on the server. " + question
+		}
+		if err := p.confirm(ctx, isConfirmed, question); err != nil {
 			return result{}, err
 		}
 		if err := v.notes.Purge(ctx, v.viewer, note.ID, note.RevisionID); err != nil {
