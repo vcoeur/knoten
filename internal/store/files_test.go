@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -374,7 +375,10 @@ func requireDatabase(t *testing.T, path string, key Key, confirmed map[string]in
 
 func TestRestoreOverACrashedDatabase(t *testing.T) {
 	bothKinds(t, func(t *testing.T, key Key) {
-		folder := t.TempDir()
+		folder, err := filepath.EvalSymlinks(t.TempDir()) // Restore returns the real path. On macOS, the one of the test is a link.
+		if err != nil {
+			t.Fatal(err)
+		}
 		path, backup, confirmed := crashedDatabase(t, folder, key)
 		backupContent, err := os.ReadFile(backup)
 		if err != nil {
@@ -532,6 +536,9 @@ func (c watchedContext) Err() error {
 // While Restore copies the old WAL, a change by another program would be missing from the copy.
 func TestRestoreIsAloneWhileItCopiesTheOldWAL(t *testing.T) {
 	for _, blocksRename := range []bool{false, true} {
+		if runtime.GOOS == "windows" && !blocksRename {
+			continue // The rename would fail.
+		}
 		original := lockBlocksRename
 		lockBlocksRename = blocksRename
 		t.Cleanup(func() { lockBlocksRename = original })
@@ -627,6 +634,60 @@ func TestRestoreRefusesABackupInUse(t *testing.T) {
 	}
 }
 
+// Where a lock blocks reading, Restore gives it up between the WAL and the database. The time of a file can be late there
+// as long as a program has it open.
+func TestRestoreRefusesABackupThatChangesWithoutALock(t *testing.T) {
+	original := lockBlocksReading
+	lockBlocksReading = true
+	t.Cleanup(func() { lockBlocksReading = original })
+	folder, key := t.TempDir(), GenerateKey()
+	path, backup := filepath.Join(folder, "notes.db"), filepath.Join(folder, "backup.db")
+	createStore(t, path, key).Close()
+	source, err := Open(t.Context(), path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute(t, source, `INSERT INTO metadata VALUES ('state', 'old')`)
+	copyDatabase(t, path, backup) // With a WAL, as after a crash.
+	closeStore(t, source)
+	before, err := os.Stat(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var other *Store
+	ctx := watchedContext{t.Context(), func() {
+		if other != nil {
+			return
+		}
+		waiting, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		opened, err := Open(waiting, backup, key)
+		if err != nil {
+			return // Restore still has its lock.
+		}
+		other = opened
+		execute(t, other, `UPDATE metadata SET value = 'new' WHERE name = 'state'`)
+		if _, err := other.database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+			t.Error(err)
+		}
+		if err := os.Chtimes(backup, time.Time{}, before.ModTime()); err != nil {
+			t.Error(err)
+		}
+	}}
+	_, err = Restore(ctx, backup, filepath.Join(folder, "new.db"), key)
+	if other == nil {
+		t.Fatal("the backup was not changed during the copy")
+	}
+	defer other.Close()
+	if fileSize(t, backup) != before.Size() {
+		t.Fatal("the size alone shows the change")
+	}
+	if !errors.Is(err, ErrInUse) {
+		t.Errorf("got %v, want %v", err, ErrInUse)
+	}
+}
+
 func TestMissingPermissionIsNotReportedAsInUse(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("needs permissions that apply to this user")
@@ -662,7 +723,14 @@ func TestConnectionRefusesAFileReplacedWhileItWaited(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer waiting.Close()
-		if err := errors.Join(os.Rename(path, path+".old"), os.Rename(other, path)); err != nil {
+		err = os.Rename(path, path+".old")
+		if runtime.GOOS == "windows" {
+			if err == nil {
+				t.Error("Windows has renamed an open file, so configure must notice it there too")
+			}
+			return
+		}
+		if err := errors.Join(err, os.Rename(other, path)); err != nil {
 			t.Fatal(err)
 		}
 		before := folderContent(t, folder)

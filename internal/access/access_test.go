@@ -113,25 +113,30 @@ func TestAChangeOfThePasswordEndsLinks(t *testing.T) {
 }
 
 func TestTheTimeOfALoginDoesNotTellWhetherAPasswordIsSet(t *testing.T) {
-	a := newAccess(t)
-	a.cost = Cost{Passes: 2, Memory: 16 << 10, Threads: 1} // Enough to stand out from everything else.
-	shortest := func() time.Duration {
-		best := time.Hour
-		for range 7 {
-			start := time.Now()
-			_, _, err := a.LogIn(t.Context(), "a wrong password")
-			best = min(best, time.Since(start))
-			requireError(t, "a wrong password", err, ErrDenied)
-		}
-		return best
+	without, with := newAccess(t), newAccess(t)
+	for _, a := range []*Access{without, with} {
+		a.cost = Cost{Passes: 2, Memory: 16 << 10, Threads: 1} // Enough to stand out from everything else.
 	}
-	without := shortest()
-	if err := a.SetPassword(t.Context(), notes.Owner(), goodPassword); err != nil {
+	if err := with.SetPassword(t.Context(), notes.Owner(), goodPassword); err != nil {
 		t.Fatal(err)
 	}
-	if with := shortest(); without < with/2 || with < without/2 {
-		t.Errorf("a wrong login takes %v without a password, and %v with one", without, with)
+	shortestWithout, shortestWith := time.Hour, time.Hour
+	try := func(a *Access, shortest *time.Duration) {
+		start := time.Now()
+		_, _, err := a.LogIn(t.Context(), "a wrong password")
+		*shortest = min(*shortest, time.Since(start))
+		requireError(t, "a wrong password", err, ErrDenied)
 	}
+	// Other programs only make a login slower, maybe for a while: so the two take turns, and try more often if the times differ.
+	const fewest, most = 7, 50
+	for tries := 1; tries <= most; tries++ {
+		try(without, &shortestWithout)
+		try(with, &shortestWith)
+		if tries >= fewest && shortestWithout >= shortestWith/2 && shortestWith >= shortestWithout/2 {
+			return
+		}
+	}
+	t.Errorf("a wrong login takes %v without a password, and %v with one", shortestWithout, shortestWith)
 }
 
 func TestRecommendedCost(t *testing.T) {

@@ -234,7 +234,10 @@ func (p *program) editInEditor(ctx context.Context, text string) (edited, path s
 	// Not stopped with the command: the user may be writing in it.
 	process := exec.Command(editor[0], append(editor[1:], path)...)
 	process.Stdin, process.Stdout, process.Stderr = p.input, p.output, p.errors
-	process.Env = slices.DeleteFunc(os.Environ(), func(variable string) bool { return strings.HasPrefix(variable, store.KeyVariable+"=") })
+	process.Env = slices.DeleteFunc(os.Environ(), func(variable string) bool {
+		name, _, _ := strings.Cut(variable, "=")
+		return strings.EqualFold(name, store.KeyVariable) // On Windows, knoten_key is the same variable.
+	})
 	release := p.holdTerminalSignals(ctx)
 	err = process.Run()
 	release()

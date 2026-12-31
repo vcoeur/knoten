@@ -1,62 +1,125 @@
 name: release
 
+# A tag such as v1.2.3 publishes the Go version: first the packages on PyPI, then the image on ghcr.io. A version that is out never
+# changes, so a run can be repeated: it goes on with what is missing.
+
 on:
   push:
     tags:
       - 'v*'
 
+permissions: {}
+
+# One after the other, because each one can move the name `latest`. Only one run can wait: a third tag would cancel the second one, so
+# push a tag when the release before it is through.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  test:
-    name: Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0 # hatch-vcs needs full history + tags to derive the version
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.12"
-      - name: Run test suite
-        run: uv run --locked pytest -q
-
-  smoke:
-    name: Clean-install smoke
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0 # hatch-vcs needs full history + tags to derive the version
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-      - name: Clean-install smoke
-        run: bash scripts/smoke-install.sh
-
-  build-and-publish:
-    name: Build and publish to PyPI
-    needs: [test, smoke]   # never publish a wheel that fails tests or fails to install + self-describe clean
-    runs-on: ubuntu-latest
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
     permissions:
-      id-token: write   # required for OIDC trusted publishing
-      contents: read    # required so actions/checkout@v6 can read the repo
+      contents: read
+
+  # PyPI trusts this job because of the name of this file. It must stay here: PyPI refuses a job from a reusable workflow.
+  build-and-publish:
+    name: Publish to PyPI
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # environment: pypi # For an approval before each upload. First make it on GitHub, then use this line, then name it on PyPI.
+    permissions:
+      id-token: write # PyPI knows the workflow by this token. There is no password.
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          fetch-depth: 0 # hatch-vcs needs full history + tags to derive the version
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-
-      - name: Build
-        run: uv build
-
-      - name: Publish to PyPI
-        # Pinned to an exact release tag (not the floating `release/v1` branch):
-        # this job holds OIDC publish rights, so its action ref must not be a
-        # moving target someone else controls.
-        uses: pypa/gh-action-pypi-publish@v1.14.1
+          artifact-ids: ${{ needs.checks.outputs.packages }} # The very files that were tried.
+          path: dist-go
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          # A tag re-push (e.g. amending lint fixes onto an already-released
-          # version) re-runs this job; without this the second run hard-fails
-          # with "400 File already exists" instead of being a no-op.
-          skip-existing: true
+          packages-dir: dist-go/
+          skip-existing: true # A repeated run uploads only what is missing.
+
+  image:
+    name: Publish the image
+    needs: build-and-publish # So `latest` never names a version that PyPI does not have.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/vcoeur/knoten
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0 # The last step compares the version with the other tags.
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Look for the image of an earlier run
+        id: earlier
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          digest="" # If there is none.
+          if found=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' 2> "$RUNNER_TEMP/error"); then
+            digest=$(jq --raw-output .digest <<< "$found")
+          # Any other error can hide an image that is there. ghcr.io can say 403 before the first image of all.
+          elif ! grep --quiet --extended-regexp 'not found|403 Forbidden' "$RUNNER_TEMP/error"; then
+            echo "::error::$(cat "$RUNNER_TEMP/error")"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # The Dockerfile compiles for both processors on this one. The image has no name yet, only its digest.
+      - name: Build and push
+        id: build
+        if: steps.earlier.outputs.digest == ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.earlier.outputs.version }}
+          labels: |
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: false # Otherwise the list of processors has two more entries, called "unknown".
+
+      - name: Try it, then give it its names
+        env:
+          VERSION: ${{ steps.earlier.outputs.version }}
+          DIGEST: ${{ steps.earlier.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          bash release/try_image.sh "$IMAGE@$DIGEST" "$VERSION"
+          # The image is there now, so 403 no longer means that there is none yet. A version that is out must not change.
+          if found=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' 2> "$RUNNER_TEMP/error"); then
+            named=$(jq --raw-output .digest <<< "$found")
+            if [[ $named != "$DIGEST" ]]; then
+              echo "::error::$IMAGE:$VERSION is out already, with another digest: $named"
+              exit 1
+            fi
+          elif ! grep --quiet 'not found' "$RUNNER_TEMP/error"; then
+            echo "::error::$(cat "$RUNNER_TEMP/error")"
+            exit 1
+          fi
+          names=(--tag "$IMAGE:$VERSION")
+          # A trial version such as 1.2.3rc1 is never the latest one, nor is a version that is lower than another one.
+          highest=$(git tag --list 'v*' | grep --extended-regexp '^v[0-9.]+$' | sort --version-sort | tail --lines 1)
+          if [[ v$VERSION == "$highest" ]]; then
+            names+=(--tag "$IMAGE:latest")
+          else
+            echo "\`latest\` was not moved. The highest tag without letters is: ${highest:-none}." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          docker buildx imagetools create "${names[@]}" "$IMAGE@$DIGEST"
+          echo "Published \`$IMAGE:$VERSION@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"

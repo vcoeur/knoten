@@ -86,9 +86,7 @@ func TestEveryKindOfError(t *testing.T) {
 	fails(h, "restore_interrupted", "init", "--database", h.path("halfway.db"))
 	damage(t, h.path("work/copy.db"))
 	fails(h, "damaged", "backup", "restore", "copy.db", "--yes")
-	if runtime.GOOS == "linux" {
-		fails(h.with("HOME=", "XDG_DATA_HOME=", databaseVariable+"="), "system", "list")
-	}
+	fails(h.with("HOME=", "XDG_DATA_HOME=", "LOCALAPPDATA=", databaseVariable+"="), "system", "list")
 	seen[kindStopped] = true // TestStopping covers it.
 	// Making a real command this slow would take a minute. TestSlowSearchesEnd makes the error itself.
 	if kind := kindOf(notes.ErrTooSlow); kind.code == exitUserError {
@@ -140,7 +138,7 @@ func damage(t *testing.T, path string) {
 
 func TestCheckReportsDamage(t *testing.T) {
 	h := newVault(t)
-	h.create("Tree", "--body", strings.Repeat("wood ", 20000))
+	h.create("Tree", "--body-file", h.write("tree.md", strings.Repeat("wood ", 20000))) // Too long for an argument on Windows.
 	damage(t, h.path("notes.db"))
 	got := h.run("check", "--json")
 	if got.code == 0 {

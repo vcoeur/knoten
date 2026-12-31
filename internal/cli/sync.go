@@ -24,6 +24,9 @@ import (
 // syncPace is how often a server syncs its own database with the server that it is connected to. Tests make it faster.
 var syncPace = sync.UsualPace
 
+// computerName is replaced by tests.
+var computerName = os.Hostname
+
 // device is the database as one that syncs with a server. Several can exist: the lock of a round is a file.
 func (v *vault) device() (*sync.Device, error) {
 	return sync.New(sync.Options{Store: v.store, Notes: v.notes, Database: v.path})
@@ -66,9 +69,10 @@ func (p *program) connectCommand() *cobra.Command {
 			}
 			deviceName := name.value
 			if !name.isSet {
-				if deviceName, err = os.Hostname(); err != nil {
+				if deviceName, err = computerName(); err != nil {
 					return result{}, usageError("this computer has no name. Give one with --name: %w", err)
 				}
+				deviceName = access.ShortDeviceName(deviceName)
 			}
 			return p.withVault(ctx, caller, func(v *vault) (result, error) { return v.connect(ctx, code, deviceName, isConfirmed) })
 		}))

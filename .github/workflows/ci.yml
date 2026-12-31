@@ -4,18 +4,32 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call: # release.yml runs all of this on a tag, before it publishes anything.
+    outputs:
+      packages:
+        description: The number of the artifact with the packages
+        value: ${{ jobs.packages.outputs.id }}
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  # A new push to a pull request ends the run for the old one. Every other run has a group of its own.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
+  # The Python version, which is still the released one.
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0   # hatch-vcs needs full history + tags to derive the version
+          persist-credentials: false
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
         with:
@@ -28,6 +42,8 @@ jobs:
   test:
     name: Tests (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       matrix:
         python-version: ["3.12", "3.13"]
@@ -35,6 +51,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0   # hatch-vcs needs full history + tags to derive the version
+          persist-credentials: false
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
         with:
@@ -49,11 +66,186 @@ jobs:
   smoke:
     name: Clean-install smoke
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
       - name: Clean-install smoke
         run: bash scripts/smoke-install.sh
+
+  # The Go version.
+
+  go:
+    name: Go tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make go-lint
+      - run: make go-cross
+      - run: make go-test
+
+  go-elsewhere:
+    name: Go tests on ${{ matrix.system }} (may fail)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    # These tests never ran on these systems before, so a failure is shown and stops nothing. Take this line away once they pass.
+    continue-on-error: true
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: macOS, runner: macos-latest }
+          - { system: Windows, runner: windows-latest }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./internal/store ./internal/cli
+        env:
+          CGO_ENABLED: "0"
+
+  web:
+    name: Web pages, also in a browser
+    runs-on: ubuntu-latest # It has Chrome, which the last step needs. The runners for arm64 do not.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: make web
+      - run: make web-check
+      - run: make web-test
+
+  # What this job makes from a tag is what release.yml publishes. So its actions are pinned by commit, and it uses no cache.
+  packages:
+    name: Build the packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # Every job of a run can put another artifact in the place of this one. That one has another number, so the packages are fetched by
+    # number and not by name.
+    outputs:
+      id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0 # The version comes from the tags.
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: make go-wheels
+      - name: Stop if the packages do not have the version of the tag
+        if: github.ref_type == 'tag'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for file in dist-go/*; do
+            case "$file" in
+              "dist-go/knoten-$version-py3-none-"*.whl | "dist-go/knoten-$version.tar.gz") ;;
+              *) echo "::error::$file does not have the version $version" && exit 1 ;;
+            esac
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: packages
+          path: dist-go/
+          if-no-files-found: error
+          overwrite: true # If the whole run is repeated.
+          retention-days: 7
+      # Last, so that a program from elsewhere cannot change the packages.
+      - run: pipx run --spec twine==7.0.0 twine check --strict dist-go/*
+
+  try-package:
+    name: Try the package on ${{ matrix.system }}
+    needs: packages
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Linux x86-64, runner: ubuntu-latest, tag: manylinux2014_x86_64, alpine-tag: musllinux_1_1_x86_64 }
+          - { system: Linux arm64, runner: ubuntu-24.04-arm, tag: manylinux2014_aarch64, alpine-tag: musllinux_1_1_aarch64 }
+          - { system: macOS arm64, runner: macos-latest, tag: macosx_12_0_arm64 }
+          - { system: macOS x86-64, runner: macos-26-intel, tag: macosx_12_0_x86_64 }
+          - { system: Windows x86-64, runner: windows-latest, tag: win_amd64 }
+          - { system: Windows arm64, runner: windows-11-arm, tag: win_arm64 }
+    env:
+      TAG: ${{ matrix.tag }}
+      ALPINE_TAG: ${{ matrix.alpine-tag }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.packages.outputs.id }}
+          path: dist-go
+      - run: python release/try_package.py "$TAG"
+      - name: The same in Alpine, without network
+        if: matrix.alpine-tag
+        run: |
+          docker run --rm --network none --volume "$PWD:/knoten:ro" --workdir /knoten \
+            python:3.14-alpine@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193 \
+            python release/try_package.py "$ALPINE_TAG"
+
+  image:
+    name: Try the image on ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: x86-64, runner: ubuntu-latest }
+          - { system: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: docker build --build-arg VERSION=trial --tag knoten:trial .
+      - run: bash release/try_image.sh knoten:trial trial

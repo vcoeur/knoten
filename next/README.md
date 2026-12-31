@@ -38,7 +38,7 @@ What it does not protect against:
 - It copies the backup, checks the copy in full with the backup's key, and only then touches the current database.
 - It keeps the replaced database, with its `-wal` file, as `<name>.replaced-<date>-<time>`. Restoring that one undoes the restore. Nothing deletes it for you.
 - If the disk has too little room, it fails and leaves the current database as it was.
-- It refuses while a program has the database open. This relies on file locks, which some network drives do not support.
+- It refuses while a program has the database open. This relies on file locks, which some network drives do not support. Keep the database itself on a disk of the computer, never on a network drive: SQLite's write-ahead log does not work over a network, so notes could be lost.
 - If it is killed during the swap, there may be no database at the usual place. Nothing is lost: run it again, or restore the `.replaced-` file. Until then, opening or creating a database there fails with an error that names that file.
 - If it is killed just before the swap, a `<name>.replaced-…-wal` file can stay without its database. It is a copy, and you can delete it if `<name>` is there.
 
@@ -54,7 +54,7 @@ Deleting content does not make the file smaller by itself: the space is kept for
 
 ### Encryption key
 
-A key is 32 random bytes, written as 64 hexadecimal digits. It comes from an ordinary file that only its owner can read (`chmod 600`), or from the environment variable `KNOTEN_KEY`. A backup uses the key of its database.
+A key is 32 random bytes, written as 64 hexadecimal digits. It comes from an ordinary file that only its owner can read (`chmod 600`), or from the environment variable `KNOTEN_KEY`. A backup uses the key of its database. On Windows, knoten does not check who can read the key file or `<name>.connection`: they have the rights of their folder, so keep them in your own user folder.
 
 ## Notes
 
@@ -231,7 +231,7 @@ The rules for both sides are in `internal/notes/`: the comment at the start of `
 - Every change of a note, and every purge, gets a number that is never given again, and a random mark. A device remembers the last pair that it read, and the newest one that the server had at its last answer. **A server that was restored from a backup does not know these pairs any more.** Then the device compares everything, and sends again what is missing. This is why that newest pair comes with each change that is sent, also with a part of a note, each request for more changes, and each request for the revisions of a note. Nothing that such a server says makes a device confirm or forget something.
 - A device remembers for each note which revision the server has. What differs from it waits to be sent. Changes that hide a note go first, also before the device takes over what is new, because agents can read the note on the server until then.
 - **A device needs one lock for its database during a whole round**, also against other programs. Two rounds at once can lose a note: one of them compares everything after a restore, while the other still confirms what it received before. Reading and writing notes needs no such lock. The lock is on `<name>.syncing`, an empty file beside the database that stays there. A second round does not wait: it is refused.
-- **A device keeps its server in `<name>.connection`, a file beside the database**: the address, the id of the server, its own id and name there, and its token. Only the owner may read it, as the key file, and it is replaced as a whole. It is not in the database, so a backup of the database holds no token. Removing the file disconnects the device, and its notes stay.
+- **A device keeps its server in `<name>.connection`, a file beside the database**: the address, the id of the server, its own id and name there, and its token. Only the owner may read it, as the key file (on Windows, [nothing checks this](#encryption-key)), and it is replaced as a whole. It is not in the database, so a backup of the database holds no token. Removing the file disconnects the device, and its notes stay.
 - Received revisions wait in a table of their own until all of a note are there. Then the note changes in one transaction. What waits for more than a week is removed when revisions arrive the next time, also what a removed device has left. Everything that waits of a note is removed if one of its revisions is refused. Each sender can have at most 1 GB there. Each text is compared with its hash again before it is used.
 - **Nobody else can save while a history is copied.** So a server takes at most 100,000 new revisions and 200 MB for one note in one step. A device has no such limit, because a new one needs whole histories.
 - **The dates of aliases follow the history, which can need much memory.** A history is refused if its number of merges, times its aliases, is too high. The count depends only on the revisions, so it is the same on every side.

@@ -197,6 +197,9 @@ docker compose up --detach
 
 [Where things are](commands.md#where-things-are) has the places on macOS and Windows, and how to choose others. `knoten status` shows which database is used.
 
+- **Keep the database on a disk of this computer, not on a network drive.** There, notes could be lost, because SQLite's write-ahead log does not work over a network. To use the notes on several computers, sync them through [a server](#on-a-server-of-your-own).
+- **On Windows, knoten does not check who can read its files**, such as the key and `knoten.db.connection`, which holds the token of a device. The usual places are in your own user folder, which other users normally cannot read. Another folder, for example on a second drive, can be open to every user of the computer.
+
 The other files beside the database belong to it. Do not move or delete them while knoten runs. There is no settings file.
 
 ## Updating

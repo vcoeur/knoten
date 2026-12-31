@@ -235,13 +235,14 @@ func layerFor(key Key) string {
 // databaseAddress builds the SQLite address of an absolute path, which may hold any character.
 func databaseAddress(path, layer string, parameters url.Values) string {
 	urlPath := filepath.ToSlash(path)
-	if !strings.HasPrefix(urlPath, "/") {
-		urlPath = "/" + urlPath // A Windows drive letter: file:///C:/notes.db
+	start := "file:"
+	if strings.HasPrefix(urlPath, "/") {
+		start = "file://" // Not before a drive letter of Windows: in file:///C:/notes.db, the library reads the path /C:/notes.db.
 	}
 	parameters.Set("vfs", layer)
 	// SQLite reads "+" as itself, not as a space.
 	query := strings.ReplaceAll(parameters.Encode(), "+", "%20")
-	return (&url.URL{Scheme: "file", Path: urlPath, RawQuery: query}).String()
+	return start + (&url.URL{Path: urlPath}).EscapedPath() + "?" + query
 }
 
 func queryText(connection *sqlite3.Conn, query string) (string, error) {

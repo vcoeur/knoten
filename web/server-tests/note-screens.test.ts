@@ -305,7 +305,7 @@ it("waits for the text of the note before it asks for its graph", async () => {
 
 it("cuts a label at its box, and says when the server has left something out", async () => {
   const { page } = here;
-  const title = "\ufdfd".repeat(17); // One of the widest signs.
+  const title = "Some wide signs";
   here.create(title, "[[Neighbour]]");
   here.create("Neighbour", "");
   await logIn(page);
@@ -318,6 +318,8 @@ it("cuts a label at its box, and says when the server has left something out", a
   await page.getByText("The 2 nearest notes are shown. There are more. 1 links are drawn.").waitFor();
   const label = page.getByRole("group", { name: "Graph" }).getByRole("link").first();
   const places = await label.evaluate((link) => {
+    // How wide a sign is depends on the fonts of the computer, so they are made wide here.
+    (link.querySelector("text") as SVGTextElement).style.letterSpacing = "3em";
     const [text, box] = ["text", "rect"].map((name) => link.querySelector(name)?.getBoundingClientRect() as DOMRect);
     const isHit = (x: number) => link.contains(document.elementFromPoint(x, box.y + box.height / 2));
     return { isWider: text.width > box.width, inside: isHit(box.x + 10), outside: isHit(box.x - 20) };

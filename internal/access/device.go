@@ -114,6 +114,16 @@ func checkDeviceName(name string) error {
 	return nil
 }
 
+// ShortDeviceName makes the name of a computer, which can be longer, short enough for a device.
+func ShortDeviceName(name string) string {
+	name = norm.NFC.String(name)
+	for len(name) > longestDeviceName {
+		_, size := utf8.DecodeLastRuneInString(name)
+		name = name[:len(name)-size]
+	}
+	return strings.TrimSpace(name)
+}
+
 // blankSigns are empty although Unicode counts them as letters, marks or symbols: of Braille, music, Khitan and hieroglyphs, and the
 // place of a missing object.
 const blankSigns = "\u2800\U0001D159\U00016FE4\U00013441\U00013442\uFFFC"
