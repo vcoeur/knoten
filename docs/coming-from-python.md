@@ -47,7 +47,7 @@ If you wrote scripts or instructions for agents, change them before you use them
 
 If your notes were on a server, read [the part about that](#if-your-notes-were-on-a-server) first.
 
-If you have updated already, run the old program without installing it: write `uvx --from "knoten<1" knoten` wherever a step needs the old program, for example `uvx --from "knoten<1" knoten config path`.
+If you have updated already, run the old program without installing it: write `uvx --from "knoten<1" knoten` wherever a step needs the old program, for example `uvx --from "knoten<1" knoten config path`. With pipx, write `pipx run --spec "knoten<1" knoten`.
 
 1. Look where your notes are, with the old program:
 
@@ -108,7 +108,7 @@ If you have updated already, run the old program without installing it: write `u
 
 ## If your notes were on a server
 
-Then the folder on your computer is a copy, and it can lack something. Do this before step 2 above, while the old program is still installed.
+Then the folder on your computer is a copy, and it can lack something. Do this before step 2 above, while the old program is still installed. If you have updated already, do it before the import, and write `uvx --from "knoten<1" knoten` instead of `knoten` for each `knoten sync` below: `knoten sync` of version 1.0 is another command.
 
 1. Copy the folder. **`knoten sync` of 0.10 can delete a file that you made by hand, and undo a change that you made by hand:**
 
@@ -124,13 +124,21 @@ Then the folder on your computer is a copy, and it can lack something. Do this b
 
     It ends without an error even if the server refused a note. "permanently rejected" means that a new note, or your last change of a note, is only on this computer. It is still imported. If it was a change, also look at the note on the server: its text there can be newer.
 
-    **Notes that the token of the old program may not read are only on the server.** The import skips them and still says "Imported". The dry run only counts them, as "Placeholders". A note that the token may not even list is in no report. To bring them over, allow the token to read them on the server, and get them. A plain `knoten sync` does not do that:
+    **Notes that the token of the old program may not read are only on the server.** The import skips them and still says "Imported". The dry run only counts them, as "Placeholders". A note that the token may not even list is in no report. To bring them over, first write down which ones they are, because nothing marks them afterwards:
+
+    ```bash
+    grep -rl "_Body not fetchable" ~/.local/share/knoten/kasten
+    ```
+
+    Then allow the token to read them on the server, and get them. A plain `knoten sync` does not do that:
 
     ```bash
     knoten sync --full
     ```
 
-    After the import, hide each of these notes again with `knoten hide TITLE`, because agents can read it now. **Keep the old server until you have seen all your notes in the new program.**
+    This fetches every note again. It undoes every change that you made by hand in these files, and replaces a note that the token may no longer read by a placeholder. The copy of step 1 still has both: the next step shows them.
+
+    After the import, hide each note of your list again with `knoten hide TITLE`, because agents can read it now. **Keep the old server until you have seen all your notes in the new program.**
 
 3. Compare the two folders:
 
@@ -153,8 +161,6 @@ Then the folder on your computer is a copy, and it can lack something. Do this b
     uvx --from "knoten<1" knoten download "2026-04-15+ Map.png" -o ~/.local/share/knoten/kasten/.attachments/aaaa.png
     ```
 
-    With pipx, `pipx run --spec "knoten<1" knoten` does the same as `uvx --from "knoten<1" knoten`.
-
     **Do this before the import.** A note that was imported without its file is not changed by a later import.
 
 5. Go on with step 5 above when the dry run lists no missing file, or only files that the server does not have either, such as a picture that was already missing in the old program.
@@ -175,7 +181,13 @@ An import only reads. The folder with your old notes, the index and the `.env` s
 
 **So never delete these folders as a whole.** After the import, the two versions know nothing of each other: what you write in one is not in the other. The old files are not encrypted. When you no longer need them, delete `kasten`, `index.sqlite` and `.env` one by one. `.env` can hold the token of the old server.
 
-**Before you delete `kasten`, run the import again with `--report PATH`, and read the report.** Files that no note links to, and files that could not be read, are only in the old folder. Folders with a dot at the start of their name, such as `.obsidian`, are not imported either.
+**Before you delete `kasten`, run the import again with `--dry-run --report PATH`, and read the report.** With `--dry-run` it changes nothing. Without it, notes that you have removed for good since then come back.
+
+- Files that no note links to, files that could not be read, and symbolic links are only in the old folder.
+- Folders with a dot at the start of their name, such as `.obsidian`, are not imported either.
+- The report also lists the notes that you have changed since the import. That is as it should be.
+
+If you made the copy `~/knoten-before-sync`, it is not encrypted either: delete it too when you no longer need it.
 
 ## Staying with 0.10
 
