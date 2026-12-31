@@ -48,7 +48,7 @@ $ knoten search gard
 - **It is not end-to-end encrypted.** Your own server can read your notes, so it must be a computer that you trust.
 - **A lost key cannot be replaced.** Nobody can read the notes without it, and there is no password that helps.
 - **The notes are not files.** You cannot edit them with a program that opens a folder of Markdown files.
-- **There is no app for phones, and no installer with a menu entry.** A phone can use the pages of a server, but they were only tested in Chrome on a computer.
+- **There is no app for phones, and no installer with a menu entry.** On Linux, you can [add the entry yourself](install.md#starting-it-from-the-menu-on-linux). A phone can use the pages of a server, but they were only tested in Chrome on a computer.
 - **The programs for macOS and Windows are not signed**, so these systems can warn about them. knoten was used and tested mostly on Linux.
 
 ## Where to begin

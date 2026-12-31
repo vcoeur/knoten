@@ -64,6 +64,35 @@ knoten open
 
 [The guide](guide.md) goes on from here.
 
+### Starting it from the menu on Linux
+
+knoten adds nothing to the menu of your desktop. These commands add an entry "Knoten", with its icon, for your user only. Paste them in one go, after [the first start](#the-first-start):
+
+```bash
+mkdir -p ~/.local/share/applications ~/.local/share/icons
+curl -fsSL -o ~/.local/share/icons/knoten.svg https://knoten.vcoeur.com/assets/favicon.svg
+cat > ~/.local/share/applications/knoten.desktop <<END
+[Desktop Entry]
+Type=Application
+Name=Knoten
+Comment=Open your notes in a browser window
+Exec="$(command -v knoten)" open
+Icon=$HOME/.local/share/icons/knoten.svg
+Terminal=false
+StartupNotify=false
+Categories=Office;
+Actions=stop;
+
+[Desktop Action stop]
+Name=Stop Knoten
+Exec=pkill -INT -x -f "$(command -v knoten) open"
+END
+```
+
+- **Closing the window does not stop knoten.** Right-click the entry and choose "Stop Knoten", also before you update it. This only stops a knoten that was started from the menu.
+- If nothing opens, run `knoten open` in a terminal: it says why.
+- This was tried on Ubuntu with GNOME.
+
 ## On a server of your own
 
 A server is only needed to use the same notes on several devices, or to reach them from any browser. It needs a computer that is always on, a name such as `notes.example.org`, and a reverse proxy that does HTTPS, such as Caddy or nginx.
@@ -336,6 +365,12 @@ The notes are in the database, not in the program. Removing the program removes 
     ```bash
     uv tool uninstall knoten    # Or: pipx uninstall knoten
     rm ~/.local/bin/knoten      # If you built it from source
+    ```
+
+    If you added knoten [to the menu](#starting-it-from-the-menu-on-linux), remove that too:
+
+    ```bash
+    rm ~/.local/share/applications/knoten.desktop ~/.local/share/icons/knoten.svg
     ```
 
     On a server, make the backup of step 1 as in [Updating on a server](#updating-on-a-server), and copy it and the key to another computer. Then remove the service and the program:
