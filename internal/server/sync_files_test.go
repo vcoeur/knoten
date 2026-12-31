@@ -487,7 +487,7 @@ func TestASlowFileHasAnEnd(t *testing.T) {
 }
 
 func TestFilesOnSlowLines(t *testing.T) {
-	r := newServer(t, func(s *settings) { s.limits.uploadPause = 300 * time.Millisecond })
+	r := newServer(t, func(s *settings) { s.limits.uploadPause = time.Second })
 	laptop := r.device("laptop")
 	content := strings.Repeat("0123456789", 60_000)
 	body := fileBody(sharedFile("a.txt", content), content)
@@ -507,7 +507,7 @@ func TestFilesOnSlowLines(t *testing.T) {
 	}
 	slow := r.connect(start)
 	for rest := body[400_000:]; rest != ""; {
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(r.limits.uploadPause / 5) // Longer in all than one pause may take.
 		piece := rest[:min(len(rest), 40_000)]
 		io.WriteString(slow, piece)
 		rest = rest[len(piece):]

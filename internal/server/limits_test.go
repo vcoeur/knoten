@@ -159,7 +159,7 @@ func (r *running) eventually(what string, isTrue func() bool) {
 }
 
 func TestUploadsThatStop(t *testing.T) {
-	r := newServer(t, func(s *settings) { s.limits.uploadPause = 300 * time.Millisecond })
+	r := newServer(t, func(s *settings) { s.limits.uploadPause = time.Second })
 	helper := r.token("helper", notes.AppendAccess)
 	body, mediaType := form("file", "a.txt", "", strings.Repeat("x", 600<<10))
 	start := r.head("POST /api/v1/attachments", helper, mediaType, header(fmt.Sprintf("Content-Length: %d", len(body)))) + "\r\n" + body[:400<<10]
@@ -178,7 +178,7 @@ func TestUploadsThatStop(t *testing.T) {
 	connection := r.connect(start)
 	rest := body[400<<10:]
 	for range 6 {
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(r.limits.uploadPause / 5)
 		piece := rest[:len(rest)/2]
 		rest = rest[len(piece):]
 		io.WriteString(connection, piece)

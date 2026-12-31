@@ -24,10 +24,6 @@ var ErrRestoreInterrupted = errors.New("a restore was interrupted, so there is n
 // lockBlocksRename tells that the system cannot rename a file while it is open. Tests replace it.
 var lockBlocksRename = runtime.GOOS == "windows"
 
-// lockBlocksReading tells that the system lets nobody read the locked bytes of a file, not even the program that locked them
-// if it opens the file again. SQLite locks some after the first GiB. Tests replace it.
-var lockBlocksReading = runtime.GOOS == "windows"
-
 // Restore puts a copy of a backup at destination. The key is that of the backup, which is only read.
 // The replaced database keeps its own key.
 //
@@ -84,53 +80,6 @@ func realPath(path string) (string, error) {
 		return path, nil
 	}
 	return real, err
-}
-
-// copyBackup accepts any closed knoten database, even one that a crash or an earlier Restore left with a WAL.
-func copyBackup(ctx context.Context, backup, target string) error {
-	before, err := os.Stat(backup)
-	if errors.Is(err, fs.ErrNotExist) {
-		return ErrMissing
-	}
-	if err != nil {
-		return err
-	}
-	hasWAL, err := fileExists(backup + "-wal")
-	if err != nil {
-		return err
-	}
-	if hasWAL {
-		lock, err := lockFile(backup)
-		if err != nil {
-			return err
-		}
-		defer lock.Close()
-		if err := copyFile(ctx, backup+"-wal", target+"-wal"); err != nil {
-			return err
-		}
-		if lockBlocksReading {
-			lock.Close() // The second lock and the comparison below still show a change.
-		}
-	}
-	if err := copyFile(ctx, backup, target); err != nil {
-		return err
-	}
-	if hasWAL && lockBlocksReading {
-		again, err := lockFile(backup) // The time of a change is only right once the program that made it has closed the file.
-		if err != nil {
-			return err
-		}
-		again.Close()
-	}
-	// Without a WAL there was no lock, because the backup may be on a disk that cannot be written.
-	after, err := os.Stat(backup)
-	if err != nil {
-		return err
-	}
-	if !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
-		return ErrInUse
-	}
-	return nil
 }
 
 // setAside renames the database and its WAL. It returns the new name of the database, even with an error, once

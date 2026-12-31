@@ -624,6 +624,9 @@ func TestRestoreRefusesABackupInUse(t *testing.T) {
 	}
 	closeStore(t, source)
 
+	if runtime.GOOS == "windows" {
+		return // The time does not matter there: nobody can write to the backup during the copy.
+	}
 	ctx := watchedContext{t.Context(), func() {
 		if err := os.Chtimes(backup, time.Time{}, time.Now().Add(time.Hour)); err != nil {
 			t.Error(err)
@@ -634,58 +637,119 @@ func TestRestoreRefusesABackupInUse(t *testing.T) {
 	}
 }
 
-// Where a lock blocks reading, Restore gives it up between the WAL and the database. The time of a file can be late there
-// as long as a program has it open.
-func TestRestoreRefusesABackupThatChangesWithoutALock(t *testing.T) {
-	original := lockBlocksReading
-	lockBlocksReading = true
-	t.Cleanup(func() { lockBlocksReading = original })
-	folder, key := t.TempDir(), GenerateKey()
+// closedBackup makes a closed database whose metadata have the state "old", with a WAL that holds it, as after a crash, or without.
+func closedBackup(t *testing.T, folder string, key Key, withWAL bool) (backup string) {
+	t.Helper()
 	path, backup := filepath.Join(folder, "notes.db"), filepath.Join(folder, "backup.db")
-	createStore(t, path, key).Close()
+	closeStore(t, createStore(t, path, key))
 	source, err := Open(t.Context(), path, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	execute(t, source, `INSERT INTO metadata VALUES ('state', 'old')`)
-	copyDatabase(t, path, backup) // With a WAL, as after a crash.
-	closeStore(t, source)
-	before, err := os.Stat(backup)
+	if !withWAL {
+		closeStore(t, source)
+	}
+	copyDatabase(t, path, backup)
+	if withWAL {
+		closeStore(t, source)
+	}
+	if exists, err := fileExists(backup + "-wal"); err != nil || exists != withWAL {
+		t.Fatalf("the backup has a WAL: %t (%v), want %t", exists, err, withWAL)
+	}
+	return backup
+}
+
+func requireOldState(t *testing.T, path string, key Key) {
+	t.Helper()
+	opened, err := Open(t.Context(), path, key)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer opened.Close()
+	var state string
+	err = opened.database.QueryRowContext(t.Context(), `SELECT value FROM metadata WHERE name = 'state'`).Scan(&state)
+	if err != nil || state != "old" {
+		t.Errorf("the copy has the state %q (%v)", state, err)
+	}
+	if err := opened.Check(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
 
-	var other *Store
-	ctx := watchedContext{t.Context(), func() {
+func withAndWithoutWAL(t *testing.T, test func(t *testing.T, withWAL bool)) {
+	t.Run("with a WAL", func(t *testing.T) { test(t, true) })
+	t.Run("without a WAL", func(t *testing.T) { test(t, false) })
+}
+
+// A copy with one part from before a change and one from after it could pass every check.
+func TestRestoreNeverMixesTwoStatesOfABackup(t *testing.T) {
+	withAndWithoutWAL(t, func(t *testing.T, withWAL bool) {
+		folder, key := t.TempDir(), GenerateKey()
+		backup, target := closedBackup(t, folder, key, withWAL), filepath.Join(folder, "copy.db")
+		attempts := 0
+		var other *Store
+		ctx := watchedContext{t.Context(), func() {
+			attempts++
+			if other != nil {
+				return
+			}
+			waiting, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			opened, err := Open(waiting, backup, key)
+			if err != nil {
+				return
+			}
+			other = opened
+			execute(t, other, `UPDATE metadata SET value = 'new' WHERE name = 'state'`)
+			if _, err := other.database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+				t.Error(err)
+			}
+		}}
+		err := copyBackup(ctx, backup, target)
+		if attempts == 0 {
+			t.Fatal("nothing was tried during the copy")
+		}
 		if other != nil {
+			closeStore(t, other)
+		}
+		if withWAL || runtime.GOOS == "windows" {
+			if other != nil || err != nil {
+				t.Fatalf("another program could open the backup: %t. The copy: %v", other != nil, err)
+			}
+			requireOldState(t, target, key)
 			return
 		}
-		waiting, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-		defer cancel()
-		opened, err := Open(waiting, backup, key)
+		// Without a WAL, the other systems only notice the change.
+		if other == nil || !errors.Is(err, ErrInUse) {
+			t.Errorf("another program could open the backup: %t. The copy: got %v, want %v", other != nil, err, ErrInUse)
+		}
+	})
+}
+
+// For example a virus scanner, or a second restore of the same backup.
+func TestRestoreWhileAnotherProgramReadsTheBackup(t *testing.T) {
+	withAndWithoutWAL(t, func(t *testing.T, withWAL bool) {
+		folder, key := t.TempDir(), GenerateKey()
+		backup, target := closedBackup(t, folder, key, withWAL), filepath.Join(folder, "new.db")
+		first, err := os.Open(backup)
 		if err != nil {
-			return // Restore still has its lock.
+			t.Fatal(err)
 		}
-		other = opened
-		execute(t, other, `UPDATE metadata SET value = 'new' WHERE name = 'state'`)
-		if _, err := other.database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-			t.Error(err)
+		defer first.Close()
+		ctx := watchedContext{t.Context(), func() {
+			another, err := os.Open(backup)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			another.Close()
+		}}
+		if _, err := Restore(ctx, backup, target, key); err != nil {
+			t.Fatal(err)
 		}
-		if err := os.Chtimes(backup, time.Time{}, before.ModTime()); err != nil {
-			t.Error(err)
-		}
-	}}
-	_, err = Restore(ctx, backup, filepath.Join(folder, "new.db"), key)
-	if other == nil {
-		t.Fatal("the backup was not changed during the copy")
-	}
-	defer other.Close()
-	if fileSize(t, backup) != before.Size() {
-		t.Fatal("the size alone shows the change")
-	}
-	if !errors.Is(err, ErrInUse) {
-		t.Errorf("got %v, want %v", err, ErrInUse)
-	}
+		requireOldState(t, target, key)
+	})
 }
 
 func TestMissingPermissionIsNotReportedAsInUse(t *testing.T) {
@@ -700,6 +764,9 @@ func TestMissingPermissionIsNotReportedAsInUse(t *testing.T) {
 	}
 	if _, err := Restore(t.Context(), backup, readOnly, key); err == nil || errors.Is(err, ErrInUse) {
 		t.Errorf("a read-only destination: got %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return // There, such a backup can be restored, which has a test of its own.
 	}
 	if err := createPrivateFile(readOnly + "-wal"); err != nil {
 		t.Fatal(err)
