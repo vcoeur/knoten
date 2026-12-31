@@ -84,7 +84,7 @@ Categories=Office;
 END
 ```
 
-- **Closing the last window with your notes stops knoten**, after a last sync. That takes about 5 seconds as a rule, and up to about 40 seconds.
+- **Closing the last window with your notes stops knoten**, after a last sync. That takes about 5 seconds as a rule, and up to about 40 seconds. Now and then it goes on, for example after a crash of the browser: [The server](server.md#on-your-computer) says when, and how to stop it.
 - An entry that you made for version 1.1.0 also has "Stop Knoten". Use it a last time [before you update](#updating-on-your-computer): closing the window does not stop version 1.1.0. After the update you do not need it any more. To remove it, paste the commands again.
 - If nothing opens, run `knoten open` in a terminal: it says why.
 - This was tried on Ubuntu with GNOME.
@@ -263,7 +263,7 @@ A new version can change the database, and an older program then refuses it with
     make go-build
     ```
 
-2. Stop `knoten open` or `knoten serve` with Ctrl+C. From version 1.1.1 on, you can also close all windows of `knoten open`, and wait up to about 40 seconds.
+2. Stop `knoten open` or `knoten serve` with Ctrl+C. From version 1.1.1 on, you can also close all windows of `knoten open`, and wait up to about 40 seconds. `knoten status --server` tells whether it has stopped: then no server answers.
 
     **If you started version 1.1.0 from the menu, stop it now, and close its windows.** Otherwise it goes on with the old program after the update, and closing a window does not stop it. Right-click the entry "Knoten" and choose "Stop Knoten", or run:
 
