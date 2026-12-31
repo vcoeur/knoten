@@ -72,6 +72,9 @@ interface Options {
   neverOpensLogin?: boolean;
 }
 
+/** How the pages ask for something that they show, perhaps without the user. */
+export type Asking = Pick<Options, "signal" | "neverOpensLogin">;
+
 let hasBeenLoggedIn = false;
 
 async function send(method: string, path: string, options: Options): Promise<Response> {
@@ -203,8 +206,8 @@ export const api = {
   syncNow: () => ask<SyncState>("POST", "/api/v1/connection/sync"),
   check: (signal: AbortSignal) => ask<Health>("GET", "/api/v1/check", { signal, mayTakeLong: true }),
 
-  list: (choice: NoteChoice, signal?: AbortSignal) =>
-    ask<Page<NoteSummary>>("GET", withQuery("/api/v1/notes", { ...choice }), { signal }),
+  list: (choice: NoteChoice, asking?: Asking) =>
+    ask<Page<NoteSummary>>("GET", withQuery("/api/v1/notes", { ...choice }), asking),
   search: (query: string, choice: NoteChoice, signal?: AbortSignal) =>
     ask<Page<SearchResult>>("GET", withQuery("/api/v1/search", { q: query, ...choice }), { signal }),
   kinds: () => ask<Page<KindCount>>("GET", "/api/v1/kinds?limit=200"),
@@ -216,8 +219,8 @@ export const api = {
     ask<Page<OpenConflict>>("GET", withQuery("/api/v1/conflicts", { offset, limit, note }), { signal }),
   inbox: (offset: number, limit: number) =>
     ask<Page<NoteSummary>>("GET", withQuery("/api/v1/inbox", { offset, limit })),
-  consulted: (offset: number, limit: number, signal?: AbortSignal) =>
-    ask<Page<NoteSummary>>("GET", withQuery("/api/v1/consulted", { offset, limit }), { signal }),
+  consulted: (offset: number, limit: number, asking?: Asking) =>
+    ask<Page<NoteSummary>>("GET", withQuery("/api/v1/consulted", { offset, limit }), asking),
   /** Tells that the user has opened a note. */
   consult: (id: string) => ask<Consulted>("POST", `${notePath(id)}/consulted`, { neverOpensLogin: true }),
   /** With the same `id` and text again, it makes nothing new. */

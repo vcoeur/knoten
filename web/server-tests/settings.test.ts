@@ -494,6 +494,54 @@ it("shows the devices and a pairing code in French", async () => {
   await french.close();
 });
 
+it("stays at the section that the address names while the others get their content, until the user scrolls", async () => {
+  const { page, knoten } = here;
+  for (let number = 1; number <= 12; number++) knoten.run(["token", "create", `tall ${number}`, "--access", "read"]);
+  const heading = page.getByRole("heading", { name: "Sync with a server" });
+  const top = () => heading.evaluate((element) => Math.round(element.getBoundingClientRect().top));
+  const isFocused = () => heading.evaluate((element) => element === document.activeElement);
+  const height = () => page.evaluate(() => document.body.scrollHeight);
+  // Chrome would keep the place by itself, but not every browser does.
+  await page.addInitScript(() => {
+    addEventListener("DOMContentLoaded", () => document.documentElement.style.setProperty("overflow-anchor", "none"));
+  });
+  await page.setViewportSize({ width: 800, height: 300 });
+  await logIn(page, "/settings#sync");
+  await tokens().getByText("tall 12", { exact: true }).waitFor();
+  await expect.poll(top).toBeLessThan(30);
+  expect(await top()).toBeGreaterThanOrEqual(0);
+  expect(await isFocused()).toBe(true);
+
+  let answer = () => {};
+  const mayAnswer = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/v1/tokens?*", async (route) => {
+    await mayAnswer;
+    await route.continue();
+  });
+  await page.goto("/");
+  await page.goto("/settings#sync");
+  await expect.poll(isFocused).toBe(true);
+  await expect.poll(top).toBeLessThan(30);
+  const before = await height();
+  answer();
+  await expect.poll(height).toBeGreaterThan(before + 300);
+  await expect.poll(top).toBeLessThan(30);
+  expect(await top()).toBeGreaterThanOrEqual(0);
+
+  await page.mouse.move(400, 150);
+  await page.mouse.wheel(0, -200);
+  await expect.poll(top).toBeGreaterThan(150);
+  const chosen = await top();
+  await page.evaluate(() => {
+    document.body.style.paddingBottom = "500px";
+  });
+  await page.waitForTimeout(300);
+  expect(await top()).toBe(chosen);
+  expect(here.problems).toEqual([]);
+});
+
 it("tells the damage that a check finds", async () => {
   const { page } = here;
   await logIn(page, "/settings");

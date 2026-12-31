@@ -1,19 +1,20 @@
 import { Plus } from "lucide-react";
 import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useOutletContext, useSearchParams } from "react-router";
-import { api } from "../api/client";
+import { type Asking, api } from "../api/client";
 import type { NoteSummary, Page } from "../api/documents";
 import { Failure, focusIfLost, Loading, usePageTitle } from "../components/basics";
 import { TextsLeftElsewhere } from "../components/LeftBehind";
 import { NewNoteWindow } from "../components/NewNoteWindow";
 import { NoteRow } from "../components/NoteRow";
 import { type Sync, SyncLine } from "../components/Sync";
-import { useAnswer } from "../components/useAnswer";
+import { useAnswer, useRenewal } from "../components/useAnswer";
 import { useTexts } from "../preferences";
 import { showShortcut, useShortcuts } from "../shortcuts";
 import { fromStart } from "./ListPage";
 
 const notesInList = 10;
+const pause = 30_000;
 const parametersOfList = ["q", "kind", "tag", "page"];
 
 /** The list of all notes was at this address once, so an old address of a search goes on to the list. */
@@ -26,7 +27,7 @@ export function HomePage() {
 function StartPage() {
   const texts = useTexts();
   const sync = useOutletContext<Sync>();
-  const lastSync = sync.shown?.state.last_success ?? "";
+  const version = useSyncAskedFor(sync);
   const shortcuts = useShortcuts();
   const [isNaming, setIsNaming] = useState(false);
   usePageTitle("");
@@ -51,19 +52,34 @@ function StartPage() {
         <LatestNotes
           title={texts.start.added}
           empty={texts.start.noneAdded}
-          version={lastSync}
-          ask={(signal) => api.list({ order: "created", limit: notesInList }, signal)}
+          version={version}
+          ask={(asking) => api.list({ order: "created", limit: notesInList }, asking)}
         />
         <LatestNotes
           title={texts.start.consulted}
           empty={texts.start.noneConsulted}
-          version={lastSync}
-          ask={(signal) => api.consulted(0, notesInList, signal)}
+          version={version}
+          ask={(asking) => api.consulted(0, notesInList, asking)}
         />
       </div>
       {isNaming && <NewNoteWindow onClose={() => setIsNaming(false)} />}
     </>
   );
+}
+
+/**
+ * Changes when a sync that the user has asked for is over, so that its notes are seen at once. Those that run by themselves can wait
+ * until the lists are renewed.
+ */
+function useSyncAskedFor({ shown, isAsking }: Sync): string {
+  const [isFollowed, setIsFollowed] = useState(false);
+  const [version, setVersion] = useState("");
+  if (isAsking && !isFollowed) setIsFollowed(true);
+  if (isFollowed && !isAsking && shown?.look !== "syncing") {
+    setIsFollowed(false);
+    setVersion(shown?.state.last_success ?? "");
+  }
+  return version;
 }
 
 /** Enter leads to the list of all notes, which shows what was found. */
@@ -92,6 +108,7 @@ function SearchField() {
   );
 }
 
+/** A list that renews itself while the user can see it. If that fails, the old one stays, and the next time is soon. */
 function LatestNotes({
   title,
   empty,
@@ -102,10 +119,22 @@ function LatestNotes({
   empty: string;
   /** Another one asks again. */
   version: string;
-  ask: (signal: AbortSignal) => Promise<Page<NoteSummary>>;
+  ask: (asking: Asking) => Promise<Page<NoteSummary>>;
 }) {
   const id = useId();
-  const { answer, error, askAgain } = useAnswer(version, ask);
+  // Only the first question and a click may open the login.
+  const mayOpenLogin = useRef(true);
+  const found = useAnswer(version, (signal) => {
+    const neverOpensLogin = !mayOpenLogin.current;
+    mayOpenLogin.current = false;
+    return ask({ signal, neverOpensLogin });
+  });
+  const { answer, error, isCurrent, askAgain } = found;
+  useRenewal(found, isCurrent ? pause : null); // Not while a question for another version is on its way.
+  const tryAgain = () => {
+    mayOpenLogin.current = true;
+    askAgain();
+  };
   const heading = useRef<HTMLHeadingElement>(null);
   const hasFocus = useRef(false);
   // The note with the focus can leave the list. React tells nothing of a focus that is lost in this way.
@@ -120,15 +149,15 @@ function LatestNotes({
       onFocus={() => {
         hasFocus.current = true;
       }}
-      onBlur={() => {
-        hasFocus.current = false;
+      onBlur={({ target }) => {
+        // It keeps the focus when the user only goes to another window.
+        hasFocus.current = target === document.activeElement;
       }}
     >
       <h2 ref={heading} tabIndex={-1} id={id} className="heading-small outline-none">
         {title}
       </h2>
-      {error !== null && <Failure error={error} onRetry={askAgain} />}
-      {!answer && error === null && <Loading />}
+      {!answer && (error === null ? <Loading /> : <Failure error={error} onRetry={tryAgain} />)}
       {answer?.data.length === 0 && <p className="py-2 text-sm text-muted-foreground">{empty}</p>}
       <div className="space-y-1">
         {answer?.data.map((note) => (

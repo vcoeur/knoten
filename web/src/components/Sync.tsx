@@ -151,7 +151,7 @@ export function SyncLine({ sync: { shown, error, syncNow } }: { sync: Sync }) {
       <p className="min-w-0 flex-1 basis-48">
         <Rich text={text} /> <span className="text-muted-foreground">{describeLast(texts, language, state)}</span>{" "}
         {look === "problem" && error === null && (
-          <Link to="/settings" className="link">
+          <Link to="/settings#sync" className="link">
             {texts.sync.details}
           </Link>
         )}

@@ -200,7 +200,7 @@ it("takes a note for deleted if only the answer was lost", async () => {
   });
   await page.getByRole("button", { name: "Delete" }).click();
   await page.getByRole("button", { name: "Confirm" }).click();
-  await page.waitForURL(`${knoten.url}/`);
+  await page.waitForURL(`${knoten.url}/notes`);
   expect(read(id).deleted).not.toBe(null);
 });
 

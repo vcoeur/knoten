@@ -1,4 +1,4 @@
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { poorContrast } from "./contrast";
 import { type RunningKnoten, startKnoten } from "./knoten";
@@ -16,6 +16,11 @@ beforeAll(async () => {
 afterAll(() => laptop?.stop());
 
 const section = (page: Page, name = "Sync with a server") => page.getByRole("region", { name, exact: true });
+const isSeen = (place: Locator) =>
+  place.evaluate((element) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    return top >= 0 && bottom <= window.innerHeight;
+  });
 const inBar = (page: Page) =>
   page.getByRole("navigation", { name: "Main", exact: true }).getByRole("button", { name: /Sync now$/ });
 
@@ -70,6 +75,9 @@ it("tells by itself how the sync goes, from the connection to the end of the dev
   }
   await page.goto("/");
   await page.getByRole("link", { name: "See the settings" }).click();
+  await page.waitForURL("**/settings#sync");
+  await section(page).locator("h2:focus").waitFor();
+  await expect.poll(() => isSeen(section(page).getByRole("status"))).toBe(true);
   await section(page).getByRole("status").getByText("Sync has stopped").waitFor();
   const french = await here.browser.newContext({
     baseURL: laptop.url,

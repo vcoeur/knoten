@@ -120,7 +120,7 @@ for (const [state, sentence, isProblem] of [
     await show(state);
     expect(line()).toContain(sentence);
     expect(button()?.title).toContain(sentence);
-    expect(link()).toBe(isProblem ? "/settings" : undefined);
+    expect(link()).toBe(isProblem ? "/settings#sync" : undefined);
   });
 }
 

@@ -5,6 +5,7 @@ import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api, NoAnswer } from "../api/client";
 import type { NoteSummary, SavedNote, SyncState } from "../api/documents";
+import { loginGate } from "../api/loginGate";
 import type { Sync } from "../components/Sync";
 import { en } from "../texts/en";
 
@@ -38,8 +39,11 @@ const sync: Sync = { shown: null, error: null, isAsking: false, syncNow: () => {
 
 let root: Root;
 let place: HTMLElement;
+let isHidden = false;
 
 beforeEach(() => {
+  isHidden = false;
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => isHidden });
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
@@ -61,6 +65,7 @@ afterEach(() => {
   act(() => root.unmount());
   place.remove();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -99,6 +104,13 @@ async function fill(input: HTMLInputElement | null | undefined, value: string) {
     input?.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+const pass = (time: number) => act(async () => void (await vi.advanceTimersByTimeAsync(time)));
+function turn(hidden: boolean) {
+  isHidden = hidden;
+  return act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+}
+const timesAsked = () => [api.list, api.consulted].map((one) => vi.mocked(one).mock.calls.length);
+const linkTo = (id: string) => place.querySelector<HTMLElement>(`a[href="/notes/${id}"]`);
 const submit = (inside: Element | null | undefined) => act(async () => inside?.closest("form")?.requestSubmit());
 
 it("shows the notes that were added last and consulted last", async () => {
@@ -128,24 +140,32 @@ it("says that there are no notes yet, and that it waits for the answer", async (
   expect(lists()[1].textContent).toContain(en.common.loading);
 });
 
-let endSync = () => {};
+let setSync = (_: Partial<Sync>) => {};
+const synced = (count: number, look: "synced" | "syncing" = "synced"): Partial<Sync> => ({
+  isAsking: false,
+  shown: { state: { state: "works", last_success: new Date(count).toISOString() } as SyncState, look, text: "" },
+});
+let syncs = 0;
 function WithSync() {
-  const [count, setCount] = useState(0);
-  endSync = () => setCount(count + 1);
-  const state = { state: "works", last_success: new Date(count).toISOString() } as SyncState;
-  return <Outlet context={{ ...sync, shown: { state, look: "synced", text: "" } }} />;
+  const [now, setNow] = useState({ ...sync, ...synced(syncs) });
+  setSync = (next) => setNow({ ...now, ...next });
+  return <Outlet context={now} />;
+}
+/** What the page sees of a sync after a click on "Sync now". */
+async function endSync() {
+  await act(async () => setSync({ isAsking: true }));
+  await act(async () => setSync(synced(syncs, "syncing")));
+  await act(async () => setSync(synced(++syncs)));
 }
 
-describe("after a sync, while the page stays", () => {
-  const linkTo = (id: string) => place.querySelector<HTMLElement>(`a[href="/notes/${id}"]`);
-
+describe("after a sync that the user has asked for", () => {
   it("asks once for each list, and shows the old one until then", async () => {
     await open(["/"], <WithSync />);
     let answer = (_: ReturnType<typeof page>) => {};
     vi.mocked(api.list).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
     vi.mocked(api.consulted).mockResolvedValue(page("yew", "ash"));
     const [added] = lists();
-    await act(async () => endSync());
+    await endSync();
     expect(titles(added)).toEqual(["/notes/oak", "/notes/elm"]);
     expect(place.textContent).not.toContain(en.common.loading);
     await act(async () => answer(page("yew", "oak")));
@@ -154,7 +174,7 @@ describe("after a sync, while the page stays", () => {
       ["/notes/yew", "/notes/ash"],
     ]);
     expect(lists()[0]).toBe(added);
-    expect([api.list, api.consulted].map((one) => vi.mocked(one).mock.calls.length)).toEqual([2, 2]);
+    expect(timesAsked()).toEqual([2, 2]);
   });
 
   it("keeps the place of the keyboard, also when its note has left the list", async () => {
@@ -162,10 +182,10 @@ describe("after a sync, while the page stays", () => {
     const elm = linkTo("elm");
     act(() => elm?.focus());
     vi.mocked(api.list).mockResolvedValue(page("yew", "elm", "oak"));
-    await act(async () => endSync());
+    await endSync();
     expect(document.activeElement).toBe(elm);
     vi.mocked(api.list).mockResolvedValue(page("yew"));
-    await act(async () => endSync());
+    await endSync();
     expect(document.activeElement).toBe(lists()[0].querySelector("h2"));
   });
 
@@ -174,36 +194,117 @@ describe("after a sync, while the page stays", () => {
     act(() => linkTo("elm")?.focus());
     act(() => linkTo("elm")?.blur());
     vi.mocked(api.list).mockResolvedValue(page("yew"));
-    await act(async () => endSync());
+    await endSync();
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("asks once, although the lists would be renewed just then", async () => {
+    vi.useFakeTimers();
+    await open(["/"], <WithSync />);
+    await pass(29_900);
+    vi.mocked(api.list).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(api.consulted).mockImplementation(() => new Promise(() => {}));
+    await endSync();
+    await pass(1_000);
+    expect(timesAsked()).toEqual([2, 2]);
   });
 });
 
-it("follows each sync in the background that has worked, although nobody saw it run, and no other", async () => {
+describe("while the page stays open", () => {
+  beforeEach(() => void vi.useFakeTimers());
+
+  it.each([
+    ["without a server", { state: "not_connected" }],
+    [
+      "with a server that has stopped",
+      { state: "failed", error: "unreachable", last_success: "2026-12-26T14:05:00.000Z" },
+    ],
+  ])("shows the notes that something else adds on this computer, %s", async (_, state) => {
+    vi.mocked(api.connection).mockResolvedValue({ syncing: false, last_success: null, ...state } as SyncState);
+    await open(["/"], <Layout />);
+    const [added] = lists();
+    expect(timesAsked()).toEqual([1, 1]);
+    vi.mocked(api.list).mockResolvedValue(page("yew", "oak"));
+    await pass(29_000);
+    expect(timesAsked()).toEqual([1, 1]);
+    await pass(1_100);
+    expect(titles(added)).toEqual(["/notes/yew", "/notes/oak"]);
+    expect(lists()[0]).toBe(added);
+    expect(timesAsked()).toEqual([2, 2]);
+  });
+
+  it("asks nothing while it is hidden, and once when it is seen again, also if a sync has worked since", async () => {
+    const connected = { syncing: false, state: "works", last_success: "2026-12-26T14:05:00.000Z" } as SyncState;
+    vi.mocked(api.connection).mockResolvedValue(connected);
+    await open(["/"], <Layout />);
+    await turn(true);
+    await pass(600_000);
+    expect(timesAsked()).toEqual([1, 1]);
+    vi.mocked(api.connection).mockResolvedValue({ ...connected, last_success: "2026-12-26T14:15:00.000Z" });
+    vi.mocked(api.list).mockResolvedValue(page("yew"));
+    await turn(false);
+    expect(titles(lists()[0])).toEqual(["/notes/yew"]);
+    expect(timesAsked()).toEqual([2, 2]);
+  });
+
+  it("keeps the old list if there is no answer, and tries again later", async () => {
+    await open(["/"]);
+    vi.mocked(api.list).mockRejectedValueOnce(new NoAnswer("cut"));
+    await pass(30_100);
+    expect(titles(lists()[0])).toEqual(["/notes/oak", "/notes/elm"]);
+    expect(place.querySelector("[role=alert]")).toBeNull();
+    vi.mocked(api.list).mockResolvedValue(page("yew"));
+    await pass(30_100);
+    expect(titles(lists()[0])).toEqual(["/notes/yew"]);
+  });
+
+  it("keeps the place of the keyboard for a user who is in another window", async () => {
+    await open(["/"]);
+    act(() => linkTo("elm")?.focus());
+    // The browser tells of a blur then, but the link stays the active element.
+    act(() => void linkTo("elm")?.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+    vi.mocked(api.list).mockResolvedValue(page("yew"));
+    await pass(30_100);
+    expect(document.activeElement).toBe(lists()[0].querySelector("h2"));
+  });
+});
+
+it("opens the login for the first question and for a click, never when it renews the lists", async () => {
   vi.useFakeTimers();
-  const counts = { notes_to_send: 0, notes_to_hide: 0, notes_to_receive: 0, files_to_receive: 0 };
-  const answer = (last_success: string | null, state = "works") =>
-    vi
-      .mocked(api.connection)
-      .mockImplementation(async () => ({ ...counts, state, syncing: false, last_success }) as SyncState);
-  const pass = () => act(async () => void (await vi.advanceTimersByTimeAsync(31_000)));
-  answer(null, "starting");
-  await open(["/"], <Layout />);
-  expect(api.list).toHaveBeenCalledTimes(1);
-  vi.mocked(api.list).mockResolvedValue(page("yew"));
-  answer("2026-12-26T14:05:00.000Z");
-  await pass();
-  expect(titles(lists()[0])).toEqual(["/notes/yew"]);
-  await pass();
-  answer("2026-12-26T14:05:00.000Z", "failed");
-  await pass();
-  expect(api.connection).toHaveBeenCalledTimes(4);
-  expect(api.list).toHaveBeenCalledTimes(2);
-  vi.mocked(api.list).mockResolvedValue(page("elm"));
-  answer("2026-12-26T14:06:00.000Z");
-  await pass();
-  expect(titles(lists()[0])).toEqual(["/notes/elm"]);
-  expect(api.list).toHaveBeenCalledTimes(3);
+  vi.mocked(api.list).mockRestore();
+  vi.mocked(api.consulted).mockRestore();
+  const answer = (isLoggedIn: boolean) =>
+    vi.stubGlobal("fetch", async () =>
+      isLoggedIn ? Response.json(page("oak")) : Response.json({ error: "unauthorized", message: "" }, { status: 401 }),
+    );
+  const logIn = async () => {
+    answer(true);
+    await act(async () => loginGate.loggedIn());
+    expect(lists().map(titles)).toEqual([["/notes/oak"], ["/notes/oak"]]);
+  };
+  answer(false);
+  await open(["/"]);
+  await pass(1_000);
+  expect(loginGate.isClosed).toBe(true);
+  await logIn();
+  answer(false);
+  await pass(65_000);
+  await turn(true);
+  await turn(false);
+  expect(loginGate.isClosed).toBe(false);
+  expect(lists().map(titles)).toEqual([["/notes/oak"], ["/notes/oak"]]);
+
+  await act(async () => root.render(null));
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("cut")));
+  await open(["/"]);
+  answer(false);
+  await pass(65_000);
+  expect(loginGate.isClosed).toBe(false);
+  await act(async () => buttonNamed(en.common.tryAgain)?.click());
+  expect(loginGate.isClosed).toBe(true);
+  answer(true);
+  await act(async () => loginGate.loggedIn());
+  expect(titles(lists()[0])).toEqual(["/notes/oak"]);
 });
 
 it("leads an old address of the list to the list, and Back does not come here again", async () => {
