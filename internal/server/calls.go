@@ -178,7 +178,15 @@ func listNotes(q *request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	found, err := q.notes().List(q.Context(), q.visitor.viewer, q.filter(), page)
+	list := q.notes().List
+	switch q.query.Get("order") {
+	case "", "updated":
+	case "created":
+		list = q.notes().ListByCreation
+	default:
+		return nil, failed(exchange.KindUsage, "order must be updated or created")
+	}
+	found, err := list(q.Context(), q.visitor.viewer, q.filter(), page)
 	return exchange.NewPage(found.Notes, found.Total), err
 }
 
@@ -373,6 +381,19 @@ func purgeNote(q *request, body fromRequest) (any, error) {
 	return exchange.Purged{ID: q.id()}, nil
 }
 
+func consultNote(q *request, _ emptyRequest) (any, error) {
+	return exchange.Consulted{Consulted: true}, q.notes().Consult(q.Context(), q.visitor.viewer, q.id())
+}
+
+func listConsulted(q *request) (any, error) {
+	page, err := q.page()
+	if err != nil {
+		return nil, err
+	}
+	found, err := q.notes().Consulted(q.Context(), q.visitor.viewer, page)
+	return exchange.NewPage(found.Items, found.Total), err
+}
+
 func listLinks(q *request) (any, error) {
 	links, err := q.notes().Links(q.Context(), q.visitor.viewer, q.id())
 	return pageOf(q, links, err, exchange.NewLink)
@@ -534,6 +555,14 @@ func showConnection(q *request) (any, error) {
 		return exchange.NotConnected(), nil
 	}
 	return q.server.SyncState(q.Context())
+}
+
+// syncNow answers with the state right after it asked for a sync.
+func syncNow(q *request, _ emptyRequest) (any, error) {
+	if q.server.SyncNow != nil {
+		q.server.SyncNow()
+	}
+	return inTurn(showConnection)(q)
 }
 
 func checkNotes(q *request) (any, error) {

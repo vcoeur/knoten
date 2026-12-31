@@ -22,8 +22,16 @@ export class NoteLinks {
     return found;
   }
 
-  async resolve(title: string): Promise<NoteSummary | null> {
+  /**
+   * With `mustAsk`, a note that was missing when this one was opened is looked for again. `ask` is for what the list of links does not
+   * tell.
+   */
+  async resolve(
+    title: string,
+    mustAsk = false,
+    ask: (title: string, mustAsk: boolean) => Promise<NoteSummary | null> = api.resolve,
+  ): Promise<NoteSummary | null> {
     const note = (await this.known).get(title);
-    return note === undefined ? api.resolve(title) : note;
+    return note || (note === null && !mustAsk) ? note : ask(title, mustAsk);
   }
 }

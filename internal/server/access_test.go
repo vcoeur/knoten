@@ -99,7 +99,7 @@ func TestARouteMustSayWhoMayUseIt(t *testing.T) {
 		}
 	}
 	for _, method := range []string{"GET", "HEAD", "PUT", "POST", "OPTIONS", "TRACE", "KNOTEN"} {
-		for _, path := range []string{"/api/v1/nothing", "/api/v2/notes", "/api", "/favicon.ico", "/notes", "/login/x", "/assets/", "/api/v1/notes/x/y/z"} {
+		for _, path := range []string{"/api/v1/nothing", "/api/v2/notes", "/api", "/favicon.ico", "/notes/x/y", "/login/x", "/assets/", "/api/v1/notes/x/y/z"} {
 			r.ask(method, path, "").require(http.StatusNotFound)
 		}
 	}

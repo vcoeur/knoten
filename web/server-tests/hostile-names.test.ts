@@ -114,6 +114,10 @@ it("runs nothing from a name on any screen, and no page is wider than the window
   await look("history, text", page.locator(".cm-content"));
   await page.goto(`/notes/${note.id}/graph`);
   await look("graph", page.getByRole("group", { name: "Graph" }).getByRole("link").nth(1));
+  await page.goto("/");
+  await look("start", page.getByRole("region", { name: "Added last" }).getByRole("link", { name: /img/ }));
+  await page.goto("/notes");
+  await look("all notes", page.getByRole("link", { name: /img/ }));
   await page.goto("/inbox");
   await look("inbox", page.getByRole("link", { name: /img/ }));
   await page.goto("/trash");

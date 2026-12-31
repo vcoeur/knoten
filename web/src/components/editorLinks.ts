@@ -44,7 +44,8 @@ export function useOpenLink() {
   const navigate = useNavigate();
   return useCallback(
     (target: { id: string } | { missingTitle: string }, newTab: boolean) => {
-      const address = "id" in target ? `/notes/${target.id}` : `/?${new URLSearchParams({ q: target.missingTitle })}`;
+      const address =
+        "id" in target ? `/notes/${target.id}` : `/notes?${new URLSearchParams({ q: target.missingTitle })}`;
       if (newTab) window.open(address, "_blank", "noopener");
       else navigate(address);
     },

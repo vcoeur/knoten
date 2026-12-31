@@ -41,6 +41,7 @@ func (v *vault) runServer(ctx context.Context, running *server.Server) error {
 		return err
 	}
 	running.SyncState = func(ctx context.Context) (exchange.SyncState, error) { return syncStateOf(ctx, device) }
+	running.SyncNow = device.SyncNow
 	following, stop := context.WithCancel(ctx)
 	ended := make(chan struct{})
 	go func() {
@@ -286,6 +287,7 @@ func newSyncStatusDocument(status sync.Status) exchange.SyncStatus {
 
 // syncStateOf puts together what the database and the loop of a server know of its sync.
 func syncStateOf(ctx context.Context, device *sync.Device) (exchange.SyncState, error) {
+	isSyncing := device.IsSyncing() // First. Otherwise a sync that ends meanwhile could seem to be over with the state from before it.
 	status, err := device.Status(ctx)
 	if errors.Is(err, sync.ErrBadConnection) {
 		state := exchange.NewSyncState("bad_connection", "")
@@ -300,7 +302,7 @@ func syncStateOf(ctx context.Context, device *sync.Device) (exchange.SyncState, 
 	}
 	following := device.Following(*status.Connection)
 	state := exchange.NewSyncState(string(following.State), following.Message)
-	state.SyncStatus = newSyncStatusDocument(status)
+	state.SyncStatus, state.Syncing = newSyncStatusDocument(status), isSyncing
 	state.MoreWaiting, state.NeedOwner = following.MoreWaiting, following.NeedOwner
 	for _, waiting := range following.Waiting {
 		state.Waiting = append(state.Waiting, newWaitingDocument(waiting))

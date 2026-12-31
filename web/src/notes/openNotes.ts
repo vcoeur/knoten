@@ -43,9 +43,7 @@ export class OpenNotes {
     if (known) return known;
     const key = `${id}/${this.tab}/${++this.lastNumber}`;
     const editing = new NoteEditing(id, note, this.server, this.store, this.tab, key);
-    editing.subscribe(() => {
-      if (!this.shown.has(editing)) this.sort(editing);
-    });
+    editing.subscribe(() => this.sort(editing));
     return editing;
   }
 

@@ -344,7 +344,7 @@ func fitMerged(note merge.Note, theirs, mine Content) (Content, *reading, error)
 	for _, alias := range append([]string{theirs.Title}, theirs.Aliases...) {
 		isTheirs[titleKey(alias)] = true
 	}
-	entries := len(found.links) + len(found.tags) + len(found.attachments)
+	entries := found.entries()
 	size := len(content.Title) + len(content.Properties.String())
 	kept := []string{}
 	for _, alias := range content.Aliases {

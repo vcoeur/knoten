@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
-export type Action = "save" | "search" | "today" | "insertDate";
+export type Action = "save" | "search" | "today" | "insertDate" | "newNote";
 type Shortcuts = Record<Action, string>;
 
 const usualShortcuts: Shortcuts = {
@@ -8,6 +8,7 @@ const usualShortcuts: Shortcuts = {
   search: "ctrl+shift+f",
   today: "alt+n",
   insertDate: "ctrl+shift+d",
+  newNote: "alt+c",
 };
 export const actions = Object.keys(usualShortcuts) as Action[];
 

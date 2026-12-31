@@ -4,22 +4,27 @@ import { api, attachmentAddress } from "../api/client";
 import type { Attachment, NoteSummary, Page } from "../api/documents";
 import { fullDate } from "../dates";
 import { fileInfo, filesIn, showSize } from "../noteFiles";
+import type { NoteLinks } from "../noteLinks";
 import type { NoteContent } from "../notes/content";
 import type { EditingView, NoteEditing } from "../notes/editing";
 import { usePreferences, useTexts } from "../preferences";
 import { Failure, Loading } from "./basics";
 import { coloursOf, KindBadge, usualKinds } from "./kinds";
-import { PropertiesForm, TextsField } from "./PropertiesForm";
+import { type OpenLink, PropertiesForm, TextsField } from "./PropertiesForm";
 
 /** Everything about a note beside its title and its text. */
 export function NoteDetails({
   editing,
   view,
   isReadOnly,
+  links,
+  openLink,
 }: {
   editing: NoteEditing;
   view: EditingView;
   isReadOnly: boolean;
+  links: NoteLinks;
+  openLink: OpenLink;
 }) {
   const texts = useTexts();
   const { language } = usePreferences();
@@ -28,40 +33,46 @@ export function NoteDetails({
   const canSaveAgain = !isReadOnly && activity.step !== "saving" && (!decision || decision.kind === "unfinished");
   return (
     <aside aria-label={texts.note.details} className="space-y-5">
-      <fieldset disabled={isReadOnly} className="min-w-0 space-y-5">
-        <KindField kind={draft.kind} onChange={(kind) => editing.edit({ kind })} />
-        <section>
-          <h2 className="heading-small">{texts.note.aliases}</h2>
-          <TextsField
-            texts={draft.aliases}
-            onChange={(aliases) => editing.edit({ aliases })}
-            label={(position) => texts.properties.item(texts.note.aliases, position)}
-            newLabel={texts.note.newAlias}
+      <KindField kind={draft.kind} isReadOnly={isReadOnly} onChange={(kind) => editing.edit({ kind })} />
+      <section>
+        <h2 className="heading-small">{texts.note.aliases}</h2>
+        <TextsField
+          texts={draft.aliases}
+          isReadOnly={isReadOnly}
+          onChange={(aliases) => editing.edit({ aliases })}
+          label={(position) => texts.properties.item(texts.note.aliases, position)}
+          newLabel={texts.note.newAlias}
+        />
+      </section>
+      <PropertiesForm
+        properties={draft.properties}
+        isReadOnly={isReadOnly}
+        onChange={(properties) => editing.edit({ properties })}
+        links={links}
+        openLink={openLink}
+      />
+      <section>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={draft.hidden}
+            disabled={isReadOnly}
+            onChange={(event) => {
+              if (event.target.checked) void editing.hide();
+              else {
+                editing.edit({ hidden: false });
+                void editing.save();
+              }
+            }}
           />
-        </section>
-        <PropertiesForm properties={draft.properties} onChange={(properties) => editing.edit({ properties })} />
-        <section>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={draft.hidden}
-              onChange={(event) => {
-                if (event.target.checked) void editing.hide();
-                else {
-                  editing.edit({ hidden: false });
-                  void editing.save();
-                }
-              }}
-            />
-            {texts.note.hide}
-          </label>
-          {view.canAgentsRead && (
-            <p role="status" className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-              {texts.note.stillReadable} {canSaveAgain && texts.note.saveToHide}
-            </p>
-          )}
-        </section>
-      </fieldset>
+          {texts.note.hide}
+        </label>
+        {view.canAgentsRead && (
+          <p role="status" className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+            {texts.note.stillReadable} {canSaveAgain && texts.note.saveToHide}
+          </p>
+        )}
+      </section>
       <Files content={draft} />
       <Backlinks id={editing.id} />
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-xs text-muted-foreground">
@@ -74,7 +85,15 @@ export function NoteDetails({
   );
 }
 
-function KindField({ kind, onChange }: { kind: string; onChange: (kind: string) => void }) {
+function KindField({
+  kind,
+  isReadOnly,
+  onChange,
+}: {
+  kind: string;
+  isReadOnly: boolean;
+  onChange: (kind: string) => void;
+}) {
   const texts = useTexts();
   const id = useId();
   const [kinds, setKinds] = useState(usualKinds);
@@ -94,6 +113,7 @@ function KindField({ kind, onChange }: { kind: string; onChange: (kind: string) 
         type="text"
         list={`${id}-kinds`}
         value={kind}
+        disabled={isReadOnly}
         onChange={(event) => onChange(event.target.value)}
         className={`field w-full font-mono ${coloursOf(kind).text}`}
       />

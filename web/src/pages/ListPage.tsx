@@ -15,6 +15,9 @@ import { useTexts } from "../preferences";
 
 const pageSize = 50;
 
+/** Comes with an address from the search field of the start page: the keyboard then goes on in the one here. */
+export const fromStart = { isFromStart: true };
+
 /** The list of notes. What it shows is in the address, so that "back" returns to it. */
 export function ListPage() {
   const texts = useTexts();
@@ -28,7 +31,9 @@ export function ListPage() {
   const search = useNoteSearch({ input, kind, tag, offset, limit: pageSize });
   const { found, isAsking } = search;
   const newNote = useNewNote();
-  usePageTitle("");
+  const { state } = useLocation();
+  const isGoingOn = useNavigationType() !== "POP" && (state as Partial<typeof fromStart> | null)?.isFromStart === true;
+  usePageTitle(texts.list.title);
 
   const change = (name: string, value: string, isTyped: boolean) => {
     const next = new URLSearchParams(parameters);
@@ -54,6 +59,8 @@ export function ListPage() {
       <TextsLeftElsewhere />
       <div className="mb-2 flex items-center gap-1">
         <input
+          // biome-ignore lint/a11y/noAutofocus: the user has just typed in the search field of the start page
+          autoFocus={isGoingOn}
           type="search"
           value={input}
           onChange={(event) => {

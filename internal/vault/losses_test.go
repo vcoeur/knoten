@@ -232,6 +232,41 @@ func TestLinksWithDotsInTheirPath(t *testing.T) {
 	}
 }
 
+func TestLinksInPropertiesAreReportedLikeThoseInTheText(t *testing.T) {
+	notebook, folder := newNotebook(t), t.TempDir()
+	create(t, notebook, "Taken", "of the user")
+	links := []string{"[[sub/B]]", "[[B]]", "[[b|again]]", "[[Twin]]", "[[Taken]]", "[[Nowhere]]"}
+	files := map[string]string{"sub/B.md": "", "one/Twin.md": "1", "two/Twin.md": "2", "Taken.md": "of the folder", "paper.pdf": "pdf",
+		"InText.md":     strings.Join(links, " "),
+		"InProperty.md": "---\nup: \"" + links[0] + "\"\nrelated:\n  - \"" + strings.Join(links[1:3], " ") + "\"\n  - {deep: \"" + strings.Join(links[3:], " ") + "\"}\n---\n",
+		"InBoth.md":     "---\nup: \"[[sub/B]]\"\n---\n[[sub/B]]",
+		"File.md":       "---\npdf: \"[[paper.pdf]]\"\n---\n"}
+	writeFiles(t, folder, files)
+	report := importTwice(t, notebook, folder, ImportOptions{})
+	reported := map[string][]string{}
+	for _, change := range report.Changes {
+		reported[change.File] = append(reported[change.File], change.Kind+": "+change.Message)
+	}
+	for _, changes := range reported { // The links of properties come in the order of the names.
+		slices.Sort(changes)
+	}
+	if len(reported["InText.md"]) != 3 || !slices.Equal(reported["InProperty.md"], reported["InText.md"]) {
+		t.Errorf("in the text\n%q\nand in properties\n%q", reported["InText.md"], reported["InProperty.md"])
+	}
+	if want := []string{FindingLinkLost + ": [[sub/B]] led to sub/B.md and leads nowhere now"}; !slices.Equal(reported["InBoth.md"], want) {
+		t.Errorf("one link in both: %q", reported["InBoth.md"])
+	}
+	if want := (LinkCounts{Found: 11, LedBefore: 9, LeadAfter: 6}); report.Links != want {
+		t.Errorf("%+v, want %+v", report.Links, want)
+	}
+	if !hasFinding(report.Changes, "File.md", FindingLinkKept) || !hasFinding(report.NotImported, "paper.pdf", FindingUnusedFile) || report.Attachments.Found != 0 {
+		t.Errorf("a file: %+v", report)
+	}
+	if note := noteTitled(t, notebook, "File"); note.Properties != properties(t, `{"pdf":"[[paper.pdf]]"}`) || note.Body != "" {
+		t.Errorf("a property was changed: %s %q", note.Properties, note.Body)
+	}
+}
+
 // Safeguards.
 
 func TestARefusedAttachmentDoesNotStopTheImport(t *testing.T) {

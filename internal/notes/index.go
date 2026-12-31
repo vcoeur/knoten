@@ -35,7 +35,7 @@ func (d derived) equal(other derived) bool {
 // derivedRules must be raised when a change to this package, or to a library, makes it find other links, tags or words
 // in the same note, or look up titles differently. TestDerivedDataIsAsInItsVersion fails when that happens. Raise the
 // schema version with it: docs/internals.md says why.
-const derivedRules = 1
+const derivedRules = 2
 
 // derivedVersion also changes by itself with the Unicode tables of Go and of golang.org/x/text.
 var derivedVersion = fmt.Sprintf("%d, Unicode %s and %s", derivedRules, unicode.Version, norm.Version)
@@ -44,8 +44,9 @@ var derivedVersion = fmt.Sprintf("%d, Unicode %s and %s", derivedRules, unicode.
 // lock is taken.
 type reading struct {
 	body, properties string
-	links            []noteLink
-	linkKeys         []string // One for each link.
+	links            []noteLink // Those of the body, then those of the properties.
+	linkKeys         []string   // One for each link.
+	bodyLinks        int        // How many of the links are in the body. Only these count for MaxEntries.
 	tags             []string
 	foldedBody       string
 	attachments      []string
@@ -57,17 +58,28 @@ func readContent(content Content) *reading {
 	found := parseMarkdown(content.Body)
 	result := &reading{body: content.Body, properties: content.Properties.String(),
 		foldedBody: fold(content.Body), attachments: attachmentHashes(content)}
-	for _, link := range found.links {
-		if fitsIndex(link.target) {
-			result.links = append(result.links, link)
-			result.linkKeys = append(result.linkKeys, titleKey(link.target))
-		}
-	}
+	result.addLinks(found.links, len(found.links))
+	result.bodyLinks = len(result.links)
+	result.addLinks(content.Properties.links(), MaxPropertyLinks)
 	result.tags = slices.DeleteFunc(found.tags, func(tag string) bool { return len(tag) > MaxNameSize })
 	if len(content.Body) > MaxWords {
 		result.totalWords, result.words = countWords(result.foldedBody)
 	}
 	return result
+}
+
+// addLinks adds the first links that fit in the index, up to a number of them.
+func (r *reading) addLinks(links []noteLink, most int) {
+	for _, link := range links {
+		if most == 0 {
+			return
+		}
+		if fitsIndex(link.target) {
+			r.links = append(r.links, link)
+			r.linkKeys = append(r.linkKeys, titleKey(link.target))
+			most--
+		}
+	}
 }
 
 // countWords splits a folded text as SQLite does: in Hindi or Tamil, for example, a word also ends at a vowel sign.
@@ -80,8 +92,12 @@ func countWords(text string) (total, different int) {
 	return total, len(words)
 }
 
+// entries is what counts for MaxEntries, besides the aliases. Links in properties do not: knoten 1.0 does not know them, so one side of
+// a sync would refuse a note that the other one has.
+func (r *reading) entries() int { return r.bodyLinks + len(r.tags) + len(r.attachments) }
+
 func (r *reading) checkCounts(aliases int) error {
-	if count := len(r.links) + len(r.tags) + len(r.attachments) + aliases; count > MaxEntries {
+	if count := r.entries() + aliases; count > MaxEntries {
 		return fmt.Errorf("%w: it has %d links, tags, aliases and attachments, and the most is %d", ErrTooLong, count, MaxEntries)
 	}
 	if r.totalWords > MaxTotalWords {
@@ -515,14 +531,14 @@ var deriveStep = time.Second
 // derivePause lets a waiting program take the lock. SQLite makes it try again every few milliseconds.
 const derivePause = 20 * time.Millisecond
 
-// quicklyRead is the size of a body that can be read while the lock is held. A larger one is read before.
+// quicklyRead is the size of a body with its properties that can be read while the lock is held. A larger one is read before.
 const quicklyRead = 64 << 10
 
 // deriveOutdated computes the derived data of every note that has none of this version, in steps. It can be stopped at any
 // point and started again, and two programs can do it at once. It returns the problems of the notes for which it
 // failed, and goes on with the others.
 func (n *Notebook) deriveOutdated(ctx context.Context) (failures []error, err error) {
-	const next = `SELECT n.number, n.id, octet_length(n.body) FROM notes n LEFT JOIN derived_versions d ON d.note = n.number
+	const next = `SELECT n.number, n.id, octet_length(n.body) + octet_length(n.properties) FROM notes n LEFT JOIN derived_versions d ON d.note = n.number
 		WHERE n.number > ? AND d.version IS NOT ? ORDER BY n.number LIMIT 1`
 	var last, number int64
 	var id string

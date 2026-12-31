@@ -36,6 +36,7 @@ var pageParameters = []string{"limit", "offset"}
 // routes is everything that the server answers. docs/api.md describes it, and a test compares the two.
 var routes = []route{
 	page("/{$}"),
+	page("/notes"),
 	page("/notes/{id}"),
 	page("/notes/{id}/history"),
 	page("/notes/{id}/graph"),
@@ -55,7 +56,7 @@ var routes = []route{
 	{method: get, path: "/api/v1/me", who: reader, run: reply(tellCaller)},
 	{method: get, path: "/api/v1/limits", who: reader, run: reply(tellLimits)},
 
-	{method: get, path: "/api/v1/notes", who: reader, query: append([]string{"title", "kind", "tag"}, pageParameters...), run: reply(inTurn(listNotes))},
+	{method: get, path: "/api/v1/notes", who: reader, query: append([]string{"title", "kind", "tag", "order"}, pageParameters...), run: reply(inTurn(listNotes))},
 	withBody(post, "/api/v1/notes", appender, large, createNote),
 	{method: get, path: "/api/v1/resolve", who: reader, query: []string{"title"}, run: reply(inTurn(resolveTitle))},
 	{method: get, path: "/api/v1/notes/{id}", who: reader, run: reply(readNote)},
@@ -67,6 +68,8 @@ var routes = []route{
 	withBody(post, "/api/v1/notes/{id}/hide", owner, small, hideNote(true)),
 	withBody(post, "/api/v1/notes/{id}/unhide", owner, small, hideNote(false)),
 	withBody(post, "/api/v1/notes/{id}/purge", owner, small, purgeNote),
+	withBody(post, "/api/v1/notes/{id}/consulted", owner, small, consultNote),
+	{method: get, path: "/api/v1/consulted", who: owner, query: pageParameters, run: reply(inTurn(listConsulted))},
 	{method: get, path: "/api/v1/notes/{id}/links", who: reader, query: pageParameters, run: reply(inTurn(listLinks))},
 	{method: get, path: "/api/v1/notes/{id}/backlinks", who: reader, query: pageParameters, run: reply(inTurn(listBacklinks))},
 	{method: get, path: "/api/v1/notes/{id}/graph", who: reader, query: []string{"depth", "direction"}, run: reply(inTurn(showGraph))},
@@ -100,6 +103,7 @@ var routes = []route{
 	{method: remove, path: "/api/v1/devices/{device}", who: owner, run: reply(removeDevice)},
 	{method: get, path: "/api/v1/status", who: owner, run: reply(showStatus)},
 	{method: get, path: "/api/v1/connection", who: owner, run: reply(inTurn(showConnection))},
+	withBody(post, "/api/v1/connection/sync", owner, small, syncNow),
 	{method: get, path: "/api/v1/check", who: owner, isLong: true, run: reply(checkNotes)},
 
 	{method: get, path: "/api/v1/sync", who: device, run: reply(describeSync)},

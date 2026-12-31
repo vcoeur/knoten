@@ -2,12 +2,12 @@ import { Link } from "react-router";
 import { api } from "../api/client";
 import type { SyncState, SyncWaiting } from "../api/documents";
 import { timeOrDate } from "../dates";
-import { usePreferences, useTexts } from "../preferences";
+import { type Language, usePreferences, useTexts } from "../preferences";
 import type { Texts } from "../texts/en";
 import { Failure, Loading, Rich } from "./basics";
 import { Name, Sentence } from "./Name";
 import { Facts } from "./SettingsServer";
-import { useAnswer, useRenewal } from "./useAnswer";
+import { useAnswer, useConnection, useRenewal } from "./useAnswer";
 
 const pause = 10_000;
 const mostShown = 20;
@@ -15,10 +15,12 @@ const mostShown = 20;
 /** Tells how this database syncs with a server elsewhere, and what the user has to do. It changes nothing by itself. */
 export function SyncWithServer() {
   const texts = useTexts();
-  const found = useAnswer("", api.connection);
+  const found = useConnection();
   useRenewal(found, pause);
   const { answer, error, askAgain } = found;
-  if (error !== null) return <Failure error={error} onRetry={askAgain} />;
+  // A click may open the login, which the question itself never does.
+  const tryAgain = () => void api.me().then(askAgain, askAgain);
+  if (error !== null) return <Failure error={error} onRetry={tryAgain} />;
   if (!answer) return <Loading />;
   if (answer.state === "not_connected") {
     return (
@@ -48,7 +50,7 @@ function countOf(waiting: SyncWaiting[], total: number): [notes: number, files: 
 }
 
 /** The state in a sentence, and what to do about it if that is known. */
-function describe({ sync: texts }: Texts, { state, error, waiting, more_waiting, need_owner }: SyncState) {
+export function describe({ sync: texts }: Texts, { state, error, waiting, more_waiting, need_owner }: SyncState) {
   const reason = texts.reasons[error ?? ""];
   switch (state) {
     case "works":
@@ -70,17 +72,18 @@ function describe({ sync: texts }: Texts, { state, error, waiting, more_waiting,
   }
 }
 
+/** When a sync has worked last, in a sentence. */
+export function describeLast({ sync: texts }: Texts, language: Language, { state, last_success }: SyncState): string {
+  const hasFailed = state === "failed" || state === "stopped";
+  if (!last_success) return hasFailed ? texts.noneWorked : "";
+  const date = timeOrDate(last_success, language);
+  return hasFailed ? texts.lastThatWorked(date) : texts.last(date);
+}
+
 function Summary({ sync }: { sync: SyncState }) {
   const texts = useTexts();
   const { language } = usePreferences();
   const { text, reason, style = "mb-2 text-sm" } = describe(texts, sync);
-  const { state, last_success } = sync;
-  const hasFailed = state === "failed" || state === "stopped";
-  let last = "";
-  if (last_success) {
-    const date = timeOrDate(last_success, language);
-    last = hasFailed ? texts.sync.lastThatWorked(date) : texts.sync.last(date);
-  } else if (hasFailed) last = texts.sync.noneWorked;
   return (
     <div className={style}>
       {/* The time is outside: a screen reader would read it out each minute. */}
@@ -94,9 +97,9 @@ function Summary({ sync }: { sync: SyncState }) {
             </>
           )}
         </span>{" "}
-        {last}
+        {describeLast(texts, language, sync)}
       </p>
-      {(hasFailed || state === "bad_connection") && (
+      {["failed", "stopped", "bad_connection"].includes(sync.state) && (
         <p className="mt-1 overflow-hidden text-xs wrap-anywhere">
           {texts.sync.message}: <Name name={sync.message} />
         </p>
@@ -173,7 +176,7 @@ function WaitingFile({ hash }: { hash: string }) {
   const texts = useTexts();
   const file = useAnswer(hash, () => api.attachment(hash)).answer;
   return (
-    <Link to={`/?q=${hash}`} className="link">
+    <Link to={`/notes?q=${hash}`} className="link">
       <Sentence text={texts.sync.file} name={file?.name ?? hash} />
     </Link>
   );

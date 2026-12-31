@@ -71,8 +71,23 @@ var steps = []step{
 	{"List", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.List(ctx, v, Filter{Kind: "person"}, Page{})
 	}},
+	{"ListByCreation", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.ListByCreation(ctx, v, Filter{}, Page{Limit: 2})
+	}},
+	{"ListByCreation", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.ListByCreation(ctx, v, Filter{Tag: "secret"}, Page{})
+	}},
 	{"Trash", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Trash(ctx, v, Page{})
+	}},
+	{"Consult", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.Consult(ctx, v, e.visible.ID)
+	}},
+	{"Consult", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return nil, n.Consult(ctx, v, e.hidden.ID)
+	}},
+	{"Consulted", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Consulted(ctx, v, Page{})
 	}},
 	{"OpenConflicts", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.OpenConflicts(ctx, v, "", Page{})
@@ -321,7 +336,7 @@ var steps = []step{
 
 // Functions and methods that need no viewer, because they give access to no notes by themselves.
 var withoutNotes = map[string]bool{
-	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "CheckObject": true, "ParseProperties": true, "Shorten": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.String": true, "Properties.MarshalJSON": true,
+	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "CheckObject": true, "ParseProperties": true, "Shorten": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.String": true, "Properties.LinkTargets": true, "Properties.MarshalJSON": true,
 	"Properties.UnmarshalJSON": true, "Note.InTrash": true, "ConflictError.Error": true, "ConflictError.Unwrap": true,
 	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true,
 }
@@ -385,7 +400,10 @@ func twoNotebooks(t *testing.T) (without, with *Notebook, e example) {
 	e.visibleFile = addFile(without, "open.txt", "content of an open file")
 	e.visible = createAs(t, without, Owner(), Content{Title: "Open plan", Aliases: []string{"Shared alias"},
 		Body: "alpha beta #common attachment:" + e.visibleFile}, false)
-	e.linking = createNote(t, without, "Linking", "[[Open plan]] [[Secret plan]] [[Shared alias]] [[Hidden twin]] alpha #common")
+	properties, err := ParseProperties([]byte(`{"plans": ["[[Open plan]]", "[[Secret plan]]", "[[Hidden twin]]"]}`))
+	must(t, properties, err)
+	e.linking = createAs(t, without, Owner(), Content{Title: "Linking", Properties: properties,
+		Body: "[[Open plan]] [[Secret plan]] [[Shared alias]] [[Hidden twin]] alpha #common"}, false)
 	for number := range 4 {
 		createNote(t, without, fmt.Sprint("Filler ", number), strings.Repeat("alpha ", number)+strings.Repeat("gamma ", number*number*3))
 	}
@@ -399,7 +417,7 @@ func twoNotebooks(t *testing.T) (without, with *Notebook, e example) {
 	with.now = clock
 	e.hiddenFile = addFile(with, "secret.pdf", hiddenContent)
 	addFile(with, "unused.txt", "content that no note refers to")
-	e.hidden = createAs(t, with, Owner(), Content{Title: "Secret plan", Kind: "person", Aliases: []string{"Shared alias"},
+	e.hidden = createAs(t, with, Owner(), Content{Title: "Secret plan", Kind: "person", Aliases: []string{"Shared alias"}, Properties: properties,
 		Body: "alpha beta secret #secret #common [[Open plan]] [[Nowhere]] attachment:" + e.hiddenFile}, true)
 	createAs(t, with, Owner(), Content{Title: "Hidden twin"}, true)
 	createAs(t, with, Owner(), Content{Title: "Trashed"}, true)
@@ -490,7 +508,7 @@ func TestNothingWorksWithoutAViewer(t *testing.T) {
 
 func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
-	needs := map[string]role{"Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
+	needs := map[string]role{"Consult": owner, "Consulted": owner, "Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
 		"OpenConflicts": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
 		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner,

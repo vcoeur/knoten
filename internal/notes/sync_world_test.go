@@ -880,7 +880,7 @@ func (m *syncModel) change(place *syncPlace) {
 	case 3:
 		change.Aliases = pointer(append(slices.Clone(note.Aliases), fmt.Sprint("alias ", m.random.IntN(6))))
 	case 4:
-		value, _ := json.Marshal([]string{m.word(), "same"})
+		value, _ := json.Marshal([]string{m.word(), "same", "[[" + m.title() + "]]"})
 		properties, err := note.Properties.With(map[string]json.RawMessage{fmt.Sprint("list", m.random.IntN(2)): value}, nil)
 		change.Properties = pointer(must(m.t, properties, err))
 		_, err = place.Edit(ctx, Owner(), note.ID, note.RevisionID, change)

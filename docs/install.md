@@ -171,7 +171,7 @@ Make backups on the server too, and keep them on another computer. [Backups](ser
 
 ### As a container
 
-The image is `ghcr.io/vcoeur/knoten`, for x86_64 and arm64, with the version as its tag: `ghcr.io/vcoeur/knoten:1.0.0`. The repo has an example for it, `compose.yaml`. You need Docker with Compose. Make a folder for the example, and fetch it:
+The image is `ghcr.io/vcoeur/knoten`, for x86_64 and arm64, with the version as its tag: `ghcr.io/vcoeur/knoten:1.1.0`. The repo has an example for it, `compose.yaml`. You need Docker with Compose. Make a folder for the example, and fetch it:
 
 ```bash
 mkdir knoten
@@ -195,9 +195,9 @@ docker compose cp knoten:/key/knoten.key ~
 - **Every command works in the running container**, for example `docker compose exec knoten knoten device add --public-url https://notes.example.org`. The first `knoten` is the name of the service.
 - **It runs as the user 65532**, without a shell and without the right to write anywhere but in the volumes. If you use folders of your own instead of the volumes, give them to this user: `sudo chown 65532:65532 FOLDER`. Otherwise knoten says "permission denied".
 - **The health check asks the server whether it answers.** `docker compose ps` shows the result.
-- **To update**, make a backup as below, write the new version into `compose.yaml`, after `image:`, and run `docker compose up --detach`. It fetches the new image. To go back, write the old version there again. If that one refuses the database, restore the backup.
+- **To update**, run `docker compose exec knoten knoten check`, and [do not go on if it reports damage](#updating). Make a backup as below, write the new version into `compose.yaml`, after `image:`, and run `docker compose up --detach`. It fetches the new image. To go back, write the old version there again. If that one refuses the database, restore the backup.
 - **The volumes stay when you update.** `docker compose down --volumes` deletes them, with all notes.
-- **To build the image yourself**, get the source with `git clone --branch v1.0.0 https://github.com/vcoeur/knoten.git`, and run `docker build --build-arg VERSION=1.0.0 --tag ghcr.io/vcoeur/knoten:1.0.0 .` in it. All three numbers are the version that `compose.yaml` names. This needs neither Go nor Node.
+- **To build the image yourself**, get the source with `git clone --branch v1.1.0 https://github.com/vcoeur/knoten.git`, and run `docker build --build-arg VERSION=1.1.0 --tag ghcr.io/vcoeur/knoten:1.1.0 .` in it. All three numbers are the version that `compose.yaml` names. This needs neither Go nor Node.
 
 A backup is made in the volume, and then copied out of it. Its name has the date and the time, because a backup never replaces a file:
 
@@ -245,6 +245,12 @@ If you have a server and devices, update all of them: a device stops syncing if 
 
 A new version can change the database, and an older program then refuses it with the error `newer_version`. So keep a backup **and** the old program. A backup never replaces a file: if you have one of this name from the last update, take another name or delete it first.
 
+**Run `knoten check` before the update too.** An older version can open a database with a damaged page that the new one refuses. If it reports damage, do not update yet:
+
+1. Run `knoten repair`, and then `knoten check` again. This can mend a database even if the first report says that only a backup helps.
+2. If there is still damage, save what can be read: `knoten export FOLDER --include-hidden`. The files are not encrypted.
+3. Then restore [a backup](guide.md#backups) from before the damage. What you wrote since is not in it, but a server that you sync with can still have it.
+
 ### Updating on your computer
 
 1. Look which version you have, in case you want to go back:
@@ -261,9 +267,10 @@ A new version can change the database, and an older program then refuses it with
     make go-build
     ```
 
-2. Stop `knoten open` or `knoten serve` with Ctrl+C. Then make the backup, so that it has everything:
+2. Stop `knoten open` or `knoten serve` with Ctrl+C. Then look for damage, and make the backup, so that it has everything:
 
     ```bash
+    knoten check
     knoten backup ~/knoten-before-update.db
     ```
 
@@ -320,13 +327,14 @@ With [systemd](#with-systemd), bring the new program into your home folder on th
 
 ```bash
 sudo systemctl stop knoten
+sudo -u knoten -H /usr/local/bin/knoten check
 sudo -u knoten -H /usr/local/bin/knoten backup /var/lib/knoten/before-update.db
 sudo cp /usr/local/bin/knoten /usr/local/bin/knoten-before-update
 sudo install -m 755 ~/knoten /usr/local/bin/knoten
 sudo systemctl start knoten
 ```
 
-If a command before the fourth one fails, stop there, and start the service again: the old program and the notes are as they were.
+If a command before the fifth one fails or reports damage, stop there, and start the service again: the old program and the notes are as they were.
 
 **To go back:**
 

@@ -115,11 +115,11 @@ func init() {
 }
 
 // timeToRead returns the best of a few times, because other programs run too.
-func timeToRead(body string) time.Duration {
+func timeToRead(read func()) time.Duration {
 	best := time.Hour
 	for range 2 {
 		started := time.Now()
-		parseMarkdown(body)
+		read()
 		best = min(best, time.Since(started))
 	}
 	return best
@@ -127,17 +127,23 @@ func timeToRead(body string) time.Duration {
 
 // Anyone who may add text can write these. The time to read them must grow in step with their length.
 func TestHostileMarkdownIsReadInStepWithItsLength(t *testing.T) {
+	requireReadInStep(t, hostileTexts, func(body string) func() { return func() { parseMarkdown(body) } })
+}
+
+// requireReadInStep reads each text in two sizes. What prepare does with a text does not count.
+func requireReadInStep(t *testing.T, texts map[string]func(size int) string, prepare func(text string) (read func())) {
+	t.Helper()
 	const small, large = 20_000, 8 * 20_000 // For short texts, some regular expressions of the library work in a faster way.
 	const mostPerByte = 10 * time.Microsecond
-	for name, text := range hostileTexts {
-		first := timeToRead(text(small))
+	for name, text := range texts {
+		first := timeToRead(prepare(text(small)))
 		if first > small*mostPerByte {
 			t.Errorf("%q: %v for %d KB", name, first, small/1000)
 			continue // The large one could take minutes.
 		}
-		second := timeToRead(text(large))
+		second := timeToRead(prepare(text(large)))
 		for retry := 0; retry < 5 && second > 32*first; retry++ { // Another program may have taken the processor.
-			second = min(second, timeToRead(text(large)))
+			second = min(second, timeToRead(prepare(text(large))))
 		}
 		// Growth with the square of the length would give 64 times.
 		if second > large*mostPerByte || second > 10*time.Millisecond && second > 32*first {

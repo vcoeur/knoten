@@ -45,8 +45,8 @@ Put `--` before a title or a text that starts with a dash, and flags before that
 | `knoten read NOTE` | A note, with its revision |
 | `knoten list` | Notes, the last changed first |
 | `knoten search QUERY` | Notes with every word. [How knoten works](internals.md#search) describes the rules |
-| `knoten links NOTE` | The links in a note, and where they lead |
-| `knoten backlinks NOTE` | The notes that link to it |
+| `knoten links NOTE` | The links in a note, also those in [its properties](internals.md#links-and-tags), and where they lead |
+| `knoten backlinks NOTE` | The notes that link to it, in their text or in a property |
 | `knoten graph NOTE` | The notes around it, and the links between them. `--depth` is 1, up to 5. `--direction` is `both`, `out` or `in`. It shows the 300 nearest notes and 2,000 links at most, and says when there are more |
 | `knoten unresolved` | Links that lead to no note |
 | `knoten tags`, `knoten kinds` | What is in use, and how often |

@@ -25,7 +25,7 @@ const saved = () => here.page.getByText("Saved", { exact: true }).waitFor();
 
 /** Makes a note as a person does, so that the cursor is in its text. */
 async function make(title: string): Promise<void> {
-  await here.page.goto("/");
+  await here.page.goto("/notes");
   await search().fill(title);
   await here.page.getByRole("button", { name: `Create ${title}` }).click();
   await here.page.locator(".cm-content:focus").waitFor();
@@ -154,7 +154,7 @@ describe("Enter in the search", () => {
   it("opens the first note that was found, in the list and in the window, with the focus in its text", async () => {
     const { page } = here;
     here.create("Tools", `Look for the old spade.\n\n${"Long.\n\n".repeat(200)}`);
-    await logIn(page);
+    await logIn(page, "/notes");
     const address = `**/notes/${here.read("Tools").id}`;
     await search().fill("spade");
     await found("spade");
@@ -182,14 +182,14 @@ describe("Enter in the search", () => {
   it("makes a note only if nothing was found, or if the user goes there", async () => {
     const { page } = here;
     here.create("Hedge", "Cut the thorns.");
-    await logIn(page);
+    await logIn(page, "/notes");
     await search().fill("thorns");
     await found("thorns");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Enter");
     await isInText();
     expect(here.read("thorns").body).toBe("");
-    await page.goto("/");
+    await page.goto("/notes");
     await search().fill("Nothing like it");
     await page.getByRole("button", { name: "Create Nothing like it" }).waitFor();
     await page.keyboard.press("Enter");
@@ -200,7 +200,7 @@ describe("Enter in the search", () => {
   it("shows a note that starts with a diagram as a picture", async () => {
     const { page } = here;
     here.create("Plan of roots", `${diagramOf("flowchart LR\n a --> b")}\n`);
-    await logIn(page);
+    await logIn(page, "/notes");
     await search().fill("Plan of roots");
     await page.getByText("1 note", { exact: true }).waitFor();
     await page.keyboard.press("Enter");
@@ -318,7 +318,7 @@ it("shows the page of the app for an unknown address", async () => {
   const answer = await page.goto("/nowhere/at/all");
   expect(answer?.status()).toBe(404);
   await page.getByText("This does not exist, or no longer.").waitFor();
-  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await page.getByRole("link", { name: "All notes", exact: true }).click();
   await search().waitFor();
 });
 
@@ -353,8 +353,9 @@ it("has enough contrast in both themes, and lists the keys for formatting", asyn
     for (const address of [
       `/notes/${id}`,
       "/",
-      "/?q=garden",
-      "/?q=contrast&kind=note",
+      "/notes",
+      "/notes?q=garden",
+      "/notes?q=contrast&kind=note",
       "/settings",
       "/inbox",
       "/trash",

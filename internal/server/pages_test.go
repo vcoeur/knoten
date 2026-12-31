@@ -32,7 +32,7 @@ func withPages(s *settings) {
 
 func TestEveryPageIsTheStartPage(t *testing.T) {
 	r := newServer(t, withPages)
-	for _, path := range []string{"/", "/?q=oak&page=2", "/login", "/notes/" + noID, "/notes/anything?new", "/notes/" + noID + "/history", "/notes/" + noID + "/graph?depth=2", "/inbox", "/trash", "/conflicts", "/conflicts/" + noID, "/settings"} {
+	for _, path := range []string{"/", "/?q=oak&page=2", "/login", "/notes", "/notes?tag=wood", "/notes/" + noID, "/notes/anything?new", "/notes/" + noID + "/history", "/notes/" + noID + "/graph?depth=2", "/inbox", "/trash", "/conflicts", "/conflicts/" + noID, "/settings"} {
 		got := r.ask("GET", path, "").require(http.StatusOK)
 		if got.body != startPage || got.header.Get("Content-Type") != "text/html; charset=utf-8" || got.header.Get("Cache-Control") != "no-store" ||
 			got.header.Get("Content-Security-Policy") != pagePolicy || got.header.Get("X-Content-Type-Options") != "nosniff" {

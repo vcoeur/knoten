@@ -180,6 +180,12 @@ html {
   .link {
     @apply text-blue-600 hover:underline dark:text-blue-400;
   }
+  .link-missing {
+    @apply rounded px-0.5;
+    color: var(--wikilink-broken-text);
+    background-color: var(--wikilink-broken-bg);
+    text-decoration: underline dashed var(--wikilink-broken-underline);
+  }
   .heading-small {
     @apply mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase;
   }

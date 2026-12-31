@@ -108,7 +108,7 @@ func TestAFolderAndAnExportOfItGiveTheSameNotes(t *testing.T) {
 	notebook := newNotebook(t)
 	planned := importFolder(t, notebook, folder, ImportOptions{DryRun: true})
 	report := importTwice(t, notebook, folder, ImportOptions{})
-	if want := (LinkCounts{Found: 4, LedBefore: 4, LeadAfter: 4}); report.Links != want || planned.Links != want {
+	if want := (LinkCounts{Found: 5, LedBefore: 5, LeadAfter: 5}); report.Links != want || planned.Links != want {
 		t.Errorf("links: %+v and %+v, want %+v", planned.Links, report.Links, want)
 	}
 	if !report.IsComplete() || report.Notes.Verified != 10 || len(report.NotImported)+len(report.Warnings) != 0 {

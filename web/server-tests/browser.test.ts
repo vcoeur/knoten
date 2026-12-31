@@ -39,6 +39,8 @@ const saved = () =>
 it("logs in, finds a note, changes it, and shows the change again", async () => {
   await logIn("/login");
   await page.getByRole("searchbox", { name: "Search the notes" }).fill("river");
+  await page.keyboard.press("Enter");
+  await page.waitForURL("**/notes?q=river");
   await page.getByRole("link", { name: /Oak/ }).click();
   await expect.poll(() => text().innerText()).toContain("It grows near");
   await page.getByRole("link", { name: /Beech/ }).waitFor(); // Its link to this note.
@@ -63,7 +65,7 @@ it("saves the details, and what was typed before leaving", async () => {
   await page.getByLabel("Type: height").selectOption("Number");
   await page.getByLabel("height", { exact: true }).fill("1.50");
   await page.getByLabel("Another title").fill("Ulmus");
-  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await page.getByRole("link", { name: "All notes", exact: true }).click();
   await expect.poll(() => read("Ulmus").title).toBe("Old elm");
   expect(read("Elm")).toMatchObject({ properties: { height: 1.5 }, aliases: expect.arrayContaining(["Elm", "Ulmus"]) });
   expect(problems).toEqual([]);
@@ -85,7 +87,7 @@ it("attaches a file, hides the note, deletes it and takes it back", async () => 
   const address = page.url();
   await page.getByRole("button", { name: "Delete" }).click();
   await page.getByRole("button", { name: "Confirm" }).click();
-  await page.waitForURL(`${knoten.url}/`);
+  await page.waitForURL(`${knoten.url}/notes`);
   await page.goto(address);
   await page.getByRole("button", { name: "Take it out of the trash" }).click();
   await page.getByRole("button", { name: "Save", exact: true }).waitFor();

@@ -100,6 +100,7 @@ A file counts as one of an export if its properties have `knoten` with a number,
 - **Titles.** One that has `#`, `|` or `[[`, or that another note has, gets a new one. The old one becomes an alias if links can name it.
 - **Links to attachments.** `![[file]]`, and links with the path of a file in the folder, become links to `attachment:<hash>`. This is the only change to a text. Links in `code spans` and in blocks between code fences stay. Those in indented code, in code inside a quote and in HTML comments are changed too. Each change is in the report. An export is not changed at all.
 - **Links between notes** stay as they are written. A link means the note with exactly this title, then one that differs in case, then the one in the same folder. If several are left, or if the link leads to another note after the import, it is reported. A link with a path or with `.md` at its end leads nowhere afterwards, and is reported too, also `[[../Note]]`. `[text](Note.md)` to a file that is not there is not reported.
+- **Links in properties** also stay as they are written. Each `[[link]]` is counted and reported like one in the text, but only the first 5,000 of a note. One to a file that is not a note, such as `[[paper.pdf]]`, leads nowhere afterwards, which is reported too. It does not bring the file along.
 - **Links of the notes that you had.** If one led to a note by its alias, and an imported note has this name as its title, the link leads to the imported note now. This is reported.
 - **Names of attachments** with a slash or a control character get a `-`. The same content is stored once, under its first name. Both are reported.
 - **Properties.** A value counts as a number, `true`, `false` or `null` only if it is written as in JSON. Everything else, such as `007`, `yes` or a date, stays the text that it is. Comments in YAML are lost and reported. If the YAML cannot be read, or is not between two lines that are exactly `---`, all of it stays at the start of the text. The id, the title and the dates in it are not used then, and the report says so.
@@ -107,7 +108,7 @@ A file counts as one of an export if its properties have `knoten` with a number,
 
 ### What is not imported
 
-- Files to which no link leads that knoten can read. It does not look at HTML such as `<img src>`, or at links in properties
+- Files to which no link in a text leads that knoten can read. It does not look at HTML such as `<img src>`. A `[[link]]` in a property does not count for this
 - Folders with a dot at the start of their name, except `.trash` and `.attachments`
 - Symbolic links
 - Files that are not UTF-8, and notes over the [limits](internals.md#what-a-note-is)

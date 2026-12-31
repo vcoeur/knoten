@@ -220,7 +220,14 @@ func (n *Notebook) EqualTitles(ctx context.Context, viewer Viewer) (groups [][]S
 
 // List returns live notes, last changed first. It can return ErrTooSlow.
 func (n *Notebook) List(ctx context.Context, viewer Viewer, filter Filter, page Page) (NoteList, error) {
-	found, total, err := listNotes(ctx, n, viewer, `n.deleted_at IS NULL`, filter, page, ``, readSummary)
+	found, total, err := listNotes(ctx, n, viewer, lastChanged, `n.deleted_at IS NULL`, filter, page, ``, readSummary)
+	return NoteList{found, total}, err
+}
+
+// ListByCreation returns live notes, last created first. Of notes with the same date, the one with the highest id comes first. It can
+// return ErrTooSlow.
+func (n *Notebook) ListByCreation(ctx context.Context, viewer Viewer, filter Filter, page Page) (NoteList, error) {
+	found, total, err := listNotes(ctx, n, viewer, lastCreated, `n.deleted_at IS NULL`, filter, page, ``, readSummary)
 	return NoteList{found, total}, err
 }
 
@@ -240,7 +247,7 @@ type TrashList struct {
 // Trash returns the notes in the trash, last deleted first. Purge refuses a note that has changed since, if it gets this revision.
 // It can return ErrTooSlow.
 func (n *Notebook) Trash(ctx context.Context, viewer Viewer, page Page) (list TrashList, err error) {
-	list.Notes, list.Total, err = listNotes(ctx, n, viewer, `n.deleted_at IS NOT NULL`, Filter{}, page, `, n.revision_id`,
+	list.Notes, list.Total, err = listNotes(ctx, n, viewer, lastChanged, `n.deleted_at IS NOT NULL`, Filter{}, page, `, n.revision_id`,
 		func(row scanner) (note RevisedSummary, err error) {
 			note.Summary, err = scanSummary(row, &note.RevisionID)
 			return note, err
@@ -248,18 +255,27 @@ func (n *Notebook) Trash(ctx context.Context, viewer Viewer, page Page) (list Tr
 	return list, err
 }
 
+// listOrder is how SQL reads and sorts notes under the alias n.
+type listOrder struct{ index, by string }
+
+var (
+	lastChanged = listOrder{``, `n.updated_at DESC, n.id DESC`}
+	// lastCreated is only for live notes. In the order of the index, SQLite sorts no titles.
+	lastCreated = listOrder{` INDEXED BY notes_live_created`, `n.created_at DESC, n.id DESC`}
+)
+
 // listNotes reads more columns after those of a summary.
-func listNotes[T any](ctx context.Context, n *Notebook, viewer Viewer, condition string, filter Filter, page Page, more string,
+func listNotes[T any](ctx context.Context, n *Notebook, viewer Viewer, order listOrder, condition string, filter Filter, page Page, more string,
 	read func(scanner) (T, error)) (found []T, total int, err error) {
 	filterCondition, arguments := filter.condition()
-	from := ` FROM notes n WHERE ` + condition + ` AND ` + viewer.sees("n") + filterCondition
+	from := ` FROM notes n` + order.index + ` WHERE ` + condition + ` AND ` + viewer.sees("n") + filterCondition
 	limit, offset := page.limitAndOffset()
 	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		if err := s.queryRow(`SELECT count(*)`+from, arguments...).Scan(&total); err != nil {
 			return err
 		}
 		found, err = queryAll(s, read, `SELECT `+summaryColumns+more+from+`
-			ORDER BY n.updated_at DESC, n.id DESC LIMIT ? OFFSET ?`, append(arguments, limit, offset)...)
+			ORDER BY `+order.by+` LIMIT ? OFFSET ?`, append(arguments, limit, offset)...)
 		return err
 	})
 	return found, total, err
@@ -292,7 +308,8 @@ type Link struct {
 	Note *Summary
 }
 
-// Links returns the links in a note, in the order of its text. It can return ErrTooSlow.
+// Links returns the links in a note, in the order of its text, and then those in its properties, in the order of their keys. It can
+// return ErrTooSlow.
 func (n *Notebook) Links(ctx context.Context, viewer Viewer, id string) (links []Link, err error) {
 	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		number, err := s.locate(id)

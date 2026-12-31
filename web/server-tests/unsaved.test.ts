@@ -93,7 +93,7 @@ it("keeps a property value that is not finished, and says why the note is not sa
   await page.keyboard.press("Control+s");
   await page.getByText("The value of the property “data” is not finished or not correct.").waitFor();
   expect(await status()).toEqual(["Not saved yet"]);
-  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await page.getByRole("link", { name: "All notes", exact: true }).click();
   await page.getByText("“Elm” is not saved.").waitFor();
   await open("Elm");
   expect(await field.inputValue()).toBe(unfinished);
@@ -200,7 +200,7 @@ it("takes a note for deleted if only the answer was lost", async () => {
   });
   await page.getByRole("button", { name: "Delete" }).click();
   await page.getByRole("button", { name: "Confirm" }).click();
-  await page.waitForURL(`${knoten.url}/`);
+  await page.waitForURL(`${knoten.url}/notes`);
   expect(read(id).deleted).not.toBe(null);
 });
 
@@ -284,7 +284,7 @@ it("runs nothing from a hostile note, and shows no line in the differences that 
       "y\u2028Hidden: No": 1,
     },
   });
-  await page.goto("/");
+  await page.goto("/notes");
   await page.getByRole("searchbox", { name: "Search the notes" }).fill("img");
   await page.getByRole("link", { name: /title/ }).first().click();
   await page.getByLabel("Another title").waitFor();
@@ -299,7 +299,7 @@ it("runs nothing from a hostile note, and shows no line in the differences that 
   await notice.getByText("x\\u000aHidden: No: 1").waitFor();
   const lines = (await notice.innerText()).split("\n").map((line) => line.trim());
   expect(lines.filter((line) => line.startsWith("Hidden: No:"))).toEqual([]);
-  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await page.getByRole("link", { name: "All notes", exact: true }).click();
   await page.getByRole("link", { name: /title/ }).first().waitFor();
   const links = await page.evaluate(() => [...document.links].map((one) => one.protocol));
   expect(links.filter((protocol) => !/^https?:$/.test(protocol))).toEqual([]);

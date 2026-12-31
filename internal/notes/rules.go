@@ -44,8 +44,10 @@ const (
 	// MaxNameSize is the most bytes that a title, an alias, a kind, or the name or media type of an attachment can have. A longer link or tag stays in the text but is
 	// not recorded. SQLite reads names in full to compare them, so a few very long ones would slow down every save.
 	MaxNameSize = 1000
-	// MaxEntries is the most links, tags, aliases and attachments that a note can have together.
+	// MaxEntries is the most links, tags, aliases and attachments that a note can have together. Links in its properties do not count.
 	MaxEntries = 20_000
+	// MaxPropertyLinks is how many links of the properties are recorded. Further ones are left out, and no note is refused for them.
+	MaxPropertyLinks = 5000
 	// MaxWords is the most different words that the body can have. SQLite holds them in memory while it adds them to search.
 	MaxWords = 100_000
 	// MaxTotalWords is the most words that the body can have, repeated ones included. The time to save a note follows it.

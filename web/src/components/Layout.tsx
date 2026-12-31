@@ -1,4 +1,4 @@
-import { CalendarDays, Inbox, Moon, Search, Settings, Sun, Trash2 } from "lucide-react";
+import { CalendarDays, Files, Inbox, Moon, Search, Settings, Sun, Trash2 } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 import { chooseTheme, usePreferences, useTexts } from "../preferences";
@@ -11,11 +11,13 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { FailedUploads } from "./FailedUploads";
 import { coloursOf } from "./kinds";
 import { Name, Sentence, useShownName } from "./Name";
+import { NewNoteWindow } from "./NewNoteWindow";
 import { SearchWindow } from "./SearchWindow";
+import { SyncButton, useSync } from "./Sync";
 import { useNewNote } from "./useNewNote";
 
 const navigationItem =
-  "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-2.5 py-2 text-sm md:px-3 md:py-1.5";
+  "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-2 py-2 text-sm sm:px-2.5 lg:px-3 md:py-1.5";
 
 /** The bars around every page. */
 export function Layout() {
@@ -24,9 +26,12 @@ export function Layout() {
   const shortcuts = useShortcuts();
   const location = useLocation();
   const [isSearching, setIsSearching] = useState(false);
+  const [isNaming, setIsNaming] = useState(false);
   const { openToday, error } = useNewNote();
+  const sync = useSync();
   useAction("search", () => setIsSearching(true));
   useAction("today", openToday);
+  useAction("newNote", () => setIsNaming(true));
   const themeLabel = isDark ? texts.nav.lightMode : texts.nav.darkMode;
 
   return (
@@ -35,8 +40,8 @@ export function Layout() {
         {texts.nav.skip}
       </a>
       <nav aria-label={texts.nav.main} className="border-b bg-card px-3 py-2 md:px-4">
-        <div className="mx-auto flex max-w-[1500px] items-center gap-1 md:gap-3">
-          <Link to="/" className="inline-flex shrink-0 items-center gap-1.5 font-bold" aria-label={texts.list.title}>
+        <div className="mx-auto flex max-w-[1500px] flex-wrap items-center justify-end sm:gap-x-1 lg:gap-x-3">
+          <Link to="/" className="inline-flex shrink-0 items-center gap-1.5 font-bold" aria-label={texts.start.title}>
             <img src="/static/icon.svg" alt="" className="h-7" />
             <span className="hidden sm:inline">knoten</span>
           </Link>
@@ -51,6 +56,14 @@ export function Layout() {
             <Search size={18} />
           </button>
           <ConflictsLink className={navigationItem} />
+          <Link
+            to="/notes"
+            aria-label={texts.list.title}
+            className={`${navigationItem} text-muted-foreground hover:bg-muted hover:text-foreground`}
+          >
+            <Files size={16} />
+            <span className="hidden sm:inline">{texts.list.title}</span>
+          </Link>
           <Link
             to="/inbox"
             aria-label={texts.nav.inbox}
@@ -69,6 +82,7 @@ export function Layout() {
             <CalendarDays size={16} />
             <span className="hidden sm:inline">{texts.nav.today}</span>
           </button>
+          <SyncButton sync={sync} />
           <button
             type="button"
             onClick={() => chooseTheme(isDark ? "light" : "dark")}
@@ -96,10 +110,11 @@ export function Layout() {
         <NotesLeftUnsaved />
         <FailedUploads />
         <ErrorBoundary key={location.pathname}>
-          <Outlet />
+          <Outlet context={sync} />
         </ErrorBoundary>
       </main>
       {isSearching && <SearchWindow onClose={() => setIsSearching(false)} />}
+      {isNaming && <NewNoteWindow onClose={() => setIsNaming(false)} />}
     </div>
   );
 }

@@ -45,7 +45,7 @@ export function ServerStatus() {
         facts={[
           [texts.settings.database, <Name key="path" name={status.database} />],
           [texts.settings.encrypted, status.encrypted ? texts.common.yes : texts.common.no],
-          [texts.settings.noteCount, count(status.notes, "/")],
+          [texts.settings.noteCount, count(status.notes, "/notes")],
           [texts.settings.inboxCount, count(status.inbox, "/inbox")],
           [texts.settings.trashCount, count(status.trash, "/trash")],
         ]}

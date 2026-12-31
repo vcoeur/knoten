@@ -24,6 +24,13 @@ export const en = {
     recent: "Recent notes",
     skip: "Go to the content",
   },
+  start: {
+    title: "Start page",
+    added: "Added last",
+    noneAdded: "No notes yet.",
+    consulted: "Consulted last",
+    noneConsulted: "The notes that you open are listed here.",
+  },
   common: {
     loading: "Loading…",
     tryAgain: "Try again",
@@ -93,7 +100,7 @@ export const en = {
     withPassword: "Use the password",
   },
   list: {
-    title: "Notes",
+    title: "All notes",
     searchLabel: "Search the notes",
     placeholder: "Search, or type a new title…",
     filters: "Filters",
@@ -111,6 +118,7 @@ export const en = {
     keys: { open: "open", newTab: "new tab", choose: "choose" },
   },
   note: {
+    new: "New note",
     title: "Title",
     save: "Save",
     saved: "Saved",
@@ -194,6 +202,7 @@ export const en = {
     doesNotFit: "The value does not fit this type. It stays as it is until you change it.",
     exists: "There is a property with this name already.",
     openAddress: "Open the address",
+    edit: "Edit",
     newItem: "Another entry",
     item: (name: string, position: number) => `${named(name)}, entry ${position}`,
   },
@@ -305,6 +314,12 @@ export const en = {
   },
   sync: {
     title: "Sync with a server",
+    now: "Sync now",
+    syncing: "Syncing…",
+    allSynced: "Everything is synced.",
+    unsaved: "Sync works. Something here is not saved yet.",
+    pending: "Some notes wait for the next sync.",
+    details: "See the settings",
     notConnected:
       "This database is not connected to a server. To sync it with your own server, make a code there and run `knoten connect` on this computer.",
     badConnection: "Sync does not work: the connection to the server cannot be used.",
@@ -383,7 +398,13 @@ export const en = {
     },
     formatExamples: { word: "text", address: "address", note: "title", task: "task" },
     diagramHelp: "For a diagram, type these lines. It is drawn when the cursor is outside of them.",
-    actions: { save: "Save", search: "Search", today: "Note of today", insertDate: "Insert the date of today" },
+    actions: {
+      save: "Save",
+      search: "Search",
+      today: "Note of today",
+      insertDate: "Insert the date of today",
+      newNote: "New note",
+    },
     sessions: "Logins",
     sessionsHelp:
       "A login that you do not know can be someone else. End it, set another password, and look at the tokens and the devices.",

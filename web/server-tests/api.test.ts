@@ -57,6 +57,8 @@ describe.each([
     await recorded("Limits", api.limits());
     await recorded("Status", api.status());
     expect(await recorded("SyncState", api.connection())).toMatchObject({ state: "not_connected", connection: null });
+    const unconnected = { state: "not_connected", syncing: false };
+    expect(await recorded("SyncState", api.syncNow())).toMatchObject(unconnected);
 
     const file = await recorded("Attachment", api.upload(new File(["Green\n"], "leaf.txt", { type: "text/plain" })));
     await recorded("Attachment", api.attachment(file.hash));
@@ -74,6 +76,14 @@ describe.each([
     const tree = await recorded("NoteDocument", api.read(id));
     expect(tree.content.properties).toEqual([["height", "1.50"]]);
     await recorded("Page<NoteSummary>", api.list({ kind: "topic", limit: 1 }));
+    await api.change(leaf.id, leaf.revision, { body: `${file.link}\n` }); // The last changed is not the last added.
+    const titles = ({ data }: { data: { title: string }[] }) => data.map(({ title }) => title);
+    const created = await recorded("Page<NoteSummary>", api.list({ order: "created", kind: "topic", limit: 10 }));
+    expect(titles(created)).toEqual(["Tree", "Leaf"]);
+    expect((await recorded("Page<NoteSummary>", api.consulted(0, 10))).total).toBe(0);
+    expect(await recorded("Consulted", api.consult(id))).toEqual({ consulted: true });
+    for (const opened of [leaf.id, id, leaf.id]) await api.consult(opened);
+    expect(titles(await recorded("Page<NoteSummary>", api.consulted(0, 10)))).toEqual(["Leaf", "Tree"]);
     await recorded("Page<SearchResult>", api.search("leaves", { limit: 10 }));
     await recorded("Page<NoteLink>", api.links(id, 0));
     expect((await recorded("Page<NoteSummary>", api.backlinks(leaf.id, 0))).total).toBe(1);

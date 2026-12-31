@@ -24,7 +24,8 @@ export interface NoteEditorProps {
   darkTheme: boolean;
   onChange(text: string): void;
   onSave(): void;
-  resolveLink(title: string): Promise<{ id: string; title: string } | null>;
+  /** With `mustAsk`, after a click, an answer that is known from before is not enough. */
+  resolveLink(title: string, mustAsk?: boolean): Promise<{ id: string; title: string } | null>;
   suggestTitles(prefix: string): Promise<{ id: string; title: string; kind: string }[]>;
   openLink(target: { id: string } | { missingTitle: string }, newTab: boolean): void;
   attachmentUrl(hash: string): string;

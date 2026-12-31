@@ -80,7 +80,8 @@ These addresses are for browsers. A page holds no notes: its script asks for the
 
 | Address | What it is |
 |---|---|
-| `GET /` | The list of notes and the search |
+| `GET /` | The start page: the search, the notes that were added last and those that you consulted last |
+| `GET /notes` | The list of all notes and the search |
 | `GET /notes/{id}` | A note |
 | `GET /notes/{id}/history` | The history of a note |
 | `GET /notes/{id}/graph` | The notes around a note |
@@ -210,7 +211,7 @@ GET /api/v1/limits
 
 Needs: **read**
 
-The notes, the latest change first. `kind` and `tag` choose some of them. `limit` (50, at most 200) and `offset` choose the page. With `title` alone, it finds the one note with this title or alias. If there is none, the error has `close_titles`, and `in_trash` if there is one in the trash.
+The notes. `order` is `updated`, the latest change first, or `created`, the note that was made last first. It is `updated` if left out. `kind` and `tag` choose some of them. `limit` (50, at most 200) and `offset` choose the page. With `title` alone, it finds the one note with this title or alias. If there is none, the error has `close_titles`, and `in_trash` if there is one in the trash.
 
 ```http
 GET /api/v1/notes?kind=topic&limit=1
@@ -515,6 +516,47 @@ POST /api/v1/notes/$TRASHED/purge
 {"purged_id": "01a2b0dd-7938-7da5-874d-9a2680c8b7c0"}
 ```
 
+### `POST /api/v1/notes/{id}/consulted`
+
+Needs: **owner**
+
+Puts a note at the start of [the list of consulted notes](#get-apiv1consulted). The web pages do this when you open a note. The note does not change, and there is nothing to sync.
+
+```http
+POST /api/v1/notes/$NOTE/consulted
+```
+
+```json
+{"consulted": true}
+```
+
+### `GET /api/v1/consulted`
+
+Needs: **owner**
+
+The notes that you consulted last, the last one first, and each one once. The list is the same in every browser. It has the last 200 notes and belongs to this database: no sync takes it to another one, and no agent can read it. A note in the trash is left out until it is restored, and one that is purged is gone from the list. `limit` (50, at most 200) and `offset` choose the page.
+
+```http
+GET /api/v1/consulted
+```
+
+```json
+{
+  "data": [
+    {
+      "id": "01a2b0dd-88cd-720a-887e-0e38af9330d6",
+      "title": "Tree",
+      "kind": "topic",
+      "hidden": false,
+      "created": "2026-12-26T05:40:38.221Z",
+      "updated": "2026-12-26T05:40:38.227Z",
+      "deleted": null
+    }
+  ],
+  "total": 1
+}
+```
+
 ## Finding
 
 ### `GET /api/v1/search`
@@ -549,7 +591,7 @@ GET /api/v1/search?q=leaves
 
 Needs: **read**
 
-The links in a note, in their order. `note` is null if a link leads nowhere. `limit` (50, at most 200) and `offset` choose the page.
+The links in a note: those of the text in their order, then those in [its properties](internals.md#links-and-tags). `note` is null if a link leads nowhere. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
 GET /api/v1/notes/$NOTE/links?limit=1&offset=1
@@ -563,7 +605,7 @@ GET /api/v1/notes/$NOTE/links?limit=1&offset=1
 
 Needs: **read**
 
-The notes that link to a note. `limit` (50, at most 200) and `offset` choose the page.
+The notes that link to a note, in their text or in a property. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
 GET /api/v1/notes/$NOTE/backlinks
@@ -668,7 +710,7 @@ GET /api/v1/kinds
 
 Needs: **read**
 
-The links that lead to no note. `limit` (50, at most 200) and `offset` choose the page.
+The links that lead to no note, also those in properties. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
 GET /api/v1/unresolved
@@ -1039,6 +1081,7 @@ How this database syncs with the server that it is [connected to](internals.md#s
 | `stopped` | No sync can work with this connection any more |
 
 - `message` says it in the words of the log. After an error, it also has the reason and what to do, and can name an address. `error` is the kind of the error, also one that only [the commands](commands.md#output-for-programs) have, or `null`.
+- `syncing` is true while a sync runs, and from the moment when one was [asked for](#post-apiv1connectionsync) until it begins. Once it is false, the other fields tell how that sync ended.
 - `last_success` is when the last sync that worked ended. `waiting`, `more_waiting` and `need_owner` are what it left, as in the answer of [`knoten sync`](commands.md#sync), and stay after an error. `waiting` lists 100 at most, `more_waiting` counts the others, and `need_owner` counts in both. Only what this server did is there, not a `knoten sync` beside it.
 - The other fields are those of `knoten sync status`, as the database is now. `notes_to_hide` counts the notes that are hidden here and that agents can perhaps still read on the other server.
 
@@ -1052,6 +1095,55 @@ GET /api/v1/connection
   "error": null,
   "message": "sync works, but some notes or files need the owner. `knoten sync` lists them",
   "last_success": "2026-12-26T05:40:32.962Z",
+  "syncing": false,
+  "waiting": [
+    {
+      "id": null,
+      "file": "8a1a2e2a9ab1c1ff3b0f1d5a3ed1d5f6cb0b7a4c0e7a4e6d3c1b9f8e7d6c5b4a",
+      "to_server": true,
+      "error": "over_limit",
+      "message": "the file is too large for the server",
+      "needs_owner": true
+    }
+  ],
+  "more_waiting": 0,
+  "need_owner": 1,
+  "connection": {
+    "address": "https://notes.example.org",
+    "name": "laptop",
+    "device_id": "6LGSPR3Z2APHEJRNAHUY5SLJ4E"
+  },
+  "has_synced": true,
+  "notes_to_send": 1,
+  "notes_to_hide": 0,
+  "notes_to_receive": 0,
+  "files_to_receive": 0,
+  "problems": [],
+  "more_problems": 0
+}
+```
+
+### `POST /api/v1/connection/sync`
+
+Needs: **owner**
+
+Asks for a sync now, and does not wait for it. The answer is the one of [the call above](#get-apiv1connection), with `syncing`: ask that call again until it is false.
+
+- If a sync runs already, one more follows it, however often this is called.
+- Without a connection it does nothing, and `state` is `not_connected`. It also does nothing if `state` is `bad_connection` or `stopped`.
+- After an error, or if the other server had no room for a note, knoten waits before it asks that server again. **This pause stays**, and `syncing` is then false: the server may have asked for it, or needs the time. If too many unfinished notes wait on the server (`waiting_full`), the sync itself has worked: `state` is `waits` or `needs_owner`, and `error` is `null`. Only if the server could not be reached, this call tries at once.
+
+```http
+POST /api/v1/connection/sync
+```
+
+```json
+{
+  "state": "needs_owner",
+  "error": null,
+  "message": "sync works, but some notes or files need the owner. `knoten sync` lists them",
+  "last_success": "2026-12-26T05:40:32.962Z",
+  "syncing": true,
   "waiting": [
     {
       "id": null,

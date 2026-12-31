@@ -37,7 +37,7 @@ export function useNoteSearch({ input, kind, tag, offset, limit }: NoteSearch) {
         try {
           const page = await (typed.query
             ? api.search(typed.query, choice, abort.signal)
-            : api.list(choice, abort.signal));
+            : api.list(choice, { signal: abort.signal }));
           setFound({ ...page, query: typed.query, input });
           setError(null);
         } catch (failure) {

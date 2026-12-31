@@ -140,21 +140,23 @@ func requireExample(t *testing.T, name, section string, key store.Key) {
 	}
 }
 
-func exampleSyncState(context.Context) (exchange.SyncState, error) {
+func exampleSyncState(isSyncing bool) exchange.SyncState {
 	state := exchange.NewSyncState("needs_owner", "sync works, but some notes or files need the owner. `knoten sync` lists them")
-	state.LastSuccess = new(exchange.Moment(time.Now()))
+	state.LastSuccess, state.Syncing = new(exchange.Moment(time.Now())), isSyncing
 	state.Waiting = append(state.Waiting, exchange.SyncWaiting{File: new("8a1a2e2a9ab1c1ff3b0f1d5a3ed1d5f6cb0b7a4c0e7a4e6d3c1b9f8e7d6c5b4a"), ToServer: true,
 		Error: new(exchange.KindOverLimit), Message: "the file is too large for the server", NeedsOwner: true})
 	state.NeedOwner, state.HasSynced, state.NotesToSend = 1, true, 1
 	state.Connection = &exchange.Connection{Address: "https://notes.example.org", Name: "laptop", DeviceID: "6LGSPR3Z2APHEJRNAHUY5SLJ4E"}
-	return state, nil
+	return state
 }
 
 func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer) {
 	t.Helper()
+	isSyncing := false
 	r := newServerWith(t, key, func(s *settings) {
 		s.options.Database = "/srv/knoten/knoten.db"
-		s.options.SyncState = exampleSyncState
+		s.options.SyncNow = func() { isSyncing = true }
+		s.options.SyncState = func(context.Context) (exchange.SyncState, error) { return exampleSyncState(isSyncing), nil }
 	})
 	create := func(viewer notes.Viewer, content notes.Content, isHidden bool) notes.Note {
 		t.Helper()
@@ -179,6 +181,9 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		t.Fatal(err)
 	}
 	if _, err := r.Notes.Capture(t.Context(), notes.Owner(), "Look at the oak", "Look at the oak"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Notes.Consult(t.Context(), notes.Owner(), tree.ID); err != nil {
 		t.Fatal(err)
 	}
 	r.token("helper", notes.WriteAccess)
