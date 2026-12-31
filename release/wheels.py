@@ -1,8 +1,8 @@
-"""Build the Go version of knoten for each platform, and pack each program as a wheel in dist-go/.
+"""Build knoten for each platform, and pack each program as a wheel in dist-go/.
 
 A wheel holds the program as a script, so that `uvx knoten` and `pip install knoten` need neither
 Go nor a Python library. A small source package comes with them. It builds nothing, and only says on
-which computers there is a wheel: without it, pip and uv install the old Python version on others.
+which computers there is a wheel: without it, pip and uv install the old version 0.10.0 on others.
 
 Building needs Go, Git and the web pages. `make go-wheels` builds the pages first: this script takes
 those that are there, also old ones. It uploads nothing.
@@ -83,7 +83,7 @@ build-backend = "no_wheel"
 backend-path = ["."]
 """
 
-# The last version written in Python is 0.10.0. Longer lines would be broken by uv.
+# Longer lines would be broken by uv.
 SOURCE_BACKEND = '''\
 raise SystemExit("""
 knoten {version} cannot be installed here. There is no package for this
@@ -97,11 +97,7 @@ For a new version, those for macOS can come later than the others. On a
 Mac, try again in a few hours.
 
 On other systems, build knoten from its source:
-    https://github.com/vcoeur/knoten/blob/main/next/install.md#from-source
-
-To stay with the older knoten, which is written in Python and is another
-program with other files, ask for that one:
-    pip install "knoten<=0.10.0"
+    https://knoten.vcoeur.com/install/#from-source
 """)
 '''
 
@@ -117,7 +113,7 @@ def run(*command: str, **environment: str) -> str:
 
 
 def version_from_git() -> str:
-    """Return the version of the tag, or one for development like that of the Python version."""
+    """Return the version of the tag, or one for development if something changed after it."""
     described = run("git", "describe", "--tags", "--long", "--dirty", "--match", "v[0-9]*")
     found = re.fullmatch(
         r"v(\d+)\.(\d+)\.(\d+)((?:a|b|rc)\d+)?-(\d+)-(g[0-9a-f]+)(-dirty)?", described

@@ -1,4 +1,4 @@
-# The server of knoten, Go version
+# The server of knoten
 
 `knoten serve` offers your notes over HTTP: to you in a browser, and to agents with a token. The web pages have the list of notes with the search, each note with its history and its graph, the inbox, the trash and the settings. [The HTTP API](api.md) describes every call.
 
@@ -91,29 +91,29 @@ The server has no HTTPS of its own. Put a reverse proxy in front of it, on the s
 1. Set a password: `knoten password set`. It needs at least 12 characters. Use a long one from a password manager.
 2. Start the server with the address that browsers use:
 
-   ```bash
-   knoten serve --public-url https://notes.example.org --trusted-proxy 127.0.0.1
-   ```
+    ```bash
+    knoten serve --public-url https://notes.example.org --trusted-proxy 127.0.0.1
+    ```
 
 3. Let the proxy pass requests on. For Caddy:
 
-   ```
-   {
-       log {
-           format filter {
-               wrap json
-               fields {
-                   request>uri delete
-               }
-           }
-       }
-   }
+    ```
+    {
+        log {
+            format filter {
+                wrap json
+                fields {
+                    request>uri delete
+                }
+            }
+        }
+    }
 
-   notes.example.org {
-       header Strict-Transport-Security "max-age=31536000"
-       reverse_proxy 127.0.0.1:7979
-   }
-   ```
+    notes.example.org {
+        header Strict-Transport-Security "max-age=31536000"
+        reverse_proxy 127.0.0.1:7979
+    }
+    ```
 
 The proxy must keep the header `Host`, and add the address of the visitor to `X-Forwarded-For`. Caddy does both by itself. With nginx, put this in the `server` block with your certificate:
 
@@ -236,4 +236,4 @@ The login link is on standard output. If a service manager keeps that, it keeps 
 - **The login link of `knoten open`, while the browser starts.** The link is an argument of the browser, and other programs on the computer can read the arguments of a program, on Linux and macOS also those of other users. A program that uses the link before your browser does is logged in as you for 7 days. Your window then says that the link does not work: if you see that for no reason, end every login in the settings, or with `knoten password set`. Once your browser has used the link, it is useless, also where it stays visible: in the list of processes, and in the history of the browser.
 - **Other servers on `127.0.0.1`.** Browsers send cookies to every port of a computer. Another program that listens there, and that you open in the browser, receives the cookie of a local knoten. Do not log in on a computer whose users you do not trust.
 - **What an agent does with what it reads.** Hide what it must not see, and give it an end date.
-- **Traces of hidden notes**, as [the README](README.md#what-agents-can-see) describes.
+- **Traces of hidden notes**, as [How knoten works](internals.md#what-agents-can-see) describes.

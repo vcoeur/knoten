@@ -1,54 +1,67 @@
 ---
-title: knoten — CLI zettelkasten
-description: Standalone CLI zettelkasten with a local Markdown vault and SQLite FTS5 index. Offline-first, optional pluggable remote backend, built for Claude Code skills and day-to-day research.
+title: knoten — linked notes in one encrypted database
+description: knoten keeps your notes in one encrypted file on your computer and links them to each other. Browser pages, a command line, and sync through a server of your own.
 ---
 
 # knoten
 
 <p class="tagline">Notes, knotted together.</p>
 
-`knoten` is a CLI zettelkasten for people who already live in a terminal and a text editor, and who want their notes to behave like code: plain Markdown on disk, fast full-text search, wiki-links, and a clean scriptable interface for Claude Code and shell tooling.
+knoten keeps your notes in one encrypted file on your computer, and links them to each other. You write them in Markdown, in a browser window or in a terminal. It is free and open source, under the MIT license.
 
-## What it is
+## Who it is for
 
-- A **local Markdown vault** — one `.md` file per note, editable in any editor you already use, trackable in git.
-- A **SQLite FTS5 index** built from the vault, so search across thousands of notes returns in milliseconds.
-- A **CLI** — every operation is a `knoten <verb>` command, every command returns JSON when asked, every command is safe to call from a script or an agent.
-- An **optional remote backend** for multi-device sync. Never required — local mode is fully featured on its own.
+- **You write many notes that belong together**, and want to find them again by their words and by their links.
+- **You want to keep them yourself**, on your own computer, without an account.
+- **You are not afraid of a terminal.** You need one to install knoten and to start it. After that, the browser window is enough.
+- **You use AI agents**, and want them to read or write some notes, but not all of them.
 
-## What it does
-
-- **Offline-first.** The Markdown vault is the source of truth; SQLite is a derived index that catches up to external edits on every invocation. Edit `.md` files in Neovim, VS Code, or Obsidian and the next `knoten` call picks up the changes via an mtime-gated stat walk.
-- **Ranked full-text search.** Title > filename > body, with snippets, tag/family/kind filters, and an opt-in `--fuzzy` mode for typo-tolerant and substring queries (trigram FTS + rapidfuzz on titles). Scope a single column with `--in`, surface embedding-free related notes with `knoten similar`, and a zero-hit ranked search tells you whether `--fuzzy` would have matched.
-- **Wiki-link graph.** `knoten graph <note> --depth 2 --direction both` returns the BFS neighbourhood of any note — nodes with distances, plus edges — for broadened search without guessing exact titles.
-- **Soft delete and rename cascade.** `knoten delete` moves files to `<vault>/.trash/` (reversible via `knoten restore`). `knoten rename` rewrites `[[old]]` wiki-links in every referencing note and rolls back on partial failure.
-- **Pluggable remote backend (optional).** Point `KNOTEN_API_URL` at a compatible HTTP backend and the vault becomes a multi-device mirror. Reads stay local; writes hit the remote first, then refresh the local copy. No public backend is bundled — local mode is fully featured without one.
-
-## Who it's for
-
-- A solo researcher or developer who wants **wiki-linked Markdown without a heavyweight app** — no Electron, no browser, no daemon.
-- Anyone building **agent skills** that need a queryable knowledge base — every command takes `--json` (except `init`, `config edit`, and `mcp serve`), the envelopes are stable, `knoten schema --json` dumps the whole contract, the output is token-budget-aware (`--fields minimal|meta`, `--max-body-chars`, multi-target `read`, `--batch` create/edit), and a generic skill ships with the CLI (`knoten skill install`, see [Commands](commands.md#agent-integration)).
-- Users who **already version their notes in git** and want the index to catch up to whatever they edit outside the CLI.
-
-## Install
+## What it looks like
 
 ```bash
-pipx install knoten
-# or: uv tool install knoten
+knoten init     # Once: makes the database and its key
+knoten open     # Shows the notes in a browser window
 ```
 
-That is enough to start. The vault, the SQLite index, and a commented `.env` are all created lazily on the first command — no `init` step required.
+In the window you write a note, link it to another one with `[[Water]]`, and give it a tag with `#garden`. Each note shows which notes lead to it. There is a search, a history of every note, a map of the notes that are linked to a note, and a trash. Notes can hold files, diagrams and drawings.
 
-## Learn more, in order
+The same in a terminal:
 
-The pages are written to be read top-to-bottom the first time:
+```console
+$ knoten create "Oak" --body "A tree that needs [[Water]]. #garden"
+Created "Oak"
+  id        01a2ca02-0447-7f14-97dd-ee282cd4c5d2
+  revision  QOIHH7XODB4BADN23GCI63AHZU
+$ knoten search gard
+01a2ca02-0447-7f14-97dd-ee282cd4c5d2  2026-12-31 03:50  note        Oak
+    A tree that needs [[Water]]. #garden
+```
 
-1. **[Quick start](quick-start.md)** — install the CLI, install the bundled skill with `knoten skill install`, and run your first session: create a note, search it, follow a wiki-link, rename with cascade — all through natural-language requests to `/knoten`.
-2. **[Vault structure](vault-structure.md)** — how I organise my own vault. Note families with prefixes (`@` person, `$` organization, `%` entity, `&` topic, `!` permanent, `-` fleeting, `YYYY-MM-DD` day/journal, `Key=` reference, `Key.` literature), filename conventions, wiki-links, entity stubs, the journal-vs-permanent distinction, and how [`quelle`](https://quelle.vcoeur.com) feeds literature notes from DOIs and arXiv IDs.
-3. **Reference** — the long form: [Install](install.md) (cross-OS paths, remote mode, upgrade notes) and [Commands](commands.md) (every verb, every flag, every envelope).
+- **Several devices:** each one has all notes, also without a network. They exchange them through [a server of your own](guide.md#a-server-of-your-own), which is the same program.
+- **Agents** use the same commands, with JSON as the answer. A note that you hide does not exist for them. On your own computer, an agent could still get around this: [the guide](guide.md#agents) says how to prevent it.
+- **Markdown files** can be imported, and all notes can be written as Markdown files at any time.
 
-## Links
+## What it does not do
 
-- [Source on GitHub](https://github.com/vcoeur/knoten)
-- [`knoten` on PyPI](https://pypi.org/project/knoten/)
-- [Author](https://vcoeur.com)
+- **There is no hosted service.** Without a server of your own, the notes are on one computer.
+- **One database has one owner.** You cannot share notes with other people or write together.
+- **It is not end-to-end encrypted.** Your own server can read your notes, so it must be a computer that you trust.
+- **A lost key cannot be replaced.** Nobody can read the notes without it, and there is no password that helps.
+- **The notes are not files.** You cannot edit them with a program that opens a folder of Markdown files.
+- **There is no app for phones, and no installer with a menu entry.** A phone can use the pages of a server, but they were only tested in Chrome on a computer.
+- **The programs for macOS and Windows are not signed**, so these systems can warn about them. knoten was used and tested mostly on Linux.
+
+## Where to begin
+
+1. **[Installing knoten](install.md)**: on your computer, and on a server if you want one.
+2. **[The guide](guide.md)**: from the first note to a second device, in the order in which you need it.
+
+To look something up:
+
+- [Commands](commands.md): every command, its flags, its JSON and its errors
+- [Notes as Markdown files](markdown.md): the export and the import
+- [The server](server.md): passwords, agents, HTTPS, backups, and what is not protected
+- [The HTTP API](api.md): every call of the server
+- [How knoten works](internals.md): for developers and careful users
+
+The source is [on GitHub](https://github.com/vcoeur/knoten), and problems can be reported [there](https://github.com/vcoeur/knoten/issues). It is a personal project of [Alice Voland](https://vcoeur.com), without formal support.

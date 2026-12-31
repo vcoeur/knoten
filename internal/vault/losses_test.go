@@ -18,8 +18,6 @@ import (
 
 // Each test here is a way in which an import or an export could lose or change something without a word.
 
-const pythonHead = "---\nkind: permanent\nfamily: permanent\ntitle: T\ncreated: \"2026-01-01T00:00:00Z\"\nupdated: \"2026-01-01T00:00:00Z\"\n---\n\n"
-
 // importTwice also runs an import before that changes nothing and has to say the same, and one after it that has nothing to do.
 func importTwice(t *testing.T, notebook *notes.Notebook, folder string, options ImportOptions) ImportReport {
 	t.Helper()
@@ -140,27 +138,6 @@ func TestLinksBetweenNotesWithOneName(t *testing.T) {
 	}
 }
 
-func TestAPythonTitleWithASlash(t *testing.T) {
-	notebook, folder := newNotebook(t), t.TempDir()
-	head := func(title string) string { return strings.Replace(pythonHead, "title: T", "title: "+title, 1) }
-	writeFiles(t, folder, map[string]string{
-		"note/! HTTP/2.md": head("HTTP/2") + "text\n",
-		".trash/note/! TCP/IP/4.01a2af23-c32c-7cf9-ba30-a47149ff8998.md": head("TCP/IP/4") + "text\n",
-		"note/! Moved.md": head("a/b") + "text\n",
-	})
-	report := importTwice(t, notebook, folder, ImportOptions{})
-	if noteTitled(t, notebook, "! HTTP/2").Body != "text\n" || hasFinding(report.Changes, "note/! HTTP/2.md", FindingTitle) {
-		t.Errorf("%+v", report.Changes)
-	}
-	trash, err := notebook.Trash(t.Context(), notes.Owner(), notes.Page{Limit: 5})
-	if must(t, trash, err).Notes[0].Title != "! TCP/IP/4" {
-		t.Errorf("%+v", trash)
-	}
-	if noteTitled(t, notebook, "! Moved").Properties != properties(t, `{"title":"a/b"}`) || !hasFinding(report.Changes, "note/! Moved.md", FindingTitle) {
-		t.Errorf("%+v", report.Changes)
-	}
-}
-
 func TestAnExportDoesNotShowTheNameThatAHiddenNoteGave(t *testing.T) {
 	notebook, folder := newNotebook(t), t.TempDir()
 	hash := attach(t, notebook, "secret plan.pdf", "content")
@@ -224,11 +201,10 @@ func TestFilesWhoseNamesDifferOnlyInHowAccentsAreStored(t *testing.T) {
 		composed + ".pdf": "unused", decomposed + ".pdf": "unused too", ".attachments/" + composed + ".jpg": "five", ".attachments/" + decomposed + ".jpg": "six",
 		"One.md": "![[" + composed + ".png]]", "Two.md": "![[" + decomposed + ".png]]", "Address.md": "![x](" + decomposed + ".png)",
 		"Three.md": "![[" + composed + ".gif]]", "Four.md": "![[" + decomposed + ".gif]]", "Mixed.md": "![[\u00e9te\u0301.png]]",
-		"files/2026-01-01+ Five.md": strings.Replace(pythonHead, "title: T", "title: T\nattachment: "+composed+".jpg", 1),
-		"files/2026-01-01+ Six.md":  strings.Replace(pythonHead, "title: T", "title: T\nattachment: "+decomposed+".jpg", 1),
+		"Five.md": "![x](.attachments/" + composed + ".jpg)", "Six.md": "![x](.attachments/" + decomposed + ".jpg)",
 	})
 	report := importTwice(t, notebook, folder, ImportOptions{})
-	for title, content := range map[string]string{"One": "one", "Two": "two", "Address": "two", "Three": "three", "Four": "four", "2026-01-01+ Five": "five", "2026-01-01+ Six": "six"} {
+	for title, content := range map[string]string{"One": "one", "Two": "two", "Address": "two", "Three": "three", "Four": "four", "Five": "five", "Six": "six"} {
 		if note := noteTitled(t, notebook, title); !strings.Contains(note.Body+note.Properties.String(), hashOfText(content)) {
 			t.Errorf("%s has %q %s, want %q", title, note.Body, note.Properties, content)
 		}
@@ -376,12 +352,11 @@ func TestAnImportedTitleThatTakesOverALinkIsReported(t *testing.T) {
 	}
 }
 
-func TestValuesThatPythonDidNotWriteAreKept(t *testing.T) {
+func TestValuesOfAnotherSortAreKept(t *testing.T) {
 	notebook, folder := newNotebook(t), t.TempDir()
-	head := "---\nkind: permanent\nfamily: permanent\ntitle: [a]\ncreated: {b: 1}\nupdated: \"2026-01-01T00:00:00Z\"\n---\n\n"
-	writeFiles(t, folder, map[string]string{"note/! Odd.md": head})
+	writeFiles(t, folder, map[string]string{"Odd.md": "---\nid: [1]\nkind: Two words\ntitle: [a]\ncreated: {b: 1}\n---\n"})
 	report := importTwice(t, notebook, folder, ImportOptions{})
-	if note := noteTitled(t, notebook, "! Odd"); note.Properties != properties(t, `{"title":["a"],"created":{"b":1}}`) || !hasFinding(report.Changes, "note/! Odd.md", FindingDate) {
+	if note := noteTitled(t, notebook, "Odd"); note.Kind != "note" || note.Properties != properties(t, `{"id":[1],"kind":"Two words","title":["a"],"created":{"b":1}}`) || !hasFinding(report.Changes, "Odd.md", FindingDate) {
 		t.Errorf("%s, %+v", note.Properties, report.Changes)
 	}
 }

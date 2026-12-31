@@ -259,6 +259,8 @@ export const fr: Texts = {
     restore: "Restaurer",
     purge: "Supprimer définitivement",
     purgeQuestion: (title) => `« ${named(title)} » et tout son historique seront perdus.`,
+    purgeHidden:
+      "Si cette note a été cachée après la dernière synchronisation, les agents peuvent peut-être encore la lire sur le serveur.",
     restored: (title) => `« ${named(title)} » est restaurée.`,
     purged: (title) => `« ${named(title)} » est supprimée définitivement.`,
     changed: "La note a changé entre-temps. Elle n’est pas supprimée.",

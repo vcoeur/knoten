@@ -1,4 +1,4 @@
-# The Go version of knoten as a server. compose.yaml shows how to run it, and next/install.md how to start.
+# knoten as a server. compose.yaml shows how to run it, and docs/install.md how to start.
 # Both build stages run on the computer that builds, also for another processor, so nothing is emulated.
 
 FROM --platform=$BUILDPLATFORM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS pages

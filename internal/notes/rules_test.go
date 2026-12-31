@@ -187,7 +187,7 @@ func TestExcerpt(t *testing.T) {
 	}
 }
 
-// This text is part of the hash of a revision, so it must stay the same with every version of Go. next/README.md
+// This text is part of the hash of a revision, so it must stay the same with every version of Go. docs/internals.md
 // describes it.
 func TestTextOfPropertiesNeverChanges(t *testing.T) {
 	const written = "{\"\U0001f600\":1, \"\uffff\":2, \"é\":3, \"Z\":1.50, \"a\\u2028\\n\":[], " +

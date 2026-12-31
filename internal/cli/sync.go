@@ -350,11 +350,17 @@ func describeSyncStatus(status sync.Status) string {
 }
 
 func (p *program) disconnectCommand() *cobra.Command {
-	return forOwner(p.notesCommand("disconnect", "Forget the server of this database. Every note stays here",
-		func(_ context.Context, v *vault, _ []string) (result, error) {
+	var isConfirmed bool
+	command := forOwner(p.notesCommand("disconnect", "Forget the server of this database. Every note stays here",
+		func(ctx context.Context, v *vault, _ []string) (result, error) {
 			device, err := v.device()
 			if err != nil {
 				return result{}, err
+			}
+			if question := disconnectQuestion(device.Status(ctx)); question != "" {
+				if err := p.confirm(ctx, isConfirmed, question); err != nil {
+					return result{}, err
+				}
 			}
 			removed, err := device.Disconnect()
 			if errors.Is(err, sync.ErrRoundRunning) { // Waiting would not help: a first sync can take hours, perhaps with the wrong server.
@@ -377,6 +383,23 @@ func (p *program) disconnectCommand() *cobra.Command {
 				"The server still knows the device %q: remove it there, with `knoten device remove %s` or in the settings of the web pages\n",
 				removed.Address, removed.Name, removed.DeviceID)}, nil
 		}))
+	addConfirmation(&isConfirmed, command)
+	return command
+}
+
+// disconnectQuestion warns of notes that nothing would hide on the server any more. It is empty if there are none, or if the connection
+// is missing or damaged, so that such a connection can always be removed.
+func disconnectQuestion(status sync.Status, err error) string {
+	const advice = "If this is the right server, `knoten sync` first hides them there. Disconnect all the same?"
+	switch {
+	case errors.Is(err, sync.ErrBadConnection):
+		return ""
+	case err != nil:
+		return "It is not known whether agents can still read notes on the server that are hidden here. " + advice
+	case status.Connection == nil || status.NotesToHide == 0:
+		return ""
+	}
+	return fmt.Sprintf("Notes that are hidden here, and that agents can perhaps still read on the server: %d. %s", status.NotesToHide, advice)
 }
 
 func withKind(err error, kind, advice string) error {

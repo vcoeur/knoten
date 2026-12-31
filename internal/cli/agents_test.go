@@ -154,24 +154,24 @@ func TestSkillAndGuideMatchTheCommands(t *testing.T) {
 		}
 	}
 	collectFlags(schema.get("flags"))
-	guide := h.readFile("../../next/commands.md")
+	guide := h.readFile("../../docs/commands.md")
 	for _, item := range schema.get("commands").([]any) {
 		command := item.(map[string]any)
 		name := command["name"].(string)
 		names[name] = true
 		collectFlags(command["flags"])
 		if !strings.Contains(guide, "`knoten "+name) {
-			t.Errorf("next/commands.md does not describe %s", name)
+			t.Errorf("docs/commands.md does not describe %s", name)
 		}
 	}
 	for _, item := range schema.get("errors").([]any) {
 		if kind := item.(map[string]any)["kind"].(string); !strings.Contains(guide, "`"+kind+"`") {
-			t.Errorf("next/commands.md does not describe the error %s", kind)
+			t.Errorf("docs/commands.md does not describe the error %s", kind)
 		}
 	}
 	for name := range schema.get("error_fields").(map[string]any) {
 		if name != "id" && !strings.Contains(guide, "`"+name+"`") {
-			t.Errorf("next/commands.md does not describe the field %s of errors", name)
+			t.Errorf("docs/commands.md does not describe the field %s of errors", name)
 		}
 	}
 	shorts := []any{}
@@ -185,7 +185,7 @@ func TestSkillAndGuideMatchTheCommands(t *testing.T) {
 	if !slices.Contains(shorts, any("-o")) {
 		t.Errorf("the schema gives download the short flags %v", shorts)
 	}
-	for source, text := range map[string]string{"the skill": skillText, "next/commands.md": guide} {
+	for source, text := range map[string]string{"the skill": skillText, "docs/commands.md": guide} {
 		for _, flag := range regexp.MustCompile(`--[a-z][a-z-]*`).FindAllString(text, -1) {
 			if !flags[flag] {
 				t.Errorf("%s names the flag %s, which does not exist", source, flag)

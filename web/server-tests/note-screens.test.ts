@@ -97,6 +97,21 @@ it("does not remove a note for good that has changed since the list was shown, a
   expect(here.read(shopping).body).toBe("old");
 });
 
+it("warns before it removes a hidden note for good, and only then", async () => {
+  const { page, knoten } = here;
+  knoten.run(["create", "Seen willow"]);
+  knoten.run(["create", "Secret willow", "--hidden"]);
+  const warning = "agents may still be able to read it on the server";
+  for (const title of ["Seen willow", "Secret willow"]) knoten.run(["delete", title]);
+  await logIn(page, "/trash");
+  await entry("Seen willow").getByRole("button", { name: "Remove for good" }).click();
+  await page.getByText("“Seen willow” and its whole history are lost.").waitFor();
+  expect(await page.getByText(warning).count()).toBe(0);
+  await entry("Secret willow").getByRole("button", { name: "Remove for good" }).click();
+  await entry("Secret willow").getByText(warning).waitFor();
+  expect(await page.getByText(warning).count()).toBe(1);
+});
+
 it("does not remove a note for good when Enter is pressed twice", async () => {
   const { page, knoten } = here;
   here.create("Cedar", "x");

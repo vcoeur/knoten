@@ -1,5 +1,5 @@
 // Package vault writes notes as a folder of Markdown files, keeps such a folder up to date, and imports a folder of Markdown
-// files. It is a library for the command line, and next/markdown.md describes what users see of it.
+// files. It is a library for the command line, and docs/markdown.md describes what users see of it.
 //
 // It adds no rule about notes: it reads and changes them through internal/notes. Three rules are its own:
 // a file that knoten did not write is never changed or deleted, a folder that is imported is never changed, and what cannot
@@ -29,7 +29,7 @@ var errRestless = errors.New("the notes change too fast to be listed: try again"
 
 // IsUserError tells whether an error of this package comes from what the user asked, and not from the system.
 func IsUserError(err error) bool {
-	for _, mistake := range []error{ErrNotExport, ErrNotFolder, ErrInUse, ErrBadList, ErrChangedMeanwhile, ErrOtherIndex, notes.ErrForbidden, notes.ErrNoViewer} {
+	for _, mistake := range []error{ErrNotExport, ErrNotFolder, ErrInUse, ErrBadList, ErrChangedMeanwhile, notes.ErrForbidden, notes.ErrNoViewer} {
 		if errors.Is(err, mistake) {
 			return true
 		}

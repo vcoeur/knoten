@@ -151,9 +151,6 @@ func pathOf(file, target string) (name, rest string) {
 	if addressScheme.MatchString(target) {
 		return "", ""
 	}
-	if key, isServer := strings.CutPrefix(target, "/api/attachments/"); isServer { // From the web version of the Python vault.
-		return path.Join(pythonAttachmentsFolder, key), ""
-	}
 	if position := strings.IndexAny(target, "#?"); position >= 0 {
 		target, rest = target[:position], target[position:]
 	}

@@ -1,6 +1,6 @@
-# An example for a server of your own, behind a reverse proxy with HTTPS. Change the address in `command` first.
+# An example for a server of your own, behind a reverse proxy with HTTPS. Change the address in `command` first. The page
+# https://knoten.vcoeur.com/install/#as-a-container explains it.
 #
-#   docker compose build
 #   docker compose run --rm knoten init            # Makes the database and its key
 #   docker compose run --rm knoten password set    # At least 12 characters
 #   docker compose up --detach
@@ -10,8 +10,7 @@
 
 services:
   knoten:
-    build: .
-    image: knoten:local
+    image: ghcr.io/vcoeur/knoten:1.0.0
     command: [serve, --listen, "0.0.0.0:7979", --public-url, "https://notes.example.org", --trusted-proxy, 172.30.79.0/24]
     volumes:
       - data:/data

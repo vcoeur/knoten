@@ -177,7 +177,7 @@ func (p *program) commands() *cobra.Command {
 	add(groupAgents, "Agents", p.skillCommand())
 	add(groupServer, "Server", p.serveCommand(), p.openCommand(), p.passwordCommand(), p.tokenCommand(), p.deviceCommand())
 	add(groupSync, "Sync with your server", p.connectCommand(), p.syncCommand(), p.disconnectCommand())
-	root.AddCommand(leftOutCommands()...)
+	root.AddCommand(refusedShowCommand())
 	return root
 }
 
@@ -315,29 +315,9 @@ func (p *program) groupCommand(name, short string, children ...*cobra.Command) *
 	return group
 }
 
-// leftOut says what to do instead of the commands of the Python version that this one does not have.
-var leftOut = map[string]string{
-	"verify":    "use `knoten check`",
-	"reindex":   "use `knoten repair`",
-	"reset":     "there is no copy to reset: the database is the only place of your notes",
-	"path":      "notes are not files any more: use `knoten read`",
-	"config":    "there is no settings file: `knoten help` lists the environment variables",
-	"mcp":       "it is not in this version",
-	"similar":   "it is not in this version",
-	"citekeys":  "it is not in this version",
-	"reference": "it is not in this version",
-}
-
-func leftOutCommands() []*cobra.Command {
-	// Someone who types it to read a hidden note must not make the note visible to agents.
-	commands := []*cobra.Command{refusedCommand("show",
-		usageError("there is no command \"show\". Use `knoten read` to read a note, and `knoten unhide` to let agents see it"))}
-	for name, reason := range leftOut {
-		commands = append(commands, refusedCommand(name, failed(kindUnavailable, "`knoten %s` does not exist here: %s", name, reason)))
-	}
-	return commands
-}
-
-func refusedCommand(name string, refusal error) *cobra.Command {
-	return &cobra.Command{Use: name, Hidden: true, DisableFlagParsing: true, RunE: func(*cobra.Command, []string) error { return refusal }}
+// refusedShowCommand is there because someone who types show to read a hidden note must not make the note visible to agents.
+func refusedShowCommand() *cobra.Command {
+	return &cobra.Command{Use: "show", Hidden: true, DisableFlagParsing: true, RunE: func(*cobra.Command, []string) error {
+		return usageError("there is no command \"show\". Use `knoten read` to read a note, and `knoten unhide` to let agents see it")
+	}}
 }

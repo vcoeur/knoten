@@ -1,8 +1,8 @@
-# Guide to knoten, Go version
+# Guide to knoten
 
 knoten keeps your notes in one encrypted file on your computer, and links them to each other. You write and read them in a browser window or in a terminal, and programs such as AI agents can use the notes that you let them see. If you want, a server of your own keeps the notes of all your devices the same.
 
-This guide goes through it in the order in which you need it. [Installing knoten](install.md) comes first. This version is not published yet, so you build it yourself.
+This guide goes through it in the order in which you need it. [Installing knoten](install.md) comes first.
 
 - [The first start](#the-first-start)
 - [Writing, linking and finding notes](#writing-linking-and-finding-notes)
@@ -137,10 +137,10 @@ Each device has its own key. So if you [sync](#two-or-more-devices) and lose the
 2. In the folder of the database, move `knoten.db` to another folder, and with it every file whose name starts with `knoten.db-` or `knoten.db.replaced-`. Leave `knoten.db.connection` where it is: it has the pairing with the server.
 3. Make a new database with a new key, and get the notes:
 
-   ```bash
-   knoten init
-   knoten sync
-   ```
+    ```bash
+    knoten init
+    knoten sync
+    ```
 
 ## A server of your own
 
@@ -205,7 +205,7 @@ There, read both, put what you want to keep into the first note, and delete the 
 
 ### Stopping, and a lost device
 
-`knoten disconnect` on a device ends the sync there. Every note stays on both sides. Then remove the device on the server:
+`knoten disconnect` on a device ends the sync there. Every note stays on both sides. It asks first if agents can perhaps still read notes on the server that are hidden here. Then remove the device on the server:
 
 ```bash
 knoten device list

@@ -1,6 +1,6 @@
 site_name: knoten
 site_url: https://knoten.vcoeur.com/
-site_description: Standalone CLI zettelkasten with a local markdown vault and SQLite FTS5 index.
+site_description: Linked notes in one encrypted database, with browser pages, a command line, and sync through a server of your own.
 site_author: Alice Voland
 copyright: 'Developed by Alice Voland &middot; <a href="https://vcoeur.com">vcoeur.com</a> &middot; <a href="/legal/">Legal</a>'
 
@@ -74,9 +74,12 @@ markdown_extensions:
 
 nav:
   - Overview: index.md
-  - Quick start: quick-start.md
-  - Vault structure: vault-structure.md
+  - Installing knoten: install.md
+  - Guide: guide.md
   - Reference:
-      - Install: install.md
       - Commands: commands.md
+      - Notes as Markdown files: markdown.md
+      - The server: server.md
+      - The HTTP API: api.md
+      - How knoten works: internals.md
   - Legal: legal.md

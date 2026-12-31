@@ -18,7 +18,12 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/vcoeur/knoten/internal/notes"
-	"github.com/vcoeur/knoten/internal/store"
+)
+
+// The two folders with a dot at the start of their name that are read. Other programs keep deleted notes and attachments there.
+const (
+	trashFolder          = ".trash"
+	dotAttachmentsFolder = ".attachments"
 )
 
 // importer reads a folder and plans what to do with each file. No body stays in memory: a file is read again when it is needed,
@@ -40,11 +45,6 @@ type importer struct {
 	exported       map[string]listedFile // From the list of an export, by path.
 	// exportedByHash has the files in the attachments folder of an export, by the hash in their name.
 	exportedByHash map[string]string
-	// index has the notes of the Python index by path, and indexedAttachments its attachments by the name of their file.
-	index              map[string]store.PythonNote
-	indexedAttachments map[string]store.PythonAttachment
-	isInFolder         map[string]bool // The paths in the index whose note has a file, there or elsewhere.
-	isLeftOut          map[string]bool // The paths of the files that SkipTrash leaves out.
 	// privateTexts has the hashes of the texts that agents must not read, and where each one is in the folder.
 	privateTexts map[string]string
 
@@ -67,51 +67,32 @@ const (
 	planDifferent
 )
 
-// origin is what a file is. Only its own content tells, not its place.
-type origin int
-
-const (
-	fromElsewhere  origin = iota
-	fromExport            // `knoten export` wrote it.
-	fromPythonFile        // The Python version wrote it.
-)
-
 type sourceFile struct {
-	path   string
-	origin origin
+	path string
+	// isFromExport means that `knoten export` wrote the file. Only its own content tells, not its place.
+	isFromExport bool
 	// problem is why the file cannot be read, or nil.
 	problem error
 	matter  frontMatter
-	// saysPlaceholder means that the text is that of a placeholder.
-	saysPlaceholder bool
 	// saysHidden means that a line of the properties says that the note is hidden, or any line if the properties cannot be read.
 	saysHidden bool
 	// seemsHidden means that a line anywhere in the file looks as if it says so. That only gives a warning.
 	seemsHidden bool
-	// hidingKind and hidingReason are the finding that tells why the note is hidden, or empty.
-	hidingKind, hidingReason string
-	// givenID is the id in the file or in its name, which can be any text, and textHashes are those of textHashes.
-	givenID    string
-	textHashes []string
-	// name is the title that the file name gives, or that the Python index knows.
-	name string
-	// oldName is the title in the index if someone renamed the file.
-	oldName   string
-	known     *store.PythonNote // From the Python index, or nil.
+	// isHiddenToBeSafe means that the note is hidden only because of saysHidden.
+	isHiddenToBeSafe bool
+	// name is the title that the file name gives.
+	name      string
 	hash      string
 	modified  time.Time
 	bodyStart int
 	// note has everything except the body.
 	note noteFile
-	// isExact means that knoten wrote the file, so nothing in the body may be replaced.
+	// isExact means that the note was read from the file of an export, so nothing in the body may be replaced.
 	isExact bool
-	// hasOwnID means that the id is in the file or in its name.
+	// hasOwnID means that the id is in the file.
 	hasOwnID bool
-	idSeed   string
-	// attachment is the path of the content of a file note of the Python version.
-	attachment string
-	links      []noteLink
-	replaced   []replacement
+	links    []noteLink
+	replaced []replacement
 
 	plan      plan
 	presentID string // Of the note that is there already, if it is not note.ID.
@@ -174,7 +155,7 @@ func (i *importer) scan() error {
 			case name == ownFolder:
 				i.readExportList()
 				return fs.SkipDir
-			case strings.HasPrefix(entry.Name(), ".") && name != "." && name != trashFolder && name != pythonAttachmentsFolder:
+			case strings.HasPrefix(entry.Name(), ".") && name != "." && name != trashFolder && name != dotAttachmentsFolder:
 				i.skip(name+"/", FindingSkipped, "folders with a dot at the start of their name are not read")
 				return fs.SkipDir
 			}
@@ -186,7 +167,7 @@ func (i *importer) scan() error {
 			return nil
 		}
 		extension := path.Ext(name)
-		if !isMarkdown(name) || strings.HasPrefix(name, pythonAttachmentsFolder+"/") || exportedAttachment.MatchString(name) {
+		if !isMarkdown(name) || strings.HasPrefix(name, dotAttachmentsFolder+"/") || exportedAttachment.MatchString(name) {
 			key := norm.NFC.String(name)
 			i.others[name] = true
 			i.othersComposed[key] = append(i.othersComposed[key], name)
@@ -202,14 +183,10 @@ func (i *importer) scan() error {
 		isInTrash := strings.HasPrefix(name, trashFolder+"/")
 		if isInTrash && i.options.SkipTrash {
 			i.report.Notes.TrashLeftOut++
-			i.isLeftOut[name] = true
 			return nil
 		}
 		file := &sourceFile{path: name, name: strings.TrimSuffix(path.Base(name), extension)}
 		file.note.inTrash = isInTrash
-		if match := trashName.FindStringSubmatch(file.name); isInTrash && match != nil {
-			file.name, file.note.ID, file.hasOwnID = match[1], match[2], true
-		}
 		i.files = append(i.files, file)
 		return nil
 	})
@@ -245,7 +222,6 @@ func (i *importer) readFiles() error {
 }
 
 func (i *importer) readFile(file *sourceFile) error {
-	file.givenID = file.note.ID
 	info, err := i.root.Stat(file.path)
 	if err != nil {
 		return err
@@ -262,13 +238,10 @@ func (i *importer) readFile(file *sourceFile) error {
 		return notes.ErrBadText
 	}
 	file.hash, file.modified = hashOfText(content), info.ModTime()
-	if i.report.PythonIndex {
-		file.textHashes = textHashes(content)
-	}
 	file.seemsHidden = looseHiddenLine.MatchString(content)
 	yamlText, body, hasMatter := splitFrontMatter(content)
 	if hasMatter {
-		if file.origin, file.matter, err = readFrontMatter(yamlText); err != nil {
+		if file.matter, err = readYAML(yamlText); err != nil {
 			i.change(file, FindingProperties, "the properties at the start cannot be read, so they stay in the text: "+err.Error())
 		}
 	} else if damagedHeader.MatchString(content) {
@@ -280,46 +253,14 @@ func (i *importer) readFile(file *sourceFile) error {
 		return nil
 	}
 	file.saysHidden = hiddenLine.MatchString(yamlText) || saysHidden(file.matter)
-	file.saysPlaceholder = strings.HasPrefix(withoutBlankLine(body), placeholderText)
-	if file.origin != fromElsewhere {
+	if file.isFromExport = isKnotenFile(file.matter); file.isFromExport {
 		body = withoutBlankLine(body)
 	}
 	file.bodyStart = len(content) - len(body)
-	given, _ := file.matter.find(idKey)
-	file.givenID = cmp.Or(file.givenID, given.text)
 	return nil
 }
 
-// readFrontMatter reads the properties at the start of a file, which also tell what the file is.
-func readFrontMatter(yamlText string) (origin, frontMatter, error) {
-	matter, err := readYAML(yamlText)
-	if err != nil {
-		repaired, repairErr := readPythonLines(yamlText)
-		if repairErr != nil {
-			return fromElsewhere, frontMatter{}, err
-		}
-		matter = repaired
-	}
-	switch isPython := isPythonFile(matter); {
-	// A note of either version can have properties of its own with the names that the other one uses, but not before these.
-	case isKnotenFile(matter) && (!isPython || matter.fields[0].key == formatKey):
-		return fromExport, matter, nil
-	case isPython:
-		return fromPythonFile, matter, nil
-	}
-	return fromElsewhere, matter, nil
-}
-
-func originOf(content string) origin {
-	yamlText, _, hasMatter := splitFrontMatter(content)
-	if !hasMatter {
-		return fromElsewhere
-	}
-	found, _, _ := readFrontMatter(yamlText)
-	return found
-}
-
-// readNotes makes a note of each file, with what the index knows about it.
+// readNotes makes a note of each file.
 func (i *importer) readNotes() error {
 	for _, file := range i.files {
 		if err := i.ctx.Err(); err != nil {
@@ -329,10 +270,12 @@ func (i *importer) readNotes() error {
 		if file.note.inTrash {
 			i.report.Notes.InTrash++
 		}
-		i.useIndexEntry(file)
 		file.plan = planAdd
 		if err := i.readNote(file); err != nil {
 			i.refuse(file, FindingUnreadable, err.Error())
+		}
+		if file.saysHidden && !file.note.Hidden {
+			file.note.Hidden, file.isHiddenToBeSafe = true, true
 		}
 		file.matter = frontMatter{}
 		i.addNames(file) // Also of a note that is refused, so that the links to it are reported.
@@ -345,19 +288,11 @@ func (i *importer) readNote(file *sourceFile) error {
 		return file.problem
 	}
 	matter := file.matter
-	if isPlaceholder(file) || file.known != nil && file.known.IsPlaceholder {
-		i.refusePlaceholder(file)
-		return nil
-	}
 	if len(matter.lost) > 0 {
 		i.change(file, FindingProperties, "the properties lose "+strings.Join(matter.lost, ", "))
 	}
-	switch file.origin {
-	case fromExport:
+	if file.isFromExport {
 		return i.readKnotenNote(file, matter)
-	case fromPythonFile:
-		i.report.PythonVault = true
-		return i.readPythonNote(file, matter)
 	}
 	before := file.note
 	if err := i.readPlainNote(file, matter); err != nil {
@@ -378,60 +313,6 @@ func (i *importer) readKnotenNote(file *sourceFile, matter frontMatter) error {
 	return nil
 }
 
-func (i *importer) readPythonNote(file *sourceFile, matter frontMatter) (err error) {
-	family, _ := matter.find(familyKey)
-	file.note.Content.Kind = kindOfFamily[family.text]
-	if file.known == nil {
-		i.findSlashes(file, matter)
-	}
-	_, title := parsePythonName(file.name)
-	properties := []field{}
-	for _, found := range matter.fields {
-		isText := found.text != ""
-		switch key := found.key; {
-		case key == familyKey,
-			key == kindKey && found.text == family.text,
-			key == titleKey && (found.text == title || found.text == file.name || found.isEmpty()):
-			continue
-		case key == createdKey || key == updatedKey:
-			date := i.readDate(file, found)
-			if key == createdKey {
-				file.note.Created, file.idSeed = date, found.text
-			} else {
-				file.note.Updated = date
-			}
-			if !date.IsZero() || found.isEmpty() {
-				continue
-			}
-		case (key == kindKey || key == titleKey || key == "source") && isText: // Always texts, even if they look like a number.
-			found.json = jsonText(found.text)
-		case key == attachmentKey && isText:
-			name, _ := i.findOtherAt(path.Join(pythonAttachmentsFolder, found.text))
-			if name == "" {
-				i.missingAttachment(file, found.text)
-				break
-			}
-			if hash := i.attach(name, attachmentNameOf(title, name)); hash != "" {
-				file.attachment = name
-				found.json = jsonText(attachmentPrefix + hash)
-				i.change(file, FindingLinkToAttachment, "the property attachment: "+found.text+" → "+attachmentPrefix+hash)
-			}
-		}
-		properties = append(properties, found)
-	}
-	file.note.Content.Properties, err = joinProperties(i.useIndexValues(file, matter, properties))
-	return err
-}
-
-// attachmentNameOf makes the title of a file note a file name with the extension of the content.
-func attachmentNameOf(title, content string) string {
-	extension := path.Ext(content)
-	if !strings.EqualFold(path.Ext(title), extension) {
-		title += extension
-	}
-	return attachmentName(title)
-}
-
 func (i *importer) readDate(file *sourceFile, found field) time.Time {
 	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02 15:04", time.DateOnly} {
 		if date, err := time.Parse(layout, found.text); err == nil {
@@ -449,13 +330,13 @@ var (
 	plainKind = regexp.MustCompile(`^[a-z0-9-]{1,100}$`)
 )
 
-// readPlainNote reads a file that no version of knoten wrote. Its properties stay as they are, except those that become a part of
+// readPlainNote reads a file that knoten did not write. Its properties stay as they are, except those that become a part of
 // the note.
 func (i *importer) readPlainNote(file *sourceFile, matter frontMatter) (err error) {
 	properties := []field{}
 	for _, found := range matter.fields {
 		switch {
-		case found.key == idKey && uuid.MatchString(found.text) && !file.hasOwnID:
+		case found.key == idKey && uuid.MatchString(found.text):
 			file.note.ID, file.hasOwnID = found.text, true
 			continue
 		case found.key == kindKey && plainKind.MatchString(found.text):
@@ -474,7 +355,7 @@ func (i *importer) readPlainNote(file *sourceFile, matter frontMatter) (err erro
 		}
 		properties = append(properties, found)
 	}
-	file.note.Content.Properties, err = joinProperties(i.useIndexValues(file, matter, properties))
+	file.note.Content.Properties, err = joinProperties(properties)
 	return err
 }
 
@@ -536,9 +417,6 @@ func (i *importer) compare() error {
 		i.options.Progress.tell(StageCompare, position, len(i.files))
 		seen := map[string]bool{}
 		note, replaced, err := i.loadReporting(file, func(found reference, resolved resolution) {
-			if resolved.isOfHiddenNote {
-				i.change(file, FindingLinkKept, "![["+found.inner+"]] stays as it is and shows no file, because the file belongs to a note that is hidden from agents")
-			}
 			switch {
 			case resolved.replacement != "":
 				before := found.target
@@ -629,7 +507,7 @@ func (i *importer) countAttachments() {
 func (i *importer) findExportedAttachments(file *sourceFile, note noteFile) error {
 	for _, hash := range attachmentsIn(note.Content.Body, note.Content.Properties.String()) {
 		if name, isThere := i.exportedByHash[hash]; isThere {
-			i.attach(name, "") // Its content can have another hash, if someone changed the file.
+			i.attach(name) // Its content can have another hash, if someone changed the file.
 		}
 		if i.attached[hash] {
 			continue
@@ -656,10 +534,6 @@ func (i *importer) compareNote(file *sourceFile, wanted noteFile) error {
 		return i.reportTakenLinks(file)
 	}
 	differences := wanted.differences(*stored)
-	hasOtherID := file.presentID != "" && file.known != nil && file.known.ID == file.note.ID
-	if hasOtherID {
-		differences = append(differences, fmt.Sprintf("id (%s here, %s in the index of the Python version)", file.presentID, file.note.ID))
-	}
 	if len(differences) == 0 {
 		file.plan = planPresent
 		i.report.Notes.Present++
@@ -672,13 +546,10 @@ func (i *importer) compareNote(file *sourceFile, wanted noteFile) error {
 		message += ". It is deleted in the folder, and not here"
 	}
 	if wanted.Hidden && !stored.Hidden {
-		message += ". AGENTS CAN READ IT here, although it is hidden or private in the folder: hide it if they must not"
-		if file.hidingReason != "" {
-			message += ". The reason: " + file.hidingReason
+		message += ". AGENTS CAN READ IT here, although it is hidden in the folder: hide it if they must not"
+		if file.isHiddenToBeSafe {
+			message += ". The reason: " + hidingReason
 		}
-	}
-	if hasOtherID {
-		message += ". An import does not change an id. To get the ids of the index, import the folder with it into a new, empty database"
 	}
 	i.report.Different = append(i.report.Different, Finding{file.path, FindingDifferent, message})
 	return nil

@@ -23,7 +23,7 @@ import (
 	"github.com/vcoeur/knoten/internal/store"
 )
 
-const documentationPath = "../../next/api.md"
+const documentationPath = "../../docs/api.md"
 
 var (
 	callHeading  = regexp.MustCompile("(?m)^### `([A-Z]+) (\\S+)`$")
@@ -200,7 +200,7 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		"$SESSION", sessions[0].ID, "$CODE", "code", "$LAPTOP", r.devices()[0].ID, "$DEVICE_TOKEN", laptop, "$PASSWORD", ownerPassword)
 }
 
-// hashOfExample is for the revision in the example of a push. It follows README.md and not the program, as another device would.
+// hashOfExample is for the revision in the example of a push. It follows docs/internals.md and not the program, as another device would.
 func hashOfExample(note notes.Note, created string) string {
 	sum := sha256.New()
 	for _, field := range []string{"knoten revision 1", "NEWREVISIONNEWREVISIONNEWR", note.ID, note.RevisionID, "", "false", created, created, "owner",
@@ -232,7 +232,7 @@ func isSameAnswer(kind, got, documented string) bool {
 }
 
 // onlyCommandLine are errors that cannot happen in a call, or only before the server listens, or on a device.
-var onlyCommandLine = []string{exchange.KindAmbiguous, exchange.KindConfirmation, exchange.KindUnavailable, exchange.KindKey, exchange.KindFile,
+var onlyCommandLine = []string{exchange.KindAmbiguous, exchange.KindConfirmation, exchange.KindKey, exchange.KindFile,
 	"no_database", "not_a_database", "restore_interrupted", "bad_changes", exchange.KindNotConnected, exchange.KindAlreadyConnected,
 	exchange.KindWrongServer, exchange.KindServerFailed, exchange.KindUnreachable}
 

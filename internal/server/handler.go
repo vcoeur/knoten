@@ -127,7 +127,7 @@ func (s *Server) warnAboutProxy(r *http.Request) {
 	}
 }
 
-var errNoSuchCall = failed(exchange.KindNotFound, "there is no such call. next/api.md lists them")
+var errNoSuchCall = failed(exchange.KindNotFound, "there is no such call. https://knoten.vcoeur.com/api/ lists them")
 
 // request is a request on its way through one route.
 type request struct {

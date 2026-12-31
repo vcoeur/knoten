@@ -41,9 +41,6 @@ func (i *importer) addNames(file *sourceFile) {
 	}
 	if !file.isExact {
 		add(file.name, nameTitle)
-		if file.oldName != "" {
-			add(file.oldName, nameAlias)
-		}
 		return
 	}
 	add(file.note.Content.Title, nameTitle)
@@ -103,8 +100,6 @@ type resolution struct {
 	replacement string        // Empty if the text stays.
 	notes       []*sourceFile // More than one if it is not clear which.
 	isMarkdown  bool          // The address of another Markdown file.
-	// isOfHiddenNote means that the file belongs to a hidden note, and the link is in one that agents can read.
-	isOfHiddenNote bool
 	// sameNames counts the files that the reference can mean, if there are several.
 	sameNames int
 }
@@ -119,29 +114,19 @@ func (i *importer) resolveReference(file *sourceFile, found reference) resolutio
 			return resolution{}
 		}
 		if real, sameNames := i.findOtherAt(name); real != "" {
-			if hash := i.attach(real, ""); hash != "" {
+			if hash := i.attach(real); hash != "" {
 				return resolution{replacement: attachmentPrefix + hash + rest, sameNames: sameNames}
 			}
 		}
 		return resolution{isMarkdown: i.isNote[name]}
 	}
 	meant := resolution{notes: i.findNotes(file, found.target)}
-	if file.isExact {
+	if file.isExact || len(meant.notes) > 0 {
 		return meant
 	}
-	content := ""
-	if len(meant.notes) == 0 {
-		content, meant.sameNames = i.findOther(file, found.target)
-	} else if found.form == embedReference {
-		content = meant.notes[0].attachment
-		meant.isOfHiddenNote = content != "" && meant.notes[0].note.Hidden && !file.note.Hidden
-	}
-	if meant.isOfHiddenNote {
-		return meant
-	}
-	if content != "" {
-		if hash := i.attach(content, ""); hash != "" {
-			return resolution{replacement: markdownImage(found.form, found.inner, hash), sameNames: meant.sameNames}
+	if content, sameNames := i.findOther(file, found.target); content != "" {
+		if hash := i.attach(content); hash != "" {
+			return resolution{replacement: markdownImage(found.form, found.inner, hash), sameNames: sameNames}
 		}
 	}
 	return meant
@@ -181,7 +166,7 @@ func firstOf(named []string) (name string, sameNames int) {
 }
 
 // attach plans to import a file as an attachment, and returns its hash. It returns "" and reports the file if it cannot be read.
-func (i *importer) attach(name, preferredName string) string {
+func (i *importer) attach(name string) string {
 	if known := i.attachments[name]; known != nil {
 		return known.hash
 	}
@@ -194,20 +179,12 @@ func (i *importer) attach(name, preferredName string) string {
 		i.skip(name, FindingUnreadable, err.Error())
 		return ""
 	}
-	added := &sourceAttachment{hash: hash, name: cmp.Or(preferredName, path.Base(name))}
+	added := &sourceAttachment{hash: hash, name: path.Base(name)}
 	if exportedAttachment.MatchString(name) {
 		_, added.name, _ = strings.Cut(added.name, " ")
 	}
 	if listed, isListed := i.exported[name]; isListed && listed.SHA256 == hash && listed.Name != "" {
 		added.name, added.mediaType = listed.Name, listed.MediaType
-	}
-	stored := strings.TrimPrefix(name, pythonAttachmentsFolder+"/")
-	known, isKnown := i.indexedAttachments[stored]
-	if !isKnown {
-		known, isKnown = i.indexedAttachments[norm.NFC.String(stored)]
-	}
-	if isKnown {
-		added.name, added.mediaType = cmp.Or(known.OriginalName, added.name), known.MediaType
 	}
 	if accepted := attachmentName(added.name); accepted != added.name {
 		i.report.Changes = append(i.report.Changes, Finding{name, FindingAttachmentName,

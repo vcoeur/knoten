@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/vcoeur/knoten/internal/notes"
-	"github.com/vcoeur/knoten/internal/store"
 )
 
 // ImportOptions changes how a folder is imported.
@@ -21,26 +20,20 @@ type ImportOptions struct {
 	DryRun bool
 	// SkipTrash leaves out the notes in .trash.
 	SkipTrash bool
-	// Index is what the index of the Python version knows, or nil. It gives the true ids, titles and types of values.
-	Index    *store.PythonIndex
-	Progress ProgressFunc
+	Progress  ProgressFunc
 }
 
 // ImportReport says what an import did or, for a dry run, what it would do.
 type ImportReport struct {
 	Folder string `json:"folder"`
 	DryRun bool   `json:"dry_run"`
-	// PythonVault means that the Python version wrote the folder, and PythonIndex that its index was used. Without the index, the ids
-	// are made from the paths, and stay for good.
-	PythonVault bool `json:"python_vault"`
-	PythonIndex bool `json:"python_index"`
 	// Files counts every file that was found, notes or not.
 	Files       int              `json:"files"`
 	Notes       NoteCounts       `json:"notes"`
 	Kinds       map[string]int   `json:"kinds"`
 	Attachments AttachmentCounts `json:"attachments"`
 	Links       LinkCounts       `json:"links"`
-	// NotImported lists what is not in the database: files, notes and placeholders.
+	// NotImported lists what is not in the database: files and notes.
 	NotImported []Finding `json:"not_imported"`
 	// Different lists the notes that the database has with another content. They stay as they are.
 	Different []Finding `json:"different"`
@@ -56,17 +49,13 @@ type NoteCounts struct {
 	// Added are the new notes, those in the trash included. For a dry run, it counts those that would be added.
 	Added int `json:"added"`
 	// Verified counts the added notes that were read again and are the same as their file.
-	Verified  int `json:"verified"`
-	Present   int `json:"present"`
-	Different int `json:"different"`
-	// NotImported includes the placeholders.
-	NotImported  int `json:"not_imported"`
-	Placeholders int `json:"placeholders"`
+	Verified    int `json:"verified"`
+	Present     int `json:"present"`
+	Different   int `json:"different"`
+	NotImported int `json:"not_imported"`
 	// InTrash counts the found notes that were deleted, and TrashLeftOut those that SkipTrash left out, which are not found.
 	InTrash      int `json:"in_trash"`
 	TrashLeftOut int `json:"trash_left_out"`
-	// MissingFiles are the notes that only the Python index knows. They are not found.
-	MissingFiles int `json:"missing_files"`
 }
 
 // AttachmentCounts counts the different attachments that notes use.
@@ -96,13 +85,11 @@ type Finding struct {
 // The kinds of findings.
 const (
 	// What is not imported.
-	FindingPlaceholder = "placeholder"
-	FindingUnreadable  = "unreadable"
-	FindingRefused     = "refused"
-	FindingUnusedFile  = "unused_file"
-	FindingSkipped     = "skipped"
-	FindingNoFile      = "not_a_file"   // Such as a symbolic link.
-	FindingMissingFile = "missing_file" // The Python index knows it.
+	FindingUnreadable = "unreadable"
+	FindingRefused    = "refused"
+	FindingUnusedFile = "unused_file"
+	FindingSkipped    = "skipped"
+	FindingNoFile     = "not_a_file" // Such as a symbolic link.
 	// What differs.
 	FindingDifferent    = "different"
 	FindingNotIdentical = "not_identical"
@@ -118,32 +105,27 @@ const (
 	FindingLinkAmbiguous     = "link_ambiguous"
 	FindingAttachmentMissing = "attachment_missing"
 	FindingAttachmentName    = "attachment_name_changed"
-	FindingHidden            = "hidden"
-	FindingValueType         = "value_type"
-	FindingIndexDiffers      = "index_differs"
-	FindingNotInIndex        = "not_in_index"
+	// FindingHiddenToBeSafe is a note that was hidden because a line in its file says so, in another way than an export does.
+	FindingHiddenToBeSafe = "hidden_to_be_safe"
 	// What to look at.
-	FindingLinkTaken  = "link_taken_over"
-	FindingPermission = "permission_lost"
+	FindingLinkTaken = "link_taken_over"
 	// FindingSeemsHidden is a note that agents can read although a line in its file says that it is hidden.
 	FindingSeemsHidden = "seems_hidden"
-	// FindingHiddenToBeSafe is a note that may be private, and FindingPrivateNote a private one whose text may be readable. Among the
-	// changes, it is a note that is hidden and whose known text was not found. That alone does not make an import incomplete.
-	FindingHiddenToBeSafe = "hidden_to_be_safe"
-	FindingPrivateNote    = "private_note_not_found"
-	FindingUnsent         = "unsent"
+	// FindingPrivateNote is a hidden note whose text agents can read in a note that was there before.
+	FindingPrivateNote = "private_note_not_found"
 )
 
 // IsRoutine tells whether a finding is expected in every import of its sort, so that nobody has to read it.
 func (f Finding) IsRoutine() bool {
-	return slices.Contains([]string{FindingPlaceholder, FindingSkipped, FindingLinkToAttachment, FindingHidden, FindingValueType}, f.Kind)
+	return slices.Contains([]string{FindingSkipped, FindingLinkToAttachment}, f.Kind)
 }
 
 // IsComplete tells whether everything in the folder could be read, and every note is in the database as the folder has it. If not,
-// the command should fail. So it should if a private note of the Python version may be readable under another name. Placeholders, files that nothing uses and hidden folders do not count: they are left out on purpose.
+// the command should fail. So it should if agents can read the text of a hidden note in another one. Files that nothing uses and hidden
+// folders do not count: they are left out on purpose.
 func (r ImportReport) IsComplete() bool {
 	isLost := func(found Finding) bool {
-		return slices.Contains([]string{FindingUnreadable, FindingRefused, FindingNoFile, FindingMissingFile}, found.Kind)
+		return slices.Contains([]string{FindingUnreadable, FindingRefused, FindingNoFile}, found.Kind)
 	}
 	isPrivate := func(found Finding) bool { return found.Kind == FindingPrivateNote }
 	return len(r.Different) == 0 && !slices.ContainsFunc(r.NotImported, isLost) && !slices.ContainsFunc(r.Warnings, isPrivate)
@@ -151,9 +133,6 @@ func (r ImportReport) IsComplete() bool {
 
 // ErrChangedMeanwhile means that a file changed while it was imported.
 var ErrChangedMeanwhile = errors.New("a file changed during the import: run it again")
-
-// ErrOtherIndex means that the Python index does not belong to the folder.
-var ErrOtherIndex = errors.New("the index does not fit this folder: it is that of another vault, or too old")
 
 // Import adds the notes of a folder to the notebook, and never changes the folder. It first reads everything and plans, then writes,
 // then compares each new note with its file. Only the owner may do it.
@@ -181,7 +160,7 @@ func Import(ctx context.Context, notebook *notes.Notebook, viewer notes.Viewer, 
 	defer root.Close()
 	run := newImporter(ctx, notebook, root, place, options)
 	run.report.Folder = folder
-	steps := []func() error{run.readIndex, run.scan, run.readFiles, run.matchIndex, run.readNotes, run.hidePrivateNotes, run.reportIndex, run.identify, run.compare, run.reportUnused}
+	steps := []func() error{run.scan, run.readFiles, run.readNotes, run.identify, run.compare, run.reportUnused}
 	if options.DryRun {
 		steps = append(steps, run.checkNotes, run.countLinks)
 	} else {
@@ -198,8 +177,7 @@ func Import(ctx context.Context, notebook *notes.Notebook, viewer notes.Viewer, 
 func newImporter(ctx context.Context, notebook *notes.Notebook, root *os.Root, place string, options ImportOptions) *importer {
 	return &importer{ctx: ctx, notebook: notebook, root: root, place: place, options: options,
 		others: map[string]bool{}, othersComposed: map[string][]string{}, othersByName: map[string][]string{}, exported: map[string]listedFile{}, exportedByHash: map[string]string{},
-		index: map[string]store.PythonNote{}, isInFolder: map[string]bool{}, isLeftOut: map[string]bool{}, privateTexts: map[string]string{}, indexedAttachments: map[string]store.PythonAttachment{},
-		isNote: map[string]bool{}, byName: map[string][]noteName{}, attachments: map[string]*sourceAttachment{}, attached: map[string]bool{},
+		privateTexts: map[string]string{}, isNote: map[string]bool{}, byName: map[string][]noteName{}, attachments: map[string]*sourceAttachment{}, attached: map[string]bool{},
 		unreadable: map[string]bool{}, ids: map[string]bool{}, titles: map[string]*sourceFile{}, aliases: map[string]*sourceFile{},
 		report: ImportReport{DryRun: options.DryRun, Kinds: map[string]int{},
 			NotImported: []Finding{}, Different: []Finding{}, Changes: []Finding{}, Warnings: []Finding{}}}

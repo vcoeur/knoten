@@ -807,3 +807,40 @@ func TestConnectionRefusesAFileReplacedWhileItWaited(t *testing.T) {
 		requireSameContent(t, before, folderContent(t, folder))
 	})
 }
+
+func TestAnotherProgramHoldsTheLock(t *testing.T) {
+	t.Parallel() // It waits for as long as knoten does.
+	path, key := filepath.Join(t.TempDir(), "notes.db"), GenerateKey()
+	holder := createStore(t, path, key)
+	waiting, err := Open(t.Context(), path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer waiting.Close()
+	transaction, err := holder.database.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer transaction.Rollback()
+	if err := waiting.ReleaseFreeSpace(t.Context()); !errors.Is(err, ErrLocked) {
+		t.Errorf("got %v, want %v", err, ErrLocked)
+	}
+}
+
+func TestCheckKey(t *testing.T) {
+	folder := t.TempDir()
+	encrypted, plain, key := filepath.Join(folder, "encrypted.db"), filepath.Join(folder, "plain.db"), GenerateKey()
+	closeStore(t, createStore(t, encrypted, key))
+	closeStore(t, createStore(t, plain, Key{}))
+	before := folderContent(t, folder)
+	for _, test := range []struct {
+		path string
+		key  Key
+		want error
+	}{{encrypted, key, nil}, {encrypted, GenerateKey(), ErrWrongKey}, {encrypted, Key{}, ErrKeyNeeded}, {plain, Key{}, nil}, {plain, key, ErrNotEncrypted}} {
+		if err := CheckKey(test.path, test.key); !errors.Is(err, test.want) {
+			t.Errorf("%s: got %v, want %v", test.path, err, test.want)
+		}
+	}
+	requireSameContent(t, before, folderContent(t, folder))
+}

@@ -1,7 +1,6 @@
 package vault
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/vcoeur/knoten/internal/notes"
-	"github.com/vcoeur/knoten/internal/store"
 )
 
 func TestAnExportImportedGivesTheSameNotes(t *testing.T) {
@@ -89,196 +87,139 @@ func TestAnExportImportedGivesTheSameNotes(t *testing.T) {
 	}
 }
 
-type pythonVault struct {
-	Files map[string]string
-	Notes []struct {
-		ID, Path, Filename, Family, Kind, Source, Body string
-		Created, Updated                               time.Time
-		Frontmatter                                    map[string]any
-		Links                                          map[string]string
-	}
-	Trash []struct {
-		ID, Filename string
-		TrashPath    string    `json:"trash_path"`
-		Created      time.Time `json:"created_at"`
-	}
-	Attachments []struct {
-		Key  string `json:"storage_key"`
-		Name string `json:"original_name"`
-		Type string `json:"content_type"`
-	}
-}
-
-var deletionDate = time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC)
-
-func loadPythonVault(t *testing.T) (vault pythonVault, folder string, index *store.PythonIndex) {
-	t.Helper()
-	text, err := os.ReadFile("testdata/python-vault.json")
-	if err := json.Unmarshal(must(t, text, err), &vault); err != nil {
-		t.Fatal(err)
-	}
-	folder = t.TempDir()
-	files := map[string]string{}
-	for name, encoded := range vault.Files {
-		content, err := base64.StdEncoding.DecodeString(encoded)
-		files[name] = string(must(t, content, err))
-	}
-	vault.Files = files
-	if runtime.GOOS == "windows" {
-		t.Skip("one title has a character that Windows refuses in file names")
+// The folder has what is easily lost: line ends, empty lines, types of values, accents, and links with labels.
+func TestAFolderAndAnExportOfItGiveTheSameNotes(t *testing.T) {
+	folder := t.TempDir()
+	files := map[string]string{
+		"people/@ Ada Example.md": "Engineer at [[$ Example Corp]].\n",
+		"$ Example Corp.md":       "See [[@ Ada Example#Life]] and [[@ Ada Example|her]].\n",
+		"Key2026= A Book.md": "---\nkind: book\nyear: 2026\nedition: \"2026\"\nversion: 1.10\nzip: \"01234\"\nactive: false\nempty:\nauthors: [\"[[@ Ada Example]]\", \"Someone, Else\"]\n" +
+			"nested: {a: [1, 2]}\nquote: \"She said \\\"yes\\\": \\\\o/ # really\"\nurl: https://example.org/#top\ncreated: \"2026-01-01T00:00:00Z\"\nupdated: \"2026-01-02T00:00:00Z\"\n---\n\nThe anchor.\n",
+		"2026-04-15 Journal.md": "Wrote [[! A thought]].\r\nWith two kinds of line ends.\n",
+		"- - a list.md":         "- item\n",
+		"1984.md":               "A number as the title.\n",
+		"! A thought.md":        "---\nThis body starts with a line.\n---\n\n\n\nIt has empty lines.\n\n\n",
+		"! Empty.md":            "",
+		"! été.md":              "Accents: é ü 漢字 😀. See [[! ÉTÉ]].\n",
+		"Uses files.md":         "![[A map.png]] and ![[A map.png|large]], [[A map.png]], `![[A map.png]]`.\n",
+		"files/A map.png":       "\x89PNG\r\n\x1a\n invented picture \x00\xff",
 	}
 	writeFiles(t, folder, files)
-	index = &store.PythonIndex{}
-	for _, note := range vault.Notes {
-		frontmatter, err := json.Marshal(note.Frontmatter)
-		index.Notes = append(index.Notes, store.PythonNote{ID: note.ID, Path: note.Path, FileName: note.Filename, Frontmatter: string(must(t, frontmatter, err)),
-			Permissions: "ALL", Created: note.Created, Updated: note.Updated, IsPlaceholder: note.Filename == "! Not readable"})
+	notebook := newNotebook(t)
+	planned := importFolder(t, notebook, folder, ImportOptions{DryRun: true})
+	report := importTwice(t, notebook, folder, ImportOptions{})
+	if want := (LinkCounts{Found: 4, LedBefore: 4, LeadAfter: 4}); report.Links != want || planned.Links != want {
+		t.Errorf("links: %+v and %+v, want %+v", planned.Links, report.Links, want)
 	}
-	for _, note := range vault.Trash {
-		index.Notes = append(index.Notes, store.PythonNote{ID: note.ID, Path: note.TrashPath, FileName: note.Filename, Frontmatter: "{}", Permissions: "ALL",
-			IsDeleted: true, Deleted: deletionDate})
+	if !report.IsComplete() || report.Notes.Verified != 10 || len(report.NotImported)+len(report.Warnings) != 0 {
+		t.Errorf("%+v", report)
 	}
-	for _, attachment := range vault.Attachments {
-		index.Attachments = append(index.Attachments, store.PythonAttachment{StoredName: attachment.Key, OriginalName: attachment.Name, MediaType: attachment.Type})
+	picture := "attachment:" + hashOfText(files["files/A map.png"])
+	for name, content := range files {
+		title := strings.TrimSuffix(filepath.Base(name), noteExtension)
+		switch title {
+		case "A map.png":
+			continue
+		case "Key2026= A Book":
+			content = "\nThe anchor.\n"
+		case "Uses files":
+			content = "![A map.png](" + picture + ") and ![A map.png|large](" + picture + "), [A map.png](" + picture + "), `![[A map.png]]`.\n"
+		}
+		if note := noteTitled(t, notebook, title); note.Title != title || note.Body != content {
+			t.Errorf("%q has the text %q, want %q", note.Title, note.Body, content)
+		}
 	}
-	return vault, folder, index
+	book := noteTitled(t, notebook, "Key2026= A Book")
+	want := `{"year":2026,"edition":"2026","version":1.10,"zip":"01234","active":false,"empty":null,"authors":["[[@ Ada Example]]","Someone, Else"],"nested":{"a":[1,2]},` +
+		`"quote":"She said \"yes\": \\o/ # really","url":"https://example.org/#top","created":"2026-01-01T00:00:00Z","updated":"2026-01-02T00:00:00Z"}`
+	if book.Kind != "book" || book.Properties != properties(t, want) || !book.Created.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !book.Updated.Equal(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("%+v", book)
+	}
+	if !maps.Equal(contents(t, folder), files) {
+		t.Error("the import changed the folder")
+	}
+	next, exported := newNotebook(t), t.TempDir()
+	export(t, notebook, exported, ExportOptions{})
+	importFolder(t, next, exported, ImportOptions{})
+	requireSameNotes(t, allNotes(t, next), allNotes(t, notebook))
 }
 
-func TestImportOfAPythonVault(t *testing.T) {
-	vault, folder, index := loadPythonVault(t)
-	kinds := map[string]string{"person": "person", "organization": "organization", "entity": "entity", "topic": "topic", "reference": "source", "literature": "literature",
-		"day": "journal", "journal": "journal", "file": "file", "fleeting": "fleeting", "permanent": "note"}
-	for name, options := range map[string]ImportOptions{"with the index": {Index: index}, "without the index": {}} {
-		t.Run(name, func(t *testing.T) {
-			notebook := newNotebook(t)
-			dry := options
-			dry.DryRun = true
-			planned := importFolder(t, notebook, folder, dry)
-			report := importFolder(t, notebook, folder, options)
-			if planned.Links != report.Links || planned.Notes.Added != report.Notes.Added || !slices.Equal(planned.Changes, report.Changes) || !slices.Equal(planned.NotImported, report.NotImported) {
-				t.Errorf("the dry run says\n%+v, and the import\n%+v", planned, report)
-			}
-			if report.Files != len(vault.Files) || report.Notes.Placeholders != 1 || report.Notes.Verified != report.Notes.Found-1 || report.Notes.InTrash != 2 || !report.IsComplete() {
-				t.Errorf("%+v", report)
-			}
-			if len(report.NotImported) != 1 || !hasFinding(report.NotImported, "note/! Not readable.md", FindingPlaceholder) {
-				t.Errorf("not imported: %+v", report.NotImported)
-			}
-			ids := map[string]string{} // The new id for each one of the Python version.
-			hashes, picture := map[string]string{}, ""
-			for _, attachment := range vault.Attachments {
-				hash := hashOfText(vault.Files[".attachments/"+attachment.Key])
-				hashes[attachment.Key] = hash
-				if attachment.Type == "image/png" {
-					picture = "attachment:" + hash
-				}
-				stored, err := notebook.Attachment(t.Context(), notes.Owner(), hash)
-				must(t, stored, err)
-				if options.Index != nil && (stored.Name != attachment.Name || stored.MediaType != attachment.Type) {
-					t.Errorf("attachment %+v, want %+v", stored, attachment)
-				}
-				if options.Index == nil && !slices.Contains([]string{"A map.png", "Raw data.txt"}, stored.Name) {
-					t.Errorf("attachment %+v", stored)
-				}
-			}
-			for _, old := range vault.Notes {
-				title := strings.NewReplacer("#", "-", "|", "-").Replace(old.Filename)
-				found, err := notebook.Resolve(t.Context(), notes.Owner(), title)
-				if old.Filename == "! Not readable" {
-					if !errors.Is(err, notes.ErrNotFound) {
-						t.Errorf("the placeholder became a note: %v", err)
-					}
-					continue
-				}
-				note, err := notebook.Get(t.Context(), notes.Owner(), must(t, found, err).ID)
-				must(t, note, err)
-				ids[old.ID] = note.ID
-				if options.Index != nil && note.ID != old.ID {
-					t.Errorf("%s has the id %s, want %s", title, note.ID, old.ID)
-				}
-				if note.Kind != kinds[old.Family] || !note.Created.Equal(old.Created) || !note.Updated.Equal(old.Updated) || note.Hidden || note.Title != title {
-					t.Errorf("%s: %+v", title, note.Summary)
-				}
-				_, body, _ := splitFrontMatter(vault.Files[old.Path])
-				body = strings.TrimPrefix(body, "\n")
-				if strings.ReplaceAll(body, "\r\n", "\n") != old.Body {
-					t.Fatalf("%s: the test reads the file in another way than the Python version", title)
-				}
-				if title == "! Uses files" {
-					body = "![Key2026+ A map.png](" + picture + ") and ![Key2026+ A map.png|large](" + picture + "), [[Key2026+ A map.png]], `![[Key2026+ A map.png]]`.\n"
-				}
-				if note.Body != body {
-					t.Errorf("%s has the text %q, want %q", title, note.Body, body)
-				}
-				want := map[string]any{}
-				for key, value := range old.Frontmatter {
-					want[key] = value
-				}
-				if old.Source != "" {
-					want["source"] = old.Source
-				}
-				if old.Kind != old.Family {
-					want["kind"] = old.Kind
-				}
-				if key, isFile := want["attachment"].(string); isFile {
-					want["attachment"] = "attachment:" + hashes[key]
-				}
-				if title == "Key2026= A Book" && options.Index == nil { // The file does not tell these from numbers, or had them as text only.
-					want["version"], want["nested"] = 1.10, "{'a': [1, 2]}"
-				}
-				wanted, err := json.Marshal(want)
-				if got := note.Properties; got != properties(t, strings.Replace(string(must(t, wanted, err)), `"version":1.1,`, `"version":1.10,`, 1)) {
-					t.Errorf("%s has the properties %s, want %s", title, got, wanted)
-				}
-			}
-			for _, old := range vault.Notes {
-				for target, wanted := range old.Links {
-					found, err := notebook.Resolve(t.Context(), notes.Owner(), target)
-					switch {
-					// The Python version leaves a link open if its target was there first, so an open link may lead to a note now.
-					case ids[wanted] == "" && !errors.Is(err, notes.ErrNotFound) && (err != nil || foldTitle(found.Title) != foldTitle(target)):
-						t.Errorf("[[%s]] leads to %v, %v", target, found, err)
-					case ids[wanted] != "" && found.ID != ids[wanted]:
-						t.Errorf("[[%s]] leads to %v, want %s", target, found, ids[wanted])
-					}
-				}
-			}
-			for _, old := range vault.Trash {
-				note, err := notebook.Get(t.Context(), notes.Owner(), old.ID)
-				if must(t, note, err); !note.InTrash() || note.Title != old.Filename || !note.Created.Equal(old.Created) || options.Index != nil && !note.Deleted.Equal(deletionDate) {
-					t.Errorf("%+v", note)
-				}
-			}
-			if !hasFinding(report.Changes, "note/- C# and | pipes.md", FindingTitle) || !hasFinding(report.Changes, "note/! Links to a placeholder.md", FindingLinkLost) {
-				t.Errorf("changes: %+v", report.Changes)
-			}
-			if want := (LinkCounts{Found: 11, LedBefore: 10, LeadAfter: 9}); report.Links != want {
-				t.Errorf("links: %+v, want %+v", report.Links, want)
-			}
-			if again := importFolder(t, notebook, folder, options); again.Notes.Added+again.Attachments.Added != 0 || !again.IsComplete() || again.Notes.Present != report.Notes.Verified {
-				t.Errorf("the second import: %+v %+v", again.Notes, again.Different)
-			}
-			if !maps.Equal(contents(t, folder), vault.Files) {
-				t.Error("the import changed the vault")
-			}
-			// And through an export of the new version.
-			next, exported := newNotebook(t), t.TempDir()
-			export(t, notebook, exported, ExportOptions{})
-			importFolder(t, next, exported, ImportOptions{})
-			want := allNotes(t, notebook)
-			maps.DeleteFunc(want, func(_ string, note notes.Note) bool { return note.InTrash() })
-			requireSameNotes(t, allNotes(t, next), want)
-		})
-	}
-	// Without the index first, and then with it: the notes have other ids, but they are there.
+func TestNotesInTheTrashOfAFolder(t *testing.T) {
+	folder := t.TempDir()
+	writeFiles(t, folder, map[string]string{
+		"A.md": "live", ".trash/A.md": "deleted", ".trash/sub/A.md": "deleted too", ".trash/B.md": exportedFile("01", "Of an export", "", "text"),
+		"Links.md": "[[A]] [[Of an export]]",
+	})
 	notebook := newNotebook(t)
-	first := importFolder(t, notebook, folder, ImportOptions{SkipTrash: true})
-	second := importFolder(t, notebook, folder, ImportOptions{SkipTrash: true, Index: index})
-	if first.Notes.TrashLeftOut != 2 || first.Notes.InTrash != 0 || first.Notes.Added != len(vault.Notes)-1 {
-		t.Errorf("without the trash: %+v", first.Notes)
+	before := time.Now().Add(-time.Second)
+	report := importTwice(t, notebook, folder, ImportOptions{})
+	if report.Notes.Found != 5 || report.Notes.InTrash != 3 || report.Notes.Verified != 5 || !report.IsComplete() || report.Links != (LinkCounts{Found: 2, LedBefore: 1, LeadAfter: 1}) {
+		t.Errorf("%+v", report)
 	}
-	if message := messageOf(second.Different, "literature/Key2026= A Book.md", FindingDifferent); second.Notes.Added != 0 || second.Notes.Different != first.Notes.Added || !strings.Contains(message, "new, empty database") {
-		t.Errorf("with the index after an import without it: %+v", second.Notes)
+	deleted := map[string]bool{}
+	for _, note := range allNotes(t, notebook) {
+		if !note.InTrash() {
+			continue
+		}
+		deleted[note.Title+": "+note.Body] = true
+		if note.Deleted.Before(before) || note.Deleted.After(time.Now()) {
+			t.Errorf("%s was deleted on %v", note.Title, note.Deleted)
+		}
+	}
+	if len(deleted) != 3 || !deleted["A: deleted"] || !deleted["A: deleted too"] || !deleted["Of an export: text"] {
+		t.Errorf("in the trash: %v", deleted)
+	}
+	if note, err := notebook.Get(t.Context(), notes.Owner(), testID("01")); must(t, note, err).Body != "text" {
+		t.Errorf("%+v", note)
+	}
+	skipping := importTwice(t, newNotebook(t), folder, ImportOptions{SkipTrash: true})
+	if skipping.Notes.InTrash != 0 || skipping.Notes.TrashLeftOut != 3 || skipping.Notes.Added != 2 || !skipping.IsComplete() {
+		t.Errorf("without the trash: %+v", skipping.Notes)
+	}
+}
+
+func TestANoteThatWasDeletedAfterItsImportStaysLive(t *testing.T) {
+	notebook, folder := newNotebook(t), t.TempDir()
+	content := "---\nid: " + testID("01") + "\n---\ntext"
+	writeFiles(t, folder, map[string]string{"A.md": content})
+	importFolder(t, notebook, folder, ImportOptions{})
+	writeFiles(t, folder, map[string]string{".trash/A.md": content})
+	if err := os.Remove(filepath.Join(folder, "A.md")); err != nil {
+		t.Fatal(err)
+	}
+	report := importFolder(t, notebook, folder, ImportOptions{})
+	if note := noteTitled(t, notebook, "A"); note.InTrash() || !strings.Contains(messageOf(report.Different, ".trash/A.md", FindingDifferent), "It is deleted in the folder, and not here") || report.IsComplete() {
+		t.Errorf("%+v", report)
+	}
+}
+
+func TestTwoNotesWhoseNamesDifferOnlyInHowAccentsAreStored(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS takes these names for one")
+	}
+	notebook, folder := newNotebook(t), t.TempDir()
+	writeFiles(t, folder, map[string]string{"\u00e9.md": "one", "e\u0301.md": "two"})
+	report := importTwice(t, notebook, folder, ImportOptions{})
+	bodies := map[string]bool{}
+	for _, note := range allNotes(t, notebook) {
+		bodies[note.Body] = true
+	}
+	if report.Notes.Verified != 2 || !bodies["one"] || !bodies["two"] {
+		t.Errorf("%+v %v", report, bodies)
+	}
+}
+
+// Only an export gives these keys a meaning of its own. Elsewhere, kind and the dates count, and everything else is a property.
+func TestPropertiesOfOtherPrograms(t *testing.T) {
+	notebook, folder := newNotebook(t), t.TempDir()
+	writeFiles(t, folder, map[string]string{
+		"Oak.md": "---\nkind: permanent\nfamily: permanent\ntitle: Another\npermissions: NONE\nattachment: a.pdf\ncreated: \"2026-01-01T00:00:00Z\"\n---\ntext",
+	})
+	report := importTwice(t, notebook, folder, ImportOptions{})
+	note := noteTitled(t, notebook, "Oak")
+	want := properties(t, `{"family":"permanent","title":"Another","permissions":"NONE","attachment":"a.pdf","created":"2026-01-01T00:00:00Z"}`)
+	if note.Properties != want || note.Kind != "permanent" || note.Hidden || !note.Created.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !report.IsComplete() {
+		t.Errorf("%+v, %+v", note, report)
 	}
 }
 
@@ -286,28 +227,28 @@ func TestImportOfAnyFolder(t *testing.T) {
 	notebook, folder := newNotebook(t), t.TempDir()
 	taken := create(t, notebook, "Taken", "another text")
 	files := map[string]string{
-		"Plain.md":               "# Title\n\nSee [[Plain|me]], [[sub/Other]], [[Nowhere]] and ![[picture.png|100]].\n",
-		"sub/Other.md":           "---\ntags: [a]\nkind: recipe\naliases: [Another name, \"Third\"]\ncreated: 2020-05-06\n---\n\nText [pdf](../files/a%20b.pdf#page=2 \"x\") [note](../Plain.md)\n[ref]: <../files/a b.pdf>\n",
-		"sub/Plain.md":           "The same name.\r\n",
-		"Taken.md":               "text",
-		"Broken.md":              "---\na: [1\n---\ntext",
-		"Twice.md":               "---\na: {b: 1, b: 2}\n---\ntext",
-		"Rule.md":                "---\n\nA line first.\n\n---\n",
-		"Comment.md":             "---\n# comment\na: 1\n---\ntext",
-		"Latin.md":               "caf\xe9",
-		"Mark.md":                "\ufefftext",
-		"Mark2.md":               "\ufeff---\na: 1\n---\ntext",
-		"Bad aliases.md":         "---\naliases: [\"a#b\"]\n---\ntext",
-		"With id.md":             "---\nid: 01a2af23-c32c-7cf9-ba30-a47149ff8998\n---\ntext",
-		"With id 2.md":           "---\nid: 01a2af23-c32c-7cf9-ba30-a47149ff8998\n---\ntext",
-		"UPPER.MD":               "text",
-		"Missing.md":             "![[gone.png]] and attachment:" + strings.Repeat("0", 64),
-		"Issue #12.md":           "text",
-		"files/a b.pdf":          "pdf",
-		"files/picture.png":      "png",
-		"files/unused.zip":       "zip",
-		".obsidian/config.md":    "config",
-		"node/! Looks Python.md": "text",
+		"Plain.md":              "# Title\n\nSee [[Plain|me]], [[sub/Other]], [[Nowhere]] and ![[picture.png|100]].\n",
+		"sub/Other.md":          "---\ntags: [a]\nkind: recipe\naliases: [Another name, \"Third\"]\ncreated: 2020-05-06\n---\n\nText [pdf](../files/a%20b.pdf#page=2 \"x\") [note](../Plain.md)\n[ref]: <../files/a b.pdf>\n",
+		"sub/Plain.md":          "The same name.\r\n",
+		"Taken.md":              "text",
+		"Broken.md":             "---\na: [1\n---\ntext",
+		"Twice.md":              "---\na: {b: 1, b: 2}\n---\ntext",
+		"Rule.md":               "---\n\nA line first.\n\n---\n",
+		"Comment.md":            "---\n# comment\na: 1\n---\ntext",
+		"Latin.md":              "caf\xe9",
+		"Mark.md":               "\ufefftext",
+		"Mark2.md":              "\ufeff---\na: 1\n---\ntext",
+		"Bad aliases.md":        "---\naliases: [\"a#b\"]\n---\ntext",
+		"With id.md":            "---\nid: 01a2af23-c32c-7cf9-ba30-a47149ff8998\n---\ntext",
+		"With id 2.md":          "---\nid: 01a2af23-c32c-7cf9-ba30-a47149ff8998\n---\ntext",
+		"UPPER.MD":              "text",
+		"Missing.md":            "![[gone.png]] and attachment:" + strings.Repeat("0", 64),
+		"Issue #12.md":          "text",
+		"files/a b.pdf":         "pdf",
+		"files/picture.png":     "png",
+		"files/unused.zip":      "zip",
+		".obsidian/config.md":   "config",
+		"node/! With a mark.md": "text",
 	}
 	writeFiles(t, folder, files)
 	old := time.Date(2021, 2, 3, 4, 5, 6, 789e6, time.UTC)
@@ -328,17 +269,17 @@ func TestImportOfAnyFolder(t *testing.T) {
 	}
 	pdf, png := hashOfText("pdf"), hashOfText("png")
 	for title, body := range map[string]string{
-		"Plain":          "# Title\n\nSee [[Plain|me]], [[sub/Other]], [[Nowhere]] and ![picture.png|100](attachment:" + png + ").\n",
-		"Other":          "\nText [pdf](attachment:" + pdf + "#page=2 \"x\") [note](../Plain.md)\n[ref]: <attachment:" + pdf + ">\n",
-		"Plain (sub)":    "The same name.\r\n",
-		"Broken":         files["Broken.md"],
-		"Twice":          files["Twice.md"],
-		"Rule":           files["Rule.md"],
-		"Mark":           "\ufefftext",
-		"Mark2":          "text",
-		"UPPER":          "text",
-		"Issue -12":      "text",
-		"! Looks Python": "text",
+		"Plain":         "# Title\n\nSee [[Plain|me]], [[sub/Other]], [[Nowhere]] and ![picture.png|100](attachment:" + png + ").\n",
+		"Other":         "\nText [pdf](attachment:" + pdf + "#page=2 \"x\") [note](../Plain.md)\n[ref]: <attachment:" + pdf + ">\n",
+		"Plain (sub)":   "The same name.\r\n",
+		"Broken":        files["Broken.md"],
+		"Twice":         files["Twice.md"],
+		"Rule":          files["Rule.md"],
+		"Mark":          "\ufefftext",
+		"Mark2":         "text",
+		"UPPER":         "text",
+		"Issue -12":     "text",
+		"! With a mark": "text",
 	} {
 		if note := get(title); note.Body != body {
 			t.Errorf("%s has the text %q, want %q", title, note.Body, body)
@@ -351,9 +292,6 @@ func TestImportOfAnyFolder(t *testing.T) {
 	}
 	if plain := get("Plain"); !plain.Updated.Equal(old) || !plain.Created.Equal(old) || plain.Kind != "note" {
 		t.Errorf("%+v", plain.Summary)
-	}
-	if note := get("! Looks Python"); note.Kind != "note" {
-		t.Errorf("%+v", note.Summary)
 	}
 	if get("Taken").ID != taken.ID {
 		t.Error("the link to the note that was there leads elsewhere")
@@ -442,7 +380,7 @@ func TestAnExportThatWasChangedByHand(t *testing.T) {
 
 func TestDatesOfAnImport(t *testing.T) {
 	notebook, folder := newNotebook(t), t.TempDir()
-	head := "---\nkind: permanent\nfamily: permanent\ntitle: x\n"
+	head := "---\ntags: [x]\n"
 	writeFiles(t, folder, map[string]string{
 		"! Future.md":   head + "created: \"2026-01-01T00:00:00Z\"\nupdated: \"2999-01-01T00:00:00Z\"\n---\n\n",
 		"! Backward.md": head + "created: \"2026-01-02T00:00:00Z\"\nupdated: \"2026-01-01T00:00:00Z\"\n---\n\n",
@@ -469,8 +407,8 @@ func TestImportRefusals(t *testing.T) {
 		"Links.md": strings.Repeat("[[a]] ", notes.MaxEntries+1),
 		"Big.md":   strings.Repeat("a", notes.MaxBodySize+1),
 		"Leads.md": "[[Links]] [[Good]]",
-		"Kind.md":  "---\nknoten: 1\nid: " + indexID("01") + "\ntitle: Kind\nkind: My kind\n---\n",
-		"Year.md":  "---\nknoten: 1\nid: " + indexID("02") + "\ntitle: Year\ncreated: 0000-01-01T00:00:00Z\n---\n",
+		"Kind.md":  "---\nknoten: 1\nid: " + testID("01") + "\ntitle: Kind\nkind: My kind\n---\n",
+		"Year.md":  "---\nknoten: 1\nid: " + testID("02") + "\ntitle: Year\ncreated: 0000-01-01T00:00:00Z\n---\n",
 	})
 	planned := importFolder(t, notebook, folder, ImportOptions{DryRun: true})
 	if list, err := notebook.List(t.Context(), notes.Owner(), notes.Filter{}, notes.Page{}); must(t, list, err).Total != 0 {

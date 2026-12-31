@@ -586,6 +586,20 @@ func TestConfirmation(t *testing.T) {
 	h.json("trash").require("total", "1")
 }
 
+func TestPurgeWarnsOfAHiddenNote(t *testing.T) {
+	h := newVault(t)
+	h.create("Seen")
+	h.create("Secret", "--hidden")
+	for title, isHidden := range map[string]bool{"Seen": false, "Secret": true} {
+		h.succeed("delete", title)
+		message := h.requireFailure("confirmation_needed", "purge", title).text("message")
+		if strings.Contains(message, "agents may still be able to read it on the server") != isHidden {
+			t.Errorf("%s: got %s", title, message)
+		}
+		h.succeed("purge", title, "--yes")
+	}
+}
+
 func TestStopping(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows cannot send Ctrl+C to one process")

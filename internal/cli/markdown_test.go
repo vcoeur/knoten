@@ -2,12 +2,7 @@ package cli
 
 import (
 	"bufio"
-	"compress/gzip"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,11 +14,9 @@ import (
 func init() {
 	commandCases = append(commandCases,
 		commandCase{"export", fixed("files"), "not encrypted", map[string]string{"complete": "true", "encrypted": "false", "removed": "0"}},
-		commandCase{"import", fixed("files"), "there already", map[string]string{"complete": "true", "notes.added": "0", "notes.different": "0", "notice": "<nil>", "python_index_path": "<nil>"}},
+		commandCase{"import", fixed("files"), "there already", map[string]string{"complete": "true", "notes.added": "0", "notes.different": "0"}},
 	)
 }
-
-const pythonNote = "---\nkind: permanent\nfamily: permanent\ntitle: Oak\ncreated: \"2026-01-01T00:00:00Z\"\nupdated: \"2026-01-02T00:00:00Z\"\n---\n\nA tree.\n"
 
 func (h *home) writeAll(files map[string]string) {
 	h.Helper()
@@ -127,145 +120,18 @@ func TestImportNamesNotesThatSeemHidden(t *testing.T) {
 	}
 }
 
-// writePythonVault writes the index that internal/store uses in its tests, and a file for everything in it that has one. It
-// returns the id of a note.
-func (h *home) writePythonVault(folder, index string) string {
-	h.Helper()
-	var made struct {
-		Database, Log string
-		Notes         []struct {
-			ID, Path   string
-			Restricted int
-			TextHash   string `json:"body_sha256"`
-		}
-		Trash       []struct{ Path string }
-		Attachments []struct {
-			Key string `json:"storage_key"`
-		}
-	}
-	if err := json.Unmarshal([]byte(h.readFile("../store/testdata/python-index.json")), &made); err != nil {
-		h.Fatal(err)
-	}
-	unpacked := func(text string) string {
-		packed, err := gzip.NewReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(text)))
-		if err != nil {
-			h.Fatal(err)
-		}
-		content, err := io.ReadAll(packed)
-		if err != nil {
-			h.Fatal(err)
-		}
-		return string(content)
-	}
-	files := map[string]string{index: unpacked(made.Database), index + "-wal": unpacked(made.Log)}
-	id := ""
-	for _, note := range made.Notes {
-		if note.Restricted == 0 {
-			head, _, _ := strings.Cut(pythonNote, "A tree")
-			for _, text := range []string{"See [[@ Ada Example]].\n", "A slash.\n", "An engineer.\n", "Sent.\n", "Refused.\n", "Late.\n", "\n"} { // Of make_python_index.py.
-				if fmt.Sprintf("%x", sha256.Sum256([]byte(text))) == note.TextHash {
-					files[folder+"/"+note.Path], id = head+text, note.ID
-				}
-			}
-		}
-	}
-	for _, note := range made.Trash {
-		files[folder+"/"+note.Path] = pythonNote
-	}
-	for _, attachment := range made.Attachments {
-		files[folder+"/.attachments/"+attachment.Key] = "png"
-	}
-	h.writeAll(files)
-	return id
-}
-
-func TestImportOfAPythonVaultLooksForItsIndex(t *testing.T) {
-	withoutIndex := newVault(t)
-	withoutIndex.writeAll(map[string]string{"kasten/note/! Oak.md": pythonNote})
-	if got := withoutIndex.succeed("import", withoutIndex.path("kasten"), "--dry-run"); !strings.HasPrefix(got, "THE PYTHON INDEX WAS NOT USED") ||
-		!strings.Contains(got, "--python-index") {
-		t.Error(got)
-	}
-
+func TestImportOfTheTrash(t *testing.T) {
 	h := newVault(t)
-	id := h.writePythonVault("kasten", "elsewhere/index.sqlite")
-	h.requireFailure("file", "import", h.path("kasten"), "--python-index", h.path("none"))
-	h.requireFailure("file", "import", h.path("kasten"), "--python-index", h.path("notes.key"))
-	h.writeAll(map[string]string{"other/Plain.md": "text"})
-	h.requireFailure("file", "import", h.path("other"), "--python-index", h.path("elsewhere/index.sqlite"))
-	if got := h.run("import", h.path("other"), "--python-index", h.path("elsewhere/index.sqlite")); !strings.Contains(got.errors, "Of the 6 different texts that it knows, 0 are here") {
-		t.Error(got.errors)
-	}
-	h.json("list").require("total", "0")
-	h.json("import", h.path("kasten"), "--python-index", h.path("elsewhere/index.sqlite")).require("python_index", "true")
-	h.json("read", id)
-
-	h = newVault(t)
-	id = h.writePythonVault("kasten", ".dev-state/cache/index.sqlite")
-	h.json("import", h.path("kasten")).require("python_index_path", h.path(".dev-state/cache/index.sqlite"))
-	h.json("read", id)
-
-	h = newVault(t)
-	id = h.writePythonVault("kasten", "cache/index.sqlite")
-	h.with("KNOTEN_CACHE_DIR="+h.path("cache")).json("import", h.path("kasten")).require("python_index_path", h.path("cache/index.sqlite"))
-	h.json("read", id)
-
-	if runtime.GOOS != "linux" { // The usual place is another one.
-		return
-	}
-	h = newVault(t)
-	h.writePythonVault("kasten", "home/.cache/knoten/index.sqlite")
-	h.json("import", h.path("kasten")).require("python_index", "true")
-	h.writeAll(map[string]string{"other/note/! Else.md": pythonNote})
-	if got := h.succeed("import", h.path("other")); !strings.Contains(got, "the index does not fit this folder") {
+	h.writeAll(map[string]string{"vault/Oak.md": "A tree.", "vault/.trash/Elm.md": "A dead tree."})
+	if got := h.succeed("import", h.path("vault"), "--skip-trash"); !strings.Contains(got, "1 deleted notes are left out") {
 		t.Error(got)
 	}
-	h.write("home/.cache/knoten/index.sqlite", "damaged")
-	if got := h.succeed("import", h.path("other")); !strings.Contains(got, "index.sqlite cannot be used") {
+	h.json("trash").require("total", "0")
+	if got := h.succeed("import", h.path("vault")); !strings.Contains(got, "1 of the notes found were deleted") {
 		t.Error(got)
 	}
-}
-
-func TestAPropertyThatDiffersIsNotCalledTheSame(t *testing.T) {
-	h := newVault(t)
-	h.writePythonVault("kasten", "index.sqlite")
-	h.writeAll(map[string]string{"kasten/note/! Tree.md": strings.Replace(pythonNote, "title: Oak", "title: Tree\nyear: 1999", 1)})
-	got := h.succeed("import", h.path("kasten"), "--python-index", h.path("index.sqlite"))
-	if !strings.Contains(got, "are the same as their files, except for what is listed below") || !strings.Contains(got, `the property year: the file has 1999, which is used, and the index "2026"`) {
-		t.Error(got)
-	}
-	h.json("read", "! Tree").require("properties.year", "1999")
-}
-
-// Going on without the index would give the notes other ids for good.
-func TestAnIndexInUseStopsTheImport(t *testing.T) {
-	h := newVault(t)
-	h.writePythonVault("kasten", ".dev-state/cache/index.sqlite")
-	t.Setenv("KNOTEN_CACHE_DIR", h.path("none"))
-	index := h.path(".dev-state/cache/index.sqlite")
-	isDone, writerEnded := make(chan struct{}), make(chan struct{})
-	go func() { // Another program that writes all the time.
-		defer close(writerEnded)
-		for step := 0; ; step++ {
-			select {
-			case <-isDone:
-				return
-			default:
-				date := time.Unix(int64(1_700_000_000+step), 0)
-				os.Chtimes(index, date, date)
-			}
-		}
-	}()
-	defer func() { close(isDone); <-writerEnded }()
-	for range 200 {
-		if _, err := findPythonIndex(t.Context(), h.path("kasten"), optional{}); err != nil {
-			if kindOf(err).name != kindInUse {
-				t.Error(err)
-			}
-			return
-		}
-	}
-	t.Error("the import never noticed that the index changes")
+	h.json("trash").require("data.0.title", "Elm")
+	h.json("list").require("total", "1")
 }
 
 func TestWatch(t *testing.T) {

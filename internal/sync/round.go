@@ -53,7 +53,7 @@ type Waiting struct {
 	NoteID, FileHash string
 	// ToServer tells the way that it should go.
 	ToServer bool
-	// Kind names the error as next/api.md lists it, such as over_limit, or is empty.
+	// Kind names the error as docs/api.md lists it, such as over_limit, or is empty.
 	Kind string
 	// Reason is for the owner. It can repeat words of the server, which can name a note, so it does not belong in a log.
 	Reason string
