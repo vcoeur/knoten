@@ -65,12 +65,18 @@ describe("a frame that was taken over", () => {
       await page.locator(".cm-line").first().click();
       await page.keyboard.press("End");
       await page.keyboard.type(" before", { delay: 20 });
-      if (isUsed) await pictureFrame(here)?.evaluate(steal);
+      if (isUsed) {
+        expect(pictureFrame(here)).toBeDefined();
+        await pictureFrame(here)
+          ?.evaluate(steal)
+          .catch(() => {}); // The page can remove the frame before it answers.
+        // Chrome never answers for a key that the frame still handles when it is removed, so typing any earlier can hang.
+        await page.locator("iframe").waitFor({ state: "detached" });
+      }
       await page.keyboard.type(" these are secret words", { delay: 40 });
       expect(await inEditor(page, (view) => view.state.sliceDoc().split("\n")[0], null)).toBe(
         "first before these are secret words",
       );
-      if (isUsed) await expect.poll(() => page.locator("iframe").count()).toBe(0);
     });
   }
 

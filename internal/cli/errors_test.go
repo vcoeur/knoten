@@ -138,7 +138,7 @@ func damage(t *testing.T, path string) {
 
 func TestCheckReportsDamage(t *testing.T) {
 	h := newVault(t)
-	h.create("Tree", "--body", strings.Repeat("wood ", 20000))
+	h.create("Tree", "--body-file", h.write("tree.md", strings.Repeat("wood ", 20000))) // Too long for an argument on Windows.
 	damage(t, h.path("notes.db"))
 	got := h.run("check", "--json")
 	if got.code == 0 {
