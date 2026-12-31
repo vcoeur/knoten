@@ -346,6 +346,8 @@ func TestOptions(t *testing.T) {
 		{"127.0.0.1:0", "https://", "", "--public-url"},
 		{"127.0.0.1", "", "", "not an address"},
 		{"127.0.0.1:0", "", "proxy", "--trusted-proxy"},
+		{"127.0.0.1:0", "", "fe80::1%eth0", "on every network"},
+		{"127.0.0.1:0", "", "fe80::%eth0/64", "on every network"},
 	} {
 		options := r.Options
 		options.Listen, options.PublicURL, options.TrustedProxy = test.listen, test.public, test.proxy

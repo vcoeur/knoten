@@ -1,0 +1,8 @@
+Icons of Font Awesome Free 5, by Fonticons, Inc. (https://fontawesome.com)
+
+License: Creative Commons Attribution 4.0 International, CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+The license comes without any warranty: see its section 5.
+
+Changed: Excalidraw took the shapes of some icons into its own code, gave them other sizes and colors, and joined some with other
+shapes. knoten holds them as Excalidraw has them.

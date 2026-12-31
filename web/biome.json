@@ -10,5 +10,5 @@
     "lineWidth": 120
   },
   "css": { "parser": { "tailwindDirectives": true } },
-  "files": { "includes": ["**", "!package-lock.json", "!public/static/*.svg"] }
+  "files": { "includes": ["**", "!build", "!package-lock.json", "!public/static/*.svg"] }
 }

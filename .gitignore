@@ -28,8 +28,13 @@ dist/
 /internal/web/dist/*
 !/internal/web/dist/.keep
 
+# The licenses of the libraries, as above
+/internal/licenses/notices/*
+!/internal/licenses/notices/licenses.txt.keep
+
 # Go build and test artefacts
 /bin/
+/dist-go/
 *.exe
 *.test
 *.out

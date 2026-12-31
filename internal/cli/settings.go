@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/vcoeur/knoten/internal/notes"
@@ -121,7 +122,12 @@ func (p *program) open(ctx context.Context, caller caller) (*vault, error) {
 	}
 	database, err := store.Open(ctx, path, key)
 	if errors.Is(err, store.ErrMissing) {
-		return nil, fmt.Errorf("%w. `knoten init` creates one", err)
+		err = fmt.Errorf("%w. `knoten init` creates one", err)
+		if !p.database.isSet && hasPythonVersion() {
+			err = fmt.Errorf("%w. The Python version of knoten was used here: `knoten import` then copies its notes into the new database, "+
+				"see https://github.com/vcoeur/knoten/blob/main/next/markdown.md", err)
+		}
+		return nil, err
 	}
 	if err != nil {
 		return nil, err
@@ -132,6 +138,30 @@ func (p *program) open(ctx context.Context, caller caller) (*vault, error) {
 	}
 	const mostHints = 5
 	return &vault{caller, p, database, notebook, path, mostHints}, nil
+}
+
+// hasPythonVersion tells whether the index or the settings of the Python version are where it keeps them.
+func hasPythonVersion() bool {
+	return slices.ContainsFunc([]string{usualIndexPlace(), pythonSettingsPlace()}, func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && info.Mode().IsRegular()
+	})
+}
+
+// pythonSettingsPlace is where the Python version keeps its settings, or "" if that is unknown.
+func pythonSettingsPlace() string {
+	const name = ".env"
+	if folder := os.Getenv("KNOTEN_CONFIG_DIR"); folder != "" {
+		return filepath.Join(folder, name)
+	}
+	folder, err := os.UserConfigDir()
+	if runtime.GOOS == "windows" {
+		folder, err = os.UserCacheDir() // It uses the local folder for everything, and Go the one that moves with the user.
+	}
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(folder, "knoten", name)
 }
 
 func (p *program) databasePath() (string, error) {

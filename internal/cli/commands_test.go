@@ -27,6 +27,7 @@ func fixed(arguments ...string) func(*home) []string {
 var commandCases = []commandCase{
 	{"status", fixed(), "encrypted", map[string]string{"encrypted": "true", "notes": "4", "trash": "1", "inbox": "0", "agent": "<nil>", "access": "owner"}},
 	{"version", fixed(), "knoten", map[string]string{}},
+	{"licenses", fixed(), "The licenses of knoten", map[string]string{"licenses": "The licenses of knoten\n"}},
 	{"schema", fixed(), "rename NOTE TITLE", map[string]string{"flags.0.name": "--access"}},
 	{"read", fixed("Trees"), "properties  {\"height\":1.50}", map[string]string{"title": "Tree", "kind": "topic", "body": "See [[Leaf|leaves]] and [[Nowhere]] #wood", "aliases.0": "Trees",
 		"properties.height": "1.50", "deleted": "<nil>", "hidden": "false"}},
