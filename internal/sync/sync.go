@@ -106,6 +106,7 @@ type Device struct {
 	working sync.Mutex
 	// following is what Follow last said of itself. No lock guards it, so reading it never waits for a round.
 	following atomic.Pointer[Following]
+	demand    demand
 
 	// What follows is only read and changed by the round that holds the lock.
 
@@ -142,7 +143,7 @@ func New(options Options) (*Device, error) {
 	}
 	return &Device{store: options.Store, notes: options.Notes, database: database, client: newClient(), now: time.Now,
 		partSize: usualPartSize, silence: usualSilence, freeSpace: usualFreeSpace, fileTime: usualFileTime,
-		leftAlone: map[string]leftAlone{}}, nil
+		leftAlone: map[string]leftAlone{}, demand: demand{woken: make(chan struct{}, 1)}}, nil
 }
 
 // forgetServer drops what the device remembers between two rounds. After a new pairing, it says nothing about the new server.

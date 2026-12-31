@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vcoeur/knoten/internal/sync"
 )
@@ -100,6 +101,36 @@ func TestTheServerTellsItsOwnerHowItSyncs(t *testing.T) {
 		if strings.Contains(own.log.String(), private) {
 			t.Errorf("the log has %q:\n%s", private, own.log)
 		}
+	}
+}
+
+// Without being asked, the server of the laptop would ask the other one again after a minute.
+func TestTheOwnerSyncsAtOnce(t *testing.T) {
+	s, laptop := newVault(t).serve(), newVault(t)
+	page := laptop.serve().logIn()
+	syncNow := func() document {
+		t.Helper()
+		body := page.require(http.StatusOK, `"syncing":`, "POST", "/api/v1/connection/sync", "", page.cookie)
+		return answer{t, "sync now", body, "", 0}.document()
+	}
+	none := syncNow()
+	none.require("state", "not_connected")
+	none.require("syncing", "false")
+
+	laptop.connectTo(s, "laptop")
+	page.eventuallyIs("works")
+	hasEnded := func() bool { return page.connection().text("syncing") == "false" }
+	page.eventually("the end of the first sync", hasEnded)
+	before := page.connection().text("last_success")
+	tree := s.create("Tree", "--body", "An oak.")
+	started := time.Now()
+	syncNow()
+	page.eventually("the end of the sync", hasEnded)
+	if after := page.connection(); after.text("last_success") == before || !laptop.hasText(tree, "An oak.") {
+		t.Errorf("after the sync the state is %v", after)
+	}
+	if elapsed := time.Since(started); elapsed > 30*time.Second {
+		t.Errorf("it took %v, so it can have come by itself", elapsed)
 	}
 }
 

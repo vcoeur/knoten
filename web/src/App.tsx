@@ -13,6 +13,7 @@ import { InboxPage } from "./pages/InboxPage";
 import { ListPage } from "./pages/ListPage";
 import { NotePage } from "./pages/NotePage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { HomePage } from "./pages/StartPage";
 import { TrashPage } from "./pages/TrashPage";
 import { useTexts } from "./preferences";
 
@@ -21,7 +22,8 @@ const router = createBrowserRouter([
   {
     element: <Layout />,
     children: [
-      { path: "/", element: <ListPage /> },
+      { path: "/", element: <HomePage /> },
+      { path: "/notes", element: <ListPage /> },
       { path: "/notes/:id", element: <NotePage /> },
       { path: "/notes/:id/history", element: <HistoryPage /> },
       { path: "/notes/:id/graph", element: <GraphPage /> },

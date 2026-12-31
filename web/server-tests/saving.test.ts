@@ -66,7 +66,7 @@ it("keeps the question about a text that is brought back during a save", async (
   await page.getByText(/changed this note/).waitFor();
   await page.waitForTimeout(2500);
   expect(await page.getByText(/changed this note/).isVisible()).toBe(true);
-  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await page.getByRole("link", { name: "All notes", exact: true }).click();
   await page.getByText("“Fir” is not saved.").waitFor();
   await page.waitForTimeout(2000);
   expect(readNote(id)).toMatchObject({ hidden: true, body: expect.stringContaining("IMPORTANT") });
@@ -239,7 +239,7 @@ it("does not forget during a question that a closed tab can still show the note"
   await pause(other);
   await other.close({ runBeforeUnload: false });
   const before = readNote(id).revision;
-  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await page.getByRole("link", { name: "All notes", exact: true }).click();
   await page
     .getByRole("link", { name: /Medlar/ })
     .first()
@@ -366,7 +366,7 @@ it("shows a note as it is now although an earlier visit was cut short", async ()
     dispatchEvent(new PopStateEvent("popstate", { state: {} }));
   }, id);
   await page.waitForTimeout(200);
-  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await page.getByRole("link", { name: "All notes", exact: true }).click();
   await page.waitForTimeout(1500);
   here.knoten.run(["append", "Ash", "--body", "new"]);
   await page.getByRole("link", { name: /Ash/ }).first().click();
@@ -509,7 +509,7 @@ it("asks again about a text that was brought back, after a barrier and a closed 
   await offers(first).click();
   await question(first).waitFor();
   await loseTab(id, (tab) => hiddenBox(tab).check());
-  await first.getByRole("link", { name: "Notes", exact: true }).click();
+  await first.getByRole("link", { name: "All notes", exact: true }).click();
   const before = readNote(id).revision;
   await first.getByRole("link", { name: /Birch/ }).first().click();
   await question(first).waitFor();
@@ -603,7 +603,7 @@ it("names a file whose upload fails after the user has left the note", async () 
   await logIn(page, `/notes/${here.read("Linden").id}`);
   const end = await holdUploads(page);
   await page.locator("input[type=file]").setInputFiles(leaf);
-  await page.getByRole("link", { name: "Notes", exact: true }).click();
+  await page.getByRole("link", { name: "All notes", exact: true }).click();
   await page.waitForTimeout(300);
   end(false);
   const notice = page.getByRole("alert").filter({ hasText: "leaf.txt" });
@@ -679,7 +679,7 @@ for (const isGood of [true, false]) {
     await text(page).waitFor();
     const end = await holdUploads(page);
     await dropLeaf(page);
-    await page.getByRole("link", { name: "Notes", exact: true }).click();
+    await page.getByRole("link", { name: "All notes", exact: true }).click();
     await page.waitForTimeout(300);
     end(isGood);
     if (!isGood) {

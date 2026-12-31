@@ -39,3 +39,37 @@ func TestTheConnectionIsForTheOwner(t *testing.T) {
 	r.asOwner("GET", "/api/v1/connection", "").require(http.StatusOK, `"address":"https://notes.example.org"`, `"state":"works"`)
 	r.asOwner("GET", "/api/v1/connection", "").require(http.StatusInternalServerError)
 }
+
+func TestOnlyTheOwnerAsksForASync(t *testing.T) {
+	const path = "/api/v1/connection/sync"
+	r := newServer(t)
+	r.asOwner("POST", path, "").require(http.StatusOK, `"state":"not_connected"`, `"syncing":false`)
+
+	asked := 0
+	r = newServerWith(t, r.key, func(s *settings) {
+		s.options.SyncNow = func() { asked++ }
+		s.options.SyncState = func(context.Context) (exchange.SyncState, error) {
+			state := exchange.NewSyncState("works", "sync works")
+			state.Syncing = asked > 0
+			return state, nil
+		}
+	})
+	device := r.device("phone")
+	for _, level := range []notes.Access{notes.ReadAccess, notes.AppendAccess, notes.WriteAccess} {
+		r.ask("POST", path, "", r.token(level.String(), level)).require(http.StatusForbidden, `"error":"forbidden"`)
+	}
+	if answer := r.ask("POST", path, "", device); answer.status < http.StatusBadRequest {
+		t.Errorf("a device gets %d %s", answer.status, answer.body)
+	}
+	r.ask("POST", path, "").require(http.StatusUnauthorized)
+	r.asOwner("POST", path, `{"force":true}`).require(http.StatusBadRequest)
+	r.asOwner("GET", "/api/v1/connection", "").require(http.StatusOK, `"syncing":false`)
+	if asked > 0 {
+		t.Errorf("a sync was asked for %d times by others than the owner", asked)
+	}
+	r.asOwner("POST", path, "").require(http.StatusOK, `"syncing":true`, `"state":"works"`)
+	r.asOwner("GET", "/api/v1/connection", "").require(http.StatusOK, `"syncing":true`)
+	if asked != 1 {
+		t.Errorf("one call asked for %d syncs", asked)
+	}
+}

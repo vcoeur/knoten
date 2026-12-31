@@ -320,7 +320,7 @@ func (c checker) reportAttachment(contentHash string, damage error) error {
 }
 
 // Repair computes again everything that is derived from the notes: search, links, tags and the lists of attachments. A note
-// without a valid number for sync gets a new one.
+// without a valid number for sync gets a new one. The list of consulted notes stays: nothing else tells what was in it.
 // It never changes a note, a revision or an attachment. Only the owner may do it.
 //
 // It works in steps, so other programs can write meanwhile, but until it returns a search can miss notes. If it is stopped,
@@ -333,6 +333,7 @@ func (n *Notebook) Repair(ctx context.Context, viewer Viewer) error {
 			`DELETE FROM note_links WHERE note NOT IN (SELECT number FROM notes)`,
 			`DELETE FROM note_tags WHERE note NOT IN (SELECT number FROM notes)`,
 			`DELETE FROM revision_attachments WHERE revision NOT IN (SELECT sequence FROM revisions)`,
+			`DELETE FROM consulted_notes WHERE note NOT IN (SELECT number FROM notes)`,
 			`DELETE FROM note_sync WHERE note NOT IN (SELECT number FROM notes) OR change_number NOT IN (SELECT number FROM changes)`,
 			`UPDATE note_sync SET confirmed_id = NULL WHERE confirmed_id NOT IN (
 				SELECT r.id FROM revisions r JOIN notes n ON n.id = r.note_id WHERE n.number = note_sync.note)`,

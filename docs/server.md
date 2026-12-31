@@ -1,6 +1,6 @@
 # The server of knoten
 
-`knoten serve` offers your notes over HTTP: to you in a browser, and to agents with a token. The web pages have the list of notes with the search, each note with its history and its graph, the inbox, the trash and the settings. [The HTTP API](api.md) describes every call.
+`knoten serve` offers your notes over HTTP: to you in a browser, and to agents with a token. The web pages have a start page with the notes that were added last and those that you consulted last, the list of all notes with the search, each note with its history and its graph, the inbox, the trash and the settings. [The HTTP API](api.md) describes every call.
 
 It works on the same database as the commands, and you can use both at the same time. Only one server can use a database.
 
@@ -10,7 +10,7 @@ It works on the same database as the commands, and you can use both at the same 
 knoten serve
 ```
 
-It prints a link that logs you in. The link works once and for 10 minutes. It opens the list of your notes. If the page says that the web pages are missing, the program was built without them: run `make web` and then `make go-build`. A link that was used, or is too old, opens a page that says so. Start the server again to get another link. Only programs on this computer can reach the server. Ctrl+C ends it: requests that run get up to 10 seconds to finish.
+It prints a link that logs you in. The link works once and for 10 minutes. It opens the start page. If the page says that the web pages are missing, the program was built without them: run `make web` and then `make go-build`. A link that was used, or is too old, opens a page that says so. Start the server again to get another link. Only programs on this computer can reach the server. Ctrl+C ends it: requests that run get up to 10 seconds to finish.
 
 A login lasts 7 days.
 
@@ -62,7 +62,8 @@ knoten sync
 
 - It syncs at the start, a few seconds after a change of a note on the device, and at the latest a minute after the last sync, because only a sync tells what changed on the server.
 - While many files are on their way, they take turns with the notes. So a change, also one that hides a note, waits for about a minute at most, or until a file that has begun is through. **One very large file on a slow line can still hold changes back**, for up to an hour.
-- After an error it waits a minute, then longer each time, up to an hour, or as long as the server asks. If the server cannot be reached, it waits 5 minutes at most.
+- After an error, or if the server had no room for a note, it waits a minute, then longer each time, up to an hour, or as long as the server asks. If the server cannot be reached, it waits 5 minutes at most.
+- "Sync now" in the web pages of the device makes it sync at once, or once more after a sync that runs. It ends the pause only if the server could not be reached. Every other pause stays: the server may have asked for it, or needs the time.
 - `knoten sync` tries at once, but does not shorten the pause of a `knoten serve` that runs. A new start does.
 - A file that cannot be sent or fetched does not slow the notes. Only that file is tried again later: after a minute, then after longer each time, up to an hour. The same holds for a file that the server takes and still lacks at the next sync, or says that it has and does not give. A file that one side refuses for good is tried again after a day.
 - It stops trying if the server does not know the device any more, if another server or another version answers, or if the two databases are copies. After you have connected the database again, it goes on without a new start. After an update of the server, start it again.

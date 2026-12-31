@@ -332,6 +332,11 @@ type Purged struct {
 	ID string `json:"purged_id"`
 }
 
+// Consulted tells that a note is in the list of those that the owner consulted last.
+type Consulted struct {
+	Consulted bool `json:"consulted"`
+}
+
 // Problem is something wrong with the database.
 type Problem struct {
 	NoteID     *string `json:"note_id"` // Nil if it belongs to no note.

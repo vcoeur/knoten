@@ -31,11 +31,14 @@ To bring notes with you, `knoten import` reads a folder of Markdown files: see [
 
 Some buttons are only a picture. Their name appears when the mouse rests on them.
 
-- **A new note:** type its title in the search box and press Enter. If notes were found, Enter opens the first one: choose "Create" then.
+knoten opens with the start page. It has the search, the notes that were added last and those that you consulted last. "All notes" has the whole list.
+
+- **A new note:** press Alt+C on any page, or the button "New note" on the start page, and type its title. You can choose other keys in the settings. The search box of "All notes" does it too: type a new title there and press Enter. If notes were found, Enter opens the first one: choose "Create" then.
 - **Saving:** Ctrl+S, or Cmd+S on a Mac, or the button "Save". Text that is not saved yet is not in your notes. The browser keeps it, so that a crash does not lose it.
 - **A link:** type `[[` and the first letters of a title, and choose one. `[[Water]]` can also name a note that does not exist yet. Click on it, and knoten offers to create it. On the page of a note, "Links to this note" lists the notes that lead there.
+- **A link in a property:** write `[[Ann]]` as the value of a property, such as `author`, or as an entry of a list. The page shows it as a link, and it counts like one in the text. The pencil beside it changes the value.
 - **A tag:** write `#garden` anywhere in the text.
-- **Finding:** type words in the search box. Every word must be in the note, and the last one may be incomplete. With "Filters" you can also choose a kind or a tag.
+- **Finding:** type words in the search box. Every word must be in the note, and the last one may be incomplete. With "Filters" in "All notes" you can also choose a kind or a tag.
 - **A quick thought:** "Inbox" keeps it, to sort later. "Today" opens a note with the date of today as its title.
 - **An earlier version:** "History" on the page of a note shows all of them and what each one changed, and brings one back.
 
@@ -187,7 +190,9 @@ knoten sync
 knoten sync status
 ```
 
-`sync` exchanges everything now. `sync status` only shows how things are: what waits to be sent, and the problems of the last try. The settings of the web pages show it too, under "Sync with a server".
+`sync` exchanges everything now. `sync status` only shows how things are: what waits to be sent, and the problems of the last try.
+
+In the browser, an icon in the top bar shows whether everything is synced, and a click on it syncs at once. The start page says the same in a sentence, with the button "Sync now". Both are there only if the database is connected to a server. The settings show more, under "Sync with a server". After an error, or if the server had no room for a note, knoten waits a while before it tries again, and "Sync now" does not always shorten that: [The server](server.md#your-own-devices) says when.
 
 **Hiding a note works on the device at once, and on the server only after the next sync.** Until then, an agent that uses the server can still read it. `knoten sync status` says so. If it is urgent, hide the note on the server itself, or run `knoten sync`.
 

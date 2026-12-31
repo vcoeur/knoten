@@ -43,6 +43,17 @@ async function keepAll(): Promise<void> {
 /** The keys of what this tab has not saved, also if the browser has refused to keep it. */
 const unsavedHere = () => [...openNotes.unsavedKeys, ...(capture.isEmpty ? [] : [capture.key]), ...uploads.keys];
 
+/** Tells the pages whether something in this tab is not saved. */
+export const unsaved = {
+  isThere: () => unsavedHere().length > 0,
+  subscribe: (listener: () => void): (() => void) => {
+    const ends = [openNotes, capture, uploads].map((part) => part.subscribe(listener));
+    return () => {
+      for (const end of ends) end();
+    };
+  },
+};
+
 /** Saves what can be saved, and names each text and upload that would be lost if the user logged out now. */
 export async function findUnsaved(): Promise<string[]> {
   await openNotes.saveAll();

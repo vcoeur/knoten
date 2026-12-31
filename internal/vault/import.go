@@ -66,8 +66,8 @@ type AttachmentCounts struct {
 	Missing int `json:"missing"`
 }
 
-// LinkCounts counts the links between notes. Several links from one note to one title count once, and links from deleted notes
-// do not count.
+// LinkCounts counts the links between notes, in texts and in properties. Several links from one note to one title count once, and
+// links from deleted notes do not count.
 type LinkCounts struct {
 	Found     int `json:"found"`
 	LedBefore int `json:"led_before"`

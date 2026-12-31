@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, type LoadedNote, NoAnswer } from "../api/client";
 import type { SyncState, SyncWaiting } from "../api/documents";
+import { loginGate } from "../api/loginGate";
 import { fullDate, timeOrDate } from "../dates";
 import { en } from "../texts/en";
 import { fr } from "../texts/fr";
@@ -22,6 +23,7 @@ const works: SyncState = {
   error: null,
   message: "sync works",
   last_success: now.toISOString(),
+  syncing: false,
   waiting: [],
   more_waiting: 0,
   need_owner: 0,
@@ -61,18 +63,21 @@ afterEach(() => {
   act(() => root.unmount());
   place.remove();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-async function show(state: Partial<SyncState>) {
-  const asked = vi.spyOn(api, "connection").mockImplementation(async () => ({ ...works, ...state }));
-  await act(async () =>
+const draw = () =>
+  act(async () =>
     root.render(
       <MemoryRouter>
         <SyncWithServer />
       </MemoryRouter>,
     ),
   );
+async function show(state: Partial<SyncState>) {
+  const asked = vi.spyOn(api, "connection").mockImplementation(async () => ({ ...works, ...state }));
+  await draw();
   return asked;
 }
 
@@ -107,7 +112,7 @@ it("lists what needs the user apart from what only waits", async () => {
   expect(waits).toContain("Note Oak");
   expect(waits).toContain("And 2 more.");
   expect([...place.querySelectorAll("ul a")].map((link) => link.getAttribute("href"))).toEqual([
-    "/?q=abc",
+    "/notes?q=abc",
     "/notes/oak",
   ]);
 });
@@ -211,4 +216,18 @@ it("names the day unless it is today", () => {
   const yesterday = new Date(2026, 11, 25, 14, 5).toISOString();
   expect(timeOrDate(now.toISOString(), "en", now)).not.toContain("2026");
   expect(timeOrDate(yesterday, "en", now)).toBe(fullDate(yesterday, "en"));
+});
+
+it("opens the login with a click only, not with the question that repeats", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ error: "unauthorized", message: "" }, { status: 401 }));
+  await draw();
+  await pass(21_000);
+  expect(said()).toContain(en.errors.unauthorized);
+  expect(loginGate.isClosed).toBe(false);
+  await act(async () => place.querySelector("button")?.click());
+  await pass(1_000);
+  expect(loginGate.isClosed).toBe(true);
+  vi.stubGlobal("fetch", async () => Response.json(works));
+  await act(async () => loginGate.loggedIn());
+  expect(said()).toContain(en.sync.works);
 });

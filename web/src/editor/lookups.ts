@@ -15,7 +15,7 @@ export const lookups = ViewPlugin.fromClass(
     constructor(view: EditorView) {
       const host = view.state.facet(hostFacet);
       const changed = () => view.dispatch({ effects: answersArrived.of(null) });
-      this.notes = new Lookup((title) => host.props.resolveLink(title), changed);
+      this.notes = new Lookup((title, mustAsk) => host.props.resolveLink(title, mustAsk), changed);
       this.files = new Lookup((hash) => host.props.attachmentInfo(hash), changed);
     }
 

@@ -8,13 +8,13 @@ import { editorQuestions, useUploads } from "../components/editorLinks";
 import { TextsLeftForLostNote, TextsLeftForNote } from "../components/LeftBehind";
 import { NoteDetails } from "../components/NoteDetails";
 import { SaveNotices } from "../components/SaveNotices";
+import { useNewNote } from "../components/useNewNote";
 import { Choices, useWaiting } from "../components/Waiting";
 import { today } from "../dates";
 import { NoteEditor, type NoteEditorHandle } from "../editor/NoteEditor";
 import { withSigns } from "../editor/signs";
 import { editorTexts } from "../editor/texts";
 import { NoteLinks } from "../noteLinks";
-import { createOrFind } from "../notes/create";
 import { type EditingView, isReadOnly, isUncertain, type NoteEditing } from "../notes/editing";
 import { usePreferences, useTexts } from "../preferences";
 import { forgetRecent, remember } from "../recentNotes";
@@ -54,6 +54,12 @@ export function NotePage() {
     return () => openNotes.leave(editing);
   }, [editing]);
 
+  useEffect(() => {
+    if (!editing) return;
+    // Only the list of the start page needs it, so a failure must not disturb the note.
+    return whenSeen(() => void api.consult(editing.id).catch(() => {}));
+  }, [editing]);
+
   const tryAgain = () => {
     setError(null);
     setAttempt((count) => count + 1);
@@ -66,6 +72,22 @@ export function NotePage() {
       {editing ? <OpenNote key={editing.id} editing={editing} /> : error === null && <Loading />}
     </>
   );
+}
+
+/** Runs something as soon as the user can see the page: a tab that opens in the background may never be looked at. */
+function whenSeen(run: () => void): (() => void) | undefined {
+  if (!document.hidden) {
+    run();
+    return;
+  }
+  const stop = () => document.removeEventListener("visibilitychange", onChange);
+  const onChange = () => {
+    if (document.hidden) return;
+    stop();
+    run();
+  };
+  document.addEventListener("visibilitychange", onChange);
+  return stop;
 }
 
 const isNotFound = (error: unknown) => error instanceof ApiError && error.kind === "not_found";
@@ -188,14 +210,14 @@ function OpenNote({ editing }: { editing: NoteEditing }) {
             onChange={(body) => editing.edit({ body })}
             onSave={() => void editing.save()}
             {...editorQuestions}
-            resolveLink={(title) => links.resolve(title)}
+            resolveLink={(title, mustAsk) => links.resolve(title, mustAsk)}
             openLink={openLink}
             appendLink={(links) => openNotes.append(editing.id, links)}
             followUpload={followUpload}
           />
         </div>
         <div className="min-[1200px]:w-80 min-[1200px]:shrink-0">
-          <NoteDetails editing={editing} view={view} isReadOnly={isInTrash} />
+          <NoteDetails editing={editing} view={view} isReadOnly={isInTrash} links={links} openLink={openLink} />
         </div>
       </div>
       {missingTitle !== null && <CreateMissing title={missingTitle} onClose={() => setMissingTitle(null)} />}
@@ -274,7 +296,7 @@ function NoteButtons({
       }
     }
     forgetRecent(editing.id);
-    if (isShown.current) navigate("/"); // The user can have opened another note in the meantime.
+    if (isShown.current) navigate("/notes"); // The user can have opened another note in the meantime.
   };
 
   return (
@@ -391,18 +413,13 @@ function SaveStatus({ view }: { view: EditingView }) {
 /** Asks before a click on a link makes a note. */
 function CreateMissing({ title, onClose }: { title: string; onClose: () => void }) {
   const texts = useTexts();
-  const navigate = useNavigate();
-  const [error, setError] = useState<unknown>(null);
+  const newNote = useNewNote();
+  const { error } = newNote;
   const [isBusy, setIsBusy] = useState(false);
   const create = async () => {
     setIsBusy(true);
-    setError(null);
-    try {
-      navigate(`/notes/${await createOrFind(title)}?focus=end`);
-    } catch (failure) {
-      setError(failure);
-      setIsBusy(false);
-    }
+    if (await newNote.create(title)) onClose();
+    else setIsBusy(false);
   };
   return (
     <Dialog label={texts.note.create} onClose={onClose}>

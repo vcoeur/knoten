@@ -111,6 +111,23 @@ func parseMarkdown(body string) markdown {
 	return found
 }
 
+// linksInText finds the links in a text that is not Markdown, so nothing hides them.
+func linksInText(text string) (found []noteLink) {
+	const start = "[["
+	rest := []byte(text)
+	for {
+		position := bytes.Index(rest, []byte(start))
+		if position < 0 {
+			return found
+		}
+		link, length := readNoteLink(rest[position:]) // It stops at the next [[, so no part of the text is read again and again.
+		if link.target != "" {
+			found = append(found, link)
+		}
+		rest = rest[position+max(length, 1):]
+	}
+}
+
 // cleanTag gives a tag the form in which it is stored and compared.
 func cleanTag(tag string) string {
 	return norm.NFC.String(strings.ToLower(norm.NFC.String(tag)))

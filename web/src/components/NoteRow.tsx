@@ -18,11 +18,14 @@ export function NoteRow({
   note,
   query = "",
   isChosen = false,
+  hasDate = true,
   onOpen,
 }: {
   note: NoteSummary & { excerpt?: string };
   query?: string;
   isChosen?: boolean;
+  /** The date of the last change says nothing in a list with another order. */
+  hasDate?: boolean;
   onOpen?: () => void;
 }) {
   const { language } = usePreferences();
@@ -50,13 +53,15 @@ export function NoteRow({
         </span>
         <span className="flex shrink-0 items-center gap-2">
           {note.hidden && <HiddenMark />}
-          <time
-            className="hidden text-xs text-muted-foreground sm:inline"
-            dateTime={note.updated}
-            title={fullDate(note.updated, language)}
-          >
-            {relativeDate(note.updated, language)}
-          </time>
+          {hasDate && (
+            <time
+              className="hidden text-xs text-muted-foreground sm:inline"
+              dateTime={note.updated}
+              title={fullDate(note.updated, language)}
+            >
+              {relativeDate(note.updated, language)}
+            </time>
+          )}
           <KindBadge kind={note.kind} />
         </span>
       </span>

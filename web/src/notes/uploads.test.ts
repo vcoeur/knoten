@@ -34,6 +34,15 @@ it("counts an upload until it has ended, and names one that failed after its pag
   expect(uploads.failed).toEqual([]);
 });
 
+it("tells when an upload begins and ends", async () => {
+  const uploads = new Uploads();
+  const counts: number[] = [];
+  uploads.subscribe(() => counts.push(uploads.keys.length));
+  const isShown = () => true;
+  await uploads.follow("leaf.txt", note, isShown, async () => {});
+  expect(counts).toEqual([1, 0]);
+});
+
 it("does not count what the user has agreed to lose", () => {
   const uploads = new Uploads();
   void uploads.follow(

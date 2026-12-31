@@ -40,6 +40,7 @@ export class Uploads {
   ): Promise<Result> {
     const key = `${prefix}${newRevisionId()}`;
     this.running.add(key);
+    this.tell();
     try {
       return await work();
     } catch (error) {
@@ -47,12 +48,14 @@ export class Uploads {
       throw error;
     } finally {
       this.running.delete(key);
+      this.tell();
     }
   }
 
   /** The user has agreed to lose what is still running, so nothing may ask about it any more. */
   forgetRunning(): void {
     this.running.clear();
+    this.tell();
   }
 
   dismiss(key: string): void {
@@ -61,6 +64,10 @@ export class Uploads {
 
   private show(failed: FailedUpload[]): void {
     this.failed = failed;
+    this.tell();
+  }
+
+  private tell(): void {
     for (const listener of this.listeners) listener();
   }
 }

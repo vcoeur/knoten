@@ -3,6 +3,7 @@ import { encodeChanges, encodeContent } from "../notes/content";
 import type {
   Attachment,
   Caller,
+  Consulted,
   Device,
   Ended,
   ErrorDocument,
@@ -67,6 +68,8 @@ interface Options {
   signal?: AbortSignal | undefined;
   mayTakeLong?: boolean;
   isLogin?: boolean;
+  /** For what the user did not ask for: without a login it fails, and leaves the page as it is. */
+  neverOpensLogin?: boolean;
 }
 
 let hasBeenLoggedIn = false;
@@ -120,6 +123,7 @@ async function request(method: string, path: string, options: Options = {}): Pro
     if (!needsLogin) throw error;
     // The first page after a click on the login link in a web mail can come before its cookie counts.
     if (attempt === 1 && !hasBeenLoggedIn) await new Promise((resolve) => setTimeout(resolve, pauseBeforeSecondTry));
+    else if (options.neverOpensLogin) throw error;
     else await loginGate.waitForLogin(hasBeenLoggedIn);
     options.signal?.throwIfAborted();
   }
@@ -131,6 +135,22 @@ async function ask<Answer>(method: string, path: string, options?: Options): Pro
     return JSON.parse(text) as Answer;
   } catch {
     throw new NoAnswer("the answer is not JSON");
+  }
+}
+
+const changeListeners = new Set<() => void>();
+
+/** Calls `listener` after each request of this page that can have changed a note. Returns what ends that. */
+export function onNoteChange(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => void changeListeners.delete(listener);
+}
+
+async function askToChange<Answer>(method: string, path: string, options?: Options): Promise<Answer> {
+  try {
+    return await ask<Answer>(method, path, options);
+  } finally {
+    for (const listener of changeListeners) listener(); // Also after an error: the change may have been saved.
   }
 }
 
@@ -154,6 +174,7 @@ function readContent<Document extends NoteDocument | RevisionDocument>(json: str
 export interface NoteChoice {
   kind?: string | undefined;
   tag?: string | undefined;
+  order?: "updated" | "created";
   limit?: number;
   offset?: number;
 }
@@ -177,7 +198,9 @@ export const api = {
   me: () => ask<Caller>("GET", "/api/v1/me"),
   limits: () => ask<Limits>("GET", "/api/v1/limits"),
   status: () => ask<Status>("GET", "/api/v1/status"),
-  connection: () => ask<SyncState>("GET", "/api/v1/connection"),
+  /** The pages repeat this question by themselves. */
+  connection: (signal?: AbortSignal) => ask<SyncState>("GET", "/api/v1/connection", { signal, neverOpensLogin: true }),
+  syncNow: () => ask<SyncState>("POST", "/api/v1/connection/sync"),
   check: (signal: AbortSignal) => ask<Health>("GET", "/api/v1/check", { signal, mayTakeLong: true }),
 
   list: (choice: NoteChoice, signal?: AbortSignal) =>
@@ -193,14 +216,18 @@ export const api = {
     ask<Page<OpenConflict>>("GET", withQuery("/api/v1/conflicts", { offset, limit, note }), { signal }),
   inbox: (offset: number, limit: number) =>
     ask<Page<NoteSummary>>("GET", withQuery("/api/v1/inbox", { offset, limit })),
+  consulted: (offset: number, limit: number, signal?: AbortSignal) =>
+    ask<Page<NoteSummary>>("GET", withQuery("/api/v1/consulted", { offset, limit }), { signal }),
+  /** Tells that the user has opened a note. */
+  consult: (id: string) => ask<Consulted>("POST", `${notePath(id)}/consulted`, { neverOpensLogin: true }),
   /** With the same `id` and text again, it makes nothing new. */
   capture: (text: string, id: string) =>
-    ask<SavedNote>("POST", "/api/v1/inbox", { json: JSON.stringify({ text, id }) }),
+    askToChange<SavedNote>("POST", "/api/v1/inbox", { json: JSON.stringify({ text, id }) }),
   resolve: async (title: string) =>
     title === "" ? null : (await ask<ResolvedTitle>("GET", withQuery("/api/v1/resolve", { title }))).note,
 
   create: (content: Partial<NoteContent> & { title: string }) =>
-    ask<SavedNote>("POST", "/api/v1/notes", { json: encodeContent(content) }),
+    askToChange<SavedNote>("POST", "/api/v1/notes", { json: encodeContent(content) }),
   read: async (id: string, signal?: AbortSignal): Promise<LoadedNote> => {
     const { summary, content } = readContent<NoteDocument>(await request("GET", notePath(id), { signal }));
     const { revision, ...note } = summary;
@@ -211,13 +238,14 @@ export const api = {
    * is still on its way is then refused when it arrives.
    */
   change: (id: string, from: string, changes: NoteChanges, newRevision?: string) =>
-    ask<SavedNote>("PATCH", notePath(id), { json: encodeChanges(from, changes, newRevision) }),
-  remove: (id: string, from?: string) => ask<SavedNote>("DELETE", withQuery(notePath(id), { from })),
+    askToChange<SavedNote>("PATCH", notePath(id), { json: encodeChanges(from, changes, newRevision) }),
+  remove: (id: string, from?: string) => askToChange<SavedNote>("DELETE", withQuery(notePath(id), { from })),
   restore: (id: string, options: { from?: string; title?: string } = {}) =>
-    ask<SavedNote>("POST", `${notePath(id)}/restore`, { json: JSON.stringify(options) }),
+    askToChange<SavedNote>("POST", `${notePath(id)}/restore`, { json: JSON.stringify(options) }),
   revert: (id: string, revision: string, from: string) =>
-    ask<SavedNote>("POST", `${notePath(id)}/revert`, { json: JSON.stringify({ revision, from }) }),
-  purge: (id: string, from?: string) => ask<PurgedNote>("POST", `${notePath(id)}/purge`, { json: revisionBody(from) }),
+    askToChange<SavedNote>("POST", `${notePath(id)}/revert`, { json: JSON.stringify({ revision, from }) }),
+  purge: (id: string, from?: string) =>
+    askToChange<PurgedNote>("POST", `${notePath(id)}/purge`, { json: revisionBody(from) }),
   links: (id: string, offset: number) =>
     ask<Page<NoteLink>>("GET", withQuery(`${notePath(id)}/links`, { limit: 200, offset })),
   backlinks: (id: string, offset: number, signal?: AbortSignal) =>

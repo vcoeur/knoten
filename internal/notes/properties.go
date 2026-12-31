@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -100,6 +102,46 @@ func (p Properties) With(values map[string]json.RawMessage, removed []string) (P
 		return Properties{}, err
 	}
 	return ParseProperties(text)
+}
+
+// LinkTargets returns the titles in the [[links]] of the values, as written and in their order. It has the links that count as links of
+// a note with these properties, and no others.
+func (p Properties) LinkTargets() (targets []string) {
+	for _, link := range readContent(Content{Properties: p}).links {
+		targets = append(targets, link.target)
+	}
+	return targets
+}
+
+// links returns the [[links]] in all texts among the values, at any depth. It goes through the keys of each object in their sorted
+// order, so that every device finds the same links in the same order.
+func (p Properties) links() []noteLink {
+	if !strings.Contains(p.canonical, "[[") { // Most notes. Also two lists in each other start like this.
+		return nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(p.canonical))
+	decoder.UseNumber() // A number can be too large for Go.
+	var values map[string]any
+	if decoder.Decode(&values) != nil {
+		return nil // They are damaged, which Check finds by the hash of the revision.
+	}
+	return appendLinks(nil, values)
+}
+
+func appendLinks(found []noteLink, value any) []noteLink {
+	switch value := value.(type) {
+	case string:
+		return append(found, linksInText(value)...)
+	case []any:
+		for _, element := range value {
+			found = appendLinks(found, element)
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(value)) {
+			found = appendLinks(found, value[key])
+		}
+	}
+	return found
 }
 
 // storedProperties trusts a text that this package wrote.

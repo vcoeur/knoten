@@ -52,6 +52,8 @@ type Options struct {
 	Log io.Writer
 	// SyncState tells the owner how this database syncs with another server. It is nil if nothing does that, and can be set until Run.
 	SyncState func(context.Context) (exchange.SyncState, error)
+	// SyncNow asks for a sync at once and does not wait for it. It is set together with SyncState, which then tells of it.
+	SyncNow func()
 }
 
 // Server is a server that already listens. Run makes it answer.

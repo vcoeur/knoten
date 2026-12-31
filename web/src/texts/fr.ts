@@ -25,6 +25,13 @@ export const fr: Texts = {
     recent: "Notes récentes",
     skip: "Aller au contenu",
   },
+  start: {
+    title: "Accueil",
+    added: "Dernières notes ajoutées",
+    noneAdded: "Aucune note.",
+    consulted: "Dernières notes consultées",
+    noneConsulted: "Les notes que vous ouvrez apparaissent ici.",
+  },
   common: {
     loading: "Chargement…",
     tryAgain: "Réessayer",
@@ -94,7 +101,7 @@ export const fr: Texts = {
     withPassword: "Utiliser le mot de passe",
   },
   list: {
-    title: "Notes",
+    title: "Toutes les notes",
     searchLabel: "Rechercher dans les notes",
     placeholder: "Rechercher, ou saisir un nouveau titre…",
     filters: "Filtres",
@@ -112,6 +119,7 @@ export const fr: Texts = {
     keys: { open: "ouvrir", newTab: "nouvel onglet", choose: "choisir" },
   },
   note: {
+    new: "Nouvelle note",
     title: "Titre",
     save: "Enregistrer",
     saved: "Enregistré",
@@ -197,6 +205,7 @@ export const fr: Texts = {
     doesNotFit: "La valeur ne convient pas à ce type. Elle reste telle quelle tant que vous ne la changez pas.",
     exists: "Une propriété porte déjà ce nom.",
     openAddress: "Ouvrir l’adresse",
+    edit: "Modifier",
     newItem: "Une autre entrée",
     item: (name, position) => `${named(name)}, entrée ${position}`,
   },
@@ -309,6 +318,12 @@ export const fr: Texts = {
   },
   sync: {
     title: "Synchronisation avec un serveur",
+    now: "Synchroniser maintenant",
+    syncing: "Synchronisation en cours…",
+    allSynced: "Tout est synchronisé.",
+    unsaved: "La synchronisation fonctionne. Quelque chose n’est pas encore enregistré ici.",
+    pending: "Des notes attendent la prochaine synchronisation.",
+    details: "Voir les réglages",
     notConnected:
       "Cette base n’est pas connectée à un serveur. Pour la synchroniser avec votre propre serveur, créez-y un code et lancez `knoten connect` sur cet ordinateur.",
     badConnection: "La synchronisation ne marche pas : la connexion au serveur est inutilisable.",
@@ -397,6 +412,7 @@ export const fr: Texts = {
       search: "Rechercher",
       today: "Note du jour",
       insertDate: "Insérer la date du jour",
+      newNote: "Nouvelle note",
     },
     sessions: "Connexions",
     sessionsHelp:

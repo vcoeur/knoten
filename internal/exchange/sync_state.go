@@ -44,6 +44,7 @@ type SyncState struct {
 	Error       *string       `json:"error"`
 	Message     string        `json:"message"`
 	LastSuccess *Moment       `json:"last_success"` // When the last sync that worked ended. Nil if none has since the server started.
+	Syncing     bool          `json:"syncing"`      // A sync runs, or was asked for and has not begun.
 	Waiting     []SyncWaiting `json:"waiting"`      // After that sync.
 	MoreWaiting int           `json:"more_waiting"`
 	NeedOwner   int           `json:"need_owner"` // Of all that wait.

@@ -71,11 +71,13 @@ These limits keep one note from making later saves slow, or from needing too muc
 | Body | 10 MB, 500,000 lines, 1,000,000 words in total and 100,000 different words |
 | Title, each alias, the kind, and the name and media type of an attachment | 1,000 bytes each. For a title or an alias, this also counts for the form used to compare it, without its case, which can be a little longer |
 | Title, aliases and properties together | 1 MB |
-| Links, tags, aliases and attachments together | 20,000 |
+| Links in the body, tags, aliases and attachments together | 20,000 |
 
 A note or an attachment over a limit is refused with an error that names the limit. What leaves the content as it is, is never refused for this reason: moving a note to the trash, restoring it under its own title, purging it, and hiding or showing it.
 
 A link target or a tag of more than 1,000 bytes stays in the text, but it is not recorded as a link or a tag. No note can have such a title.
+
+Links in properties have a limit that refuses nothing: the first 5,000 are recorded, in the order below, and further ones only stay in the text. knoten 1.0 does not know these links. If they counted for the 20,000, a device and a server of different versions would not accept the same notes.
 
 ### Links and tags
 
@@ -85,6 +87,8 @@ A link target or a tag of more than 1,000 bytes stays in the text, but it is not
 - Renaming a note keeps its old title as an alias and changes no other note.
 - `#tag` starts with a letter and can contain letters of any alphabet, digits, `-`, `_` and `/`. Tags are stored in lowercase. A `-`, `_` or `/` at the end is not part of the tag.
 - Links and tags inside code or HTML do not count. Neither do tags in headings, in links and in web addresses.
+- **Links in properties count like those in the body**: in the lists of links and of backlinks, in the graph, and among the links that lead nowhere. They are read from every text among the values, also in lists and in objects within objects, but not from the names. Such a text is not Markdown, so code or HTML around a link does not hide it. They come after the links of the body, in the order of the sorted names, so they are the same on every device. A `#tag` in a property is no tag.
+- The web pages show links only in properties of the types text and list, and not in a value that is a web address as a whole. So a note can be among the backlinks because of a property in which the pages show no link, such as an object that is edited as JSON.
 - Lists more than 20 levels deep, and quotes more than 40 levels deep, are read as plain text. In a mix, a list counts as two quotes. This keeps the time to read a note in step with its length.
 
 Two notes can still share a title: an agent is not told about a hidden note with the title it chooses, and sync brings together notes made on two devices. `EqualTitles` lists them. Links with such a title lead to a hidden note first, which only the owner can see, then to the oldest note, then to the one with the lowest id.
@@ -206,6 +210,15 @@ Some traces remain. How long it takes to follow links depends on all notes, also
 
 This is a rule that knoten applies, not encryption: a program that can open the database file with its key can read everything.
 
+### The notes consulted last
+
+The web pages tell the server which notes you open. The table `consulted_notes` keeps the last 200 of them in their order, without a date. Opening a note is no change of it: it makes no revision and draws no number for sync.
+
+- **The list belongs to one database.** No sync takes it to another one, and only the owner can read it or add to it.
+- A note in the trash keeps its place but is not shown. A purge removes it from the list.
+- It cannot be computed from the notes, so `Repair` keeps it, and only removes entries without a note. `Check` finds these as rows that refer to nothing.
+- A backup has the list, and restoring it brings back the list of that time.
+
 ### Checking and repairing
 
 `Check` tests the database file, then compares every note with its latest revision, every revision and attachment with its hash, and search, links, tags and the numbers for sync with the notes. It names the note that each problem belongs to. `Repair` rebuilds search, links and tags in short steps, so other programs can work, but a search can miss notes until it is done. It never changes a note, a revision or an attachment, so it cannot bring back damaged content: that needs a backup. An attachment that a note mentions and that is not there is no problem for either: it can still come from another device, and a text can give any hash as an example.
@@ -219,12 +232,13 @@ This is a rule that knoten applies, not encryption: a program that can open the 
 
 One server keeps the notes that all devices of the owner share. A device takes over what is new there, merges it with its own changes, and sends the result. **The server never merges: it accepts a change only if it continues from the revision that it has.** So its history only moves forward, also when its own pages and agents change notes.
 
-The rules for both sides are in `internal/notes/`: the comment at the start of `sync.go` shows one round. The server offers them to paired devices with [a few calls](api.md#sync). The side of the device is the library `internal/sync/`: it pairs a database with a server, and runs one round over HTTP. [The commands for sync](commands.md#sync) use it, and `knoten serve` runs a round by itself after a change and every minute.
+The rules for both sides are in `internal/notes/`: the comment at the start of `sync.go` shows one round. The server offers them to paired devices with [a few calls](api.md#sync). The side of the device is the library `internal/sync/`: it pairs a database with a server, and runs one round over HTTP. [The commands for sync](commands.md#sync) use it, and `knoten serve` runs a round by itself after a change and every minute, or when the web pages ask for one.
 
 ### What each side knows
 
 - Every change of a note, and every purge, gets a number that is never given again, and a random mark. A device remembers the last pair that it read, and the newest one that the server had at its last answer. **A server that was restored from a backup does not know these pairs any more.** Then the device compares everything, and sends again what is missing. This is why that newest pair comes with each change that is sent, also with a part of a note, each request for more changes, and each request for the revisions of a note. Nothing that such a server says makes a device confirm or forget something.
 - A device remembers for each note which revision the server has. What differs from it waits to be sent. Changes that hide a note go first, also before the device takes over what is new, because agents can read the note on the server until then.
+- **The web pages can ask for a sync at once** (`Device.SyncNow` in `internal/sync/`). This only wakes the loop that syncs by itself (`Device.Follow`), so no second round runs beside the first, and many requests give one more round at most. The pause after an error, or after a sync in which the server had no room for a note, stays: the server may have asked for it, or needs the time. Only the pause after the server could not be reached is cut short: nobody asked for that one, and the network can be back.
 - **A device needs one lock for its database during a whole round**, also against other programs. Two rounds at once can lose a note: one of them compares everything after a restore, while the other still confirms what it received before. Reading and writing notes needs no such lock. The lock is on `<name>.syncing`, an empty file beside the database that stays there. A second round does not wait: it is refused.
 - **A device keeps its server in `<name>.connection`, a file beside the database**: the address, the id of the server, its own id and name there, and its token. Only the owner may read it, as the key file (on Windows, [nothing checks this](#encryption-key)), and it is replaced as a whole. It is not in the database, so a backup of the database holds no token. Removing the file disconnects the device, and its notes stay.
 - Received revisions wait in a table of their own until all of a note are there. Then the note changes in one transaction. What waits for more than a week is removed when revisions arrive the next time, also what a removed device has left. Everything that waits of a note is removed if one of its revisions is refused. Each sender can have at most 1 GB there. Each text is compared with its hash again before it is used.
@@ -285,6 +299,7 @@ The source is in `web/`: React and TypeScript, with CodeMirror as the editor. `m
 - The pages settle a conflict of sync in `web/src/notes/conflicts.ts`, always about the two versions that they have shown. The version that is not kept is in the trash or in the history afterwards. If a change had no answer, the next choice in this tab first makes a new revision without changes, so that the server refuses the earlier request if it arrives late.
 - Text that is not saved is kept in the IndexedDB of the browser, less than a second after it was typed. Each browser tab has its own. If a tab is closed, the others offer its text.
 - A property is sent as the JSON that the server gave, unless the user has changed it. So a number keeps its digits. What the form cannot show is edited as JSON.
+- What the start page shows as consulted comes from the database, so it is the same in every browser.
 - The types of the answers are written by hand in `web/src/api/documents.ts`. `make web-test` compares them with the answers of the real program.
 
 ## Development

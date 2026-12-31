@@ -61,7 +61,7 @@ knoten edit "A title" --from R... --body-file /path/to/new.md --json
 - To only add at the end, use `append`. It needs no revision.
 - Also with `edit`: `--title`, `--kind`, `--alias` (replaces all of them), `--set-property key=text`, `--set-property-json key=JSON`, `--unset-property key`.
 - `knoten rename "Old" "New"` keeps the old title as an alias, so links keep working.
-- Link with `[[Title]]` or `[[Title|shown text]]`. Tag with `#tag` in the text.
+- Link with `[[Title]]` or `[[Title|shown text]]`, in the text or in the value of a property. Tag with `#tag` in the text.
 - `knoten inbox add --body-file FILE --json` captures something quickly. It also takes a file or a web address: `knoten inbox add ./photo.jpg --json`.
 - `knoten upload FILE --json` stores a file and gives the `link` to write in a note. `knoten download HASH -o PATH` saves it.
 

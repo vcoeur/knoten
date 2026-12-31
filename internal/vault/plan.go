@@ -416,6 +416,13 @@ func (i *importer) compare() error {
 		}
 		i.options.Progress.tell(StageCompare, position, len(i.files))
 		seen := map[string]bool{}
+		addLink := func(target string, to []*sourceFile) {
+			link := foldTitle(target) + "\x00" + pathsOf(to)
+			if !seen[link] {
+				seen[link] = true
+				file.links = append(file.links, noteLink{target, to})
+			}
+		}
 		note, replaced, err := i.loadReporting(file, func(found reference, resolved resolution) {
 			switch {
 			case resolved.replacement != "":
@@ -428,22 +435,26 @@ func (i *importer) compare() error {
 					i.change(file, FindingLinkAmbiguous, fmt.Sprintf("%s can mean %d files with this name: the one with the shortest path was taken", before, resolved.sameNames))
 				}
 			case resolved.isMarkdown:
-				i.change(file, FindingLinkKept, "the link to the file "+found.target+" stays as it is, and leads to no note")
+				i.reportKeptLink(file, found.target)
 			case found.form == addressReference:
 			case len(resolved.notes) == 0 && found.form == embedReference && fileExtension.MatchString(found.target) && !file.isExact:
 				i.missingAttachment(file, found.target)
 			default:
-				link := foldTitle(found.target) + "\x00" + pathsOf(resolved.notes)
-				if !seen[link] {
-					seen[link] = true
-					file.links = append(file.links, noteLink{found.target, resolved.notes})
-				}
+				addLink(found.target, resolved.notes)
 			}
 		})
 		if err != nil {
 			return fmt.Errorf("%s: %w", file.path, err)
 		}
 		file.replaced = replaced
+		for _, target := range note.Content.Properties.LinkTargets() {
+			meant := i.findNotes(file, target)
+			if len(meant) == 0 && i.isOtherFile(file, target) {
+				i.reportKeptLink(file, target)
+				continue
+			}
+			addLink(target, meant)
+		}
 		if err := i.findExportedAttachments(file, note); err != nil {
 			return err
 		}
@@ -457,6 +468,20 @@ func (i *importer) compare() error {
 		return err
 	}
 	return i.compareAttachments()
+}
+
+func (i *importer) reportKeptLink(file *sourceFile, target string) {
+	i.change(file, FindingLinkKept, "the link to the file "+target+" stays as it is, and leads to no note")
+}
+
+// isOtherFile tells whether a link in a property leads to a file that is not a note. Properties stay as they are, so such a link never
+// becomes one to an attachment.
+func (i *importer) isOtherFile(file *sourceFile, target string) bool {
+	if file.isExact {
+		return false
+	}
+	name, _ := i.findOther(file, target)
+	return name != ""
 }
 
 func pathsOf(files []*sourceFile) string {
@@ -577,7 +602,7 @@ func (i *importer) reportTakenLinks(file *sourceFile) error {
 func (i *importer) reportUnused() error {
 	for name := range i.others {
 		if i.attachments[name] == nil && !i.unreadable[name] {
-			i.skip(name, FindingUnusedFile, "no link that knoten can read leads to this file")
+			i.skip(name, FindingUnusedFile, "no link in a text that knoten can read leads to this file")
 		}
 	}
 	slices.SortStableFunc(i.report.NotImported, func(a, b Finding) int { return strings.Compare(a.File, b.File) })

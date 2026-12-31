@@ -92,6 +92,10 @@ export interface RevisionDocument extends RevisionSummary {
   properties: Record<string, unknown>;
 }
 
+export interface Consulted {
+  consulted: boolean;
+}
+
 export interface PurgedNote {
   purged_id: string;
 }
@@ -187,6 +191,8 @@ export interface SyncState {
   error: string | null;
   message: string;
   last_success: string | null;
+  /** A sync runs, or was asked for and has not begun. */
+  syncing: boolean;
   waiting: SyncWaiting[];
   more_waiting: number;
   need_owner: number;

@@ -23,7 +23,8 @@ export class Lookup<Value> {
   private isStopped = false;
 
   constructor(
-    private readonly ask: (key: string) => Promise<Value | null>,
+    /** With `mustAsk`, an answer that is known from before is not enough. */
+    private readonly ask: (key: string, mustAsk?: boolean) => Promise<Value | null>,
     private readonly changed: () => void,
   ) {}
 
@@ -50,7 +51,7 @@ export class Lookup<Value> {
 
   /** Asks now, even if an answer is known, and passes on a failure. */
   async refresh(key: string): Promise<Value | null> {
-    const value = await this.ask(key);
+    const value = await this.ask(key, true);
     this.store(key, value ? { state: "found", value } : { state: "missing" });
     return value;
   }

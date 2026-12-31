@@ -98,10 +98,15 @@ func TestCallsWithALimitOfTime(t *testing.T) {
 			_, err := notebook.Revisions(ctx, Owner(), note.ID, Page{})
 			return err
 		},
-		"List":  func(ctx context.Context) error { _, err := notebook.List(ctx, Owner(), Filter{}, Page{}); return err },
-		"Inbox": func(ctx context.Context) error { _, err := notebook.List(ctx, Owner(), Inbox, Page{}); return err },
-		"Trash": func(ctx context.Context) error { _, err := notebook.Trash(ctx, Owner(), Page{}); return err },
-		"Kinds": func(ctx context.Context) error { _, err := notebook.Kinds(ctx, Owner(), Page{}); return err },
+		"List": func(ctx context.Context) error { _, err := notebook.List(ctx, Owner(), Filter{}, Page{}); return err },
+		"ListByCreation": func(ctx context.Context) error {
+			_, err := notebook.ListByCreation(ctx, Owner(), Filter{}, Page{})
+			return err
+		},
+		"Consulted": func(ctx context.Context) error { _, err := notebook.Consulted(ctx, Owner(), Page{}); return err },
+		"Inbox":     func(ctx context.Context) error { _, err := notebook.List(ctx, Owner(), Inbox, Page{}); return err },
+		"Trash":     func(ctx context.Context) error { _, err := notebook.Trash(ctx, Owner(), Page{}); return err },
+		"Kinds":     func(ctx context.Context) error { _, err := notebook.Kinds(ctx, Owner(), Page{}); return err },
 		"OpenConflicts": func(ctx context.Context) error {
 			_, err := notebook.OpenConflicts(ctx, Owner(), "", Page{})
 			return err

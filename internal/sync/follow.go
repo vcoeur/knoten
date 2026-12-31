@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vcoeur/knoten/internal/notes"
@@ -76,6 +77,67 @@ type Following struct {
 	MoreWaiting, NeedOwner int
 
 	pairing pairing
+	// quietUntil is the end of a pause that SyncNow must not cut short, or zero.
+	quietUntil time.Time
+}
+
+// demand is what SyncNow and Follow tell each other.
+type demand struct {
+	woken chan struct{} // Has one entry if Follow shall look at once.
+
+	mutex sync.Mutex
+	// isAsked means that a sync was asked for and has not begun, and isRunning that one runs, or that Follow looks whether it can.
+	isAsked, isRunning bool
+}
+
+func (d *demand) ask() {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	d.isAsked = true
+}
+
+// take tells whether a sync was asked for, which then counts as running. What is asked for from here on is about the next one.
+func (d *demand) take() (wasAsked bool) {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	wasAsked = d.isAsked
+	d.isAsked, d.isRunning = false, wasAsked
+	return wasAsked
+}
+
+func (d *demand) setRunning(isRunning bool) {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	d.isRunning = isRunning
+}
+
+// SyncNow asks Follow, which must run on this Device, for a sync at once, and does not wait for it. If one runs, a single other one
+// follows it, however often this is called.
+//
+// It does nothing if no sync can work with the connection, or if there is none. A pause after a round stays too: the server has asked for
+// it, or the pauses keep a server that does not work from keeping this device busy. Only one after ErrUnreachable is cut short, because
+// nobody asked for that one, and the network can be back.
+func (d *Device) SyncNow() {
+	connection, err := d.Connection()
+	if err != nil {
+		return
+	}
+	if known := d.Following(connection); known.State == Stopped || time.Now().Before(known.quietUntil) {
+		return
+	}
+	d.demand.ask()
+	select {
+	case d.demand.woken <- struct{}{}:
+	default:
+	}
+}
+
+// IsSyncing tells whether Follow runs a sync, or was asked for one that has not begun. Once it is false, Following tells how that sync
+// ended.
+func (d *Device) IsSyncing() bool {
+	d.demand.mutex.Lock()
+	defer d.demand.mutex.Unlock()
+	return d.demand.isAsked || d.demand.isRunning
 }
 
 // Following tells how the sync with a connection is, if Follow runs on this Device. It never waits for a round. A connection that cannot
@@ -92,8 +154,8 @@ func (d *Device) Following(connection Connection) Following {
 const worksInPart = "sync works, but some notes or files "
 
 // Follow syncs the database by itself until ctx is cancelled: at once, soon after a change of the notes, and at the latest after
-// pace.Rest, or later if a round asks for more time. If files are left and new ones have moved, it goes on at the next look. It
-// returns when nothing of it runs any more, so the database can then be closed.
+// pace.Rest, or later if a round asks for more time. SyncNow brings a sync forward. If files are left and new ones have moved, it goes on
+// at the next look. It returns when nothing of it runs any more, so the database can then be closed.
 //
 // It sees when another program connects or disconnects the database. Without a connection it only looks for one, and after an error
 // that no later round can mend it waits for another connection.
@@ -103,11 +165,14 @@ const worksInPart = "sync works, but some notes or files "
 func (d *Device) Follow(ctx context.Context, pace Pace, log *slog.Logger) {
 	f := &follower{Device: d, pace: pace, log: log}
 	for ctx.Err() == nil {
+		f.isAsked = d.demand.take()
 		f.lookSafely(ctx)
 		known := f.known // A copy, because the next look changes f.known while others read this.
 		d.following.Store(&known)
+		d.demand.setRunning(false) // After the state is told, as IsSyncing promises.
 		select {
 		case <-ctx.Done():
+		case <-d.demand.woken:
 		case <-time.After(pace.Look):
 		}
 	}
@@ -120,6 +185,7 @@ type follower struct {
 	log  *slog.Logger
 
 	connection Connection // The zero one if there is none.
+	isAsked    bool       // SyncNow has asked for this look.
 	isOver     bool       // No round can succeed with this connection.
 	next       time.Time  // When a round is due, also without a change.
 	isPausing  bool       // A change does not bring the next round forward.
@@ -180,7 +246,8 @@ func (f *follower) start(connection Connection) {
 }
 
 func (f *follower) isDue(ctx context.Context) bool {
-	if !time.Now().Before(f.next) {
+	now := time.Now()
+	if !now.Before(f.next) || f.isAsked && !now.Before(f.known.quietUntil) {
 		return true
 	}
 	if f.isPausing {
@@ -197,6 +264,7 @@ func (d *Device) newestChange(ctx context.Context) (notes.Position, error) {
 }
 
 func (f *follower) sync(ctx context.Context) {
+	f.demand.setRunning(true)
 	// From before the round, so that a change during it is not missed. What the round receives is a change too, so a short round follows.
 	newest, _ := f.newestChange(ctx) // If the database fails, the round tells it.
 	limited, cancel := context.WithTimeout(ctx, f.pace.Longest)
@@ -210,6 +278,10 @@ func (f *follower) sync(ctx context.Context) {
 			"count", result.Conflicts)
 	}
 	f.next, f.isPausing = time.Now().Add(max(f.pace.Rest, result.RetryAfter)), result.RetryAfter > 0
+	f.known.quietUntil = time.Time{}
+	if f.isPausing && !errors.Is(err, ErrUnreachable) {
+		f.known.quietUntil = f.next
+	}
 	switch {
 	case ctx.Err() != nil:
 	case err == nil:
@@ -220,6 +292,9 @@ func (f *follower) sync(ctx context.Context) {
 		f.tellSuccess(result)
 	case errors.Is(err, ErrRoundRunning), errors.Is(err, ErrNotConnected), errors.Is(err, ErrBadConnection):
 		f.next = time.Time{} // Another program is at work. The next look tries again, or tells what is wrong with the connection.
+		if f.isAsked && errors.Is(err, ErrRoundRunning) {
+			f.demand.ask()
+		}
 	case limited.Err() != nil:
 		f.become(Failed, nil, slog.LevelWarn, "a sync took too long and was stopped. The next one goes on from there", "limit", f.pace.Longest)
 	case slices.ContainsFunc(final, func(reason error) bool { return errors.Is(err, reason) }):

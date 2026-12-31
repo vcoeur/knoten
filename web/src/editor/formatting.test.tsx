@@ -110,6 +110,7 @@ describe("a link", () => {
     click(missing);
     await editor.settle();
     expect(editor.props.openLink).toHaveBeenLastCalledWith({ missingTitle: "Missing" }, false);
+    expect(editor.props.resolveLink).toHaveBeenLastCalledWith("Missing", true); // What was known before is not enough.
   });
 
   it("is only followed with Ctrl where the cursor is", async () => {

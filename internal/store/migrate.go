@@ -254,6 +254,15 @@ var migrations = []string{
 		identity TEXT    NOT NULL
 	) STRICT;
 	INSERT INTO access_identity VALUES (1, lower(hex(randomblob(16))))`,
+
+	// This version also marks that links are read from properties, see derivedRules in the notes package.
+	`-- The notes that the owner opened last. This cannot be rebuilt, concerns only this database, and no device or agent learns of it.
+	CREATE TABLE consulted_notes (
+		note     INTEGER PRIMARY KEY REFERENCES notes(number) ON DELETE CASCADE,
+		position INTEGER NOT NULL UNIQUE -- The highest is the last. No date, because a clock can be set back.
+	) STRICT;
+
+	CREATE INDEX notes_live_created ON notes(created_at, id) WHERE deleted_at IS NULL`,
 }
 
 // migrate applies the missing changes in one transaction: the database gets all of them or none.

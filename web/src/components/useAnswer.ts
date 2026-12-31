@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
+import { api } from "../api/client";
 import type { Page } from "../api/documents";
+import { loginGate } from "../api/loginGate";
 import { pageOf } from "./Pagination";
 
 interface Found<Answer> {
@@ -15,12 +17,14 @@ export function useAnswer<Answer>(key: string, ask: (signal: AbortSignal) => Pro
   const [found, setFound] = useState<Found<Answer>>({ key: null, answer: null, error: null });
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(ask);
+  const asking = useRef<AbortController>(null);
   useEffect(() => {
     latest.current = ask;
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt asks again
   useEffect(() => {
     const controller = new AbortController();
+    asking.current = controller;
     const { signal } = controller;
     latest.current(signal).then(
       (answer) => signal.aborted || setFound({ key, answer, error: null }),
@@ -29,16 +33,27 @@ export function useAnswer<Answer>(key: string, ask: (signal: AbortSignal) => Pro
     return () => controller.abort();
   }, [key, attempt]);
   const askAgain = useCallback(() => setAttempt((count) => count + 1), []);
-  return { answer: found.answer, error: found.error, isCurrent: found.key === key, askAgain };
+  /** For what another call has answered. An answer that is still on its way is older. */
+  const take = useCallback((answer: Answer) => {
+    asking.current?.abort();
+    setFound((before) => ({ ...before, answer, error: null }));
+  }, []);
+  return { answer: found.answer, error: found.error, isCurrent: found.key === key, askAgain, take };
 }
 
-/** Asks again some time after each answer, but only while the user can see the page, and at once when it is seen again. */
-export function useRenewal({ answer, error, askAgain }: ReturnType<typeof useAnswer>, pause: number): void {
+/**
+ * Asks again some time after each answer, but only while the user can see the page, and at once when it is seen again. Without a
+ * `pause`, only then.
+ */
+export function useRenewal(
+  { answer, error, askAgain }: Pick<ReturnType<typeof useAnswer>, "answer" | "error" | "askAgain">,
+  pause: number | null,
+): void {
   useEffect(() => {
     if (answer === null && error === null) return; // The first answer is still to come.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const plan = () => {
-      if (!document.hidden) timer = setTimeout(askAgain, pause);
+      if (pause !== null && !document.hidden) timer = setTimeout(askAgain, pause);
     };
     const onChange = () => {
       clearTimeout(timer);
@@ -51,6 +66,12 @@ export function useRenewal({ answer, error, askAgain }: ReturnType<typeof useAns
       document.removeEventListener("visibilitychange", onChange);
     };
   }, [answer, error, askAgain, pause]);
+}
+
+/** The state of sync. The question never opens the login, so it is asked again when the user has logged in for something else. */
+export function useConnection() {
+  const isLoginOpen = useSyncExternalStore(loginGate.subscribe, () => loginGate.isClosed);
+  return useAnswer(String(isLoginOpen), api.connection);
 }
 
 const pageSize = 50;
