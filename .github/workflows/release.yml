@@ -102,11 +102,24 @@ jobs:
           DIGEST: ${{ steps.earlier.outputs.digest || steps.build.outputs.digest }}
         run: |
           bash release/try_image.sh "$IMAGE@$DIGEST" "$VERSION"
+          # The image is there now, so 403 no longer means that there is none yet. A version that is out must not change.
+          if found=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' 2> "$RUNNER_TEMP/error"); then
+            named=$(jq --raw-output .digest <<< "$found")
+            if [[ $named != "$DIGEST" ]]; then
+              echo "::error::$IMAGE:$VERSION is out already, with another digest: $named"
+              exit 1
+            fi
+          elif ! grep --quiet 'not found' "$RUNNER_TEMP/error"; then
+            echo "::error::$(cat "$RUNNER_TEMP/error")"
+            exit 1
+          fi
           names=(--tag "$IMAGE:$VERSION")
           # A trial version such as 1.2.3rc1 is never the latest one, nor is a version that is lower than another one.
           highest=$(git tag --list 'v*' | grep --extended-regexp '^v[0-9.]+$' | sort --version-sort | tail --lines 1)
           if [[ v$VERSION == "$highest" ]]; then
             names+=(--tag "$IMAGE:latest")
+          else
+            echo "\`latest\` stays where it is. The highest tag without letters is: ${highest:-none}." >> "$GITHUB_STEP_SUMMARY"
           fi
           docker buildx imagetools create "${names[@]}" "$IMAGE@$DIGEST"
           echo "Published \`$IMAGE:$VERSION@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
