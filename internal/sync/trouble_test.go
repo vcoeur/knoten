@@ -158,6 +158,25 @@ func TestAServerThatStandsStill(t *testing.T) {
 	s.settle()
 }
 
+// A file may take longer to send than the silence that is allowed, if it still moves.
+func TestAFileThatIsSentSlowly(t *testing.T) {
+	s := newSite(t)
+	a := s.device("laptop")
+	createIn(t, a.book, "Tree", "See "+attachIn(t, a.book, "leaf.txt", strings.Repeat("Green ", 1000)))
+	a.silence = time.Second // Much longer than one pause, for a slow computer.
+	a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
+		if request.URL.Path == "/api/v1/sync/files" {
+			request.Body = &slowly{request.Body, a.silence / 30, 3000} // At least 47 pauses.
+		}
+		return nil, nil
+	}, nil)
+	start := time.Now()
+	result, err := a.Round(t.Context())
+	if err != nil || result.FilesSent != 1 || time.Since(start) < a.silence {
+		t.Errorf("with a slow line: %+v, %v after %v", result, err, time.Since(start))
+	}
+}
+
 // lateClose is the body of an answer that never brings anything. When it is first read, it does to the body of the request what the
 // connection does after the last byte is sent, in a goroutine of its own: one more Read, and Close.
 type lateClose struct {

@@ -39,6 +39,7 @@ What it does not protect against:
 - It keeps the replaced database, with its `-wal` file, as `<name>.replaced-<date>-<time>`. Restoring that one undoes the restore. Nothing deletes it for you.
 - If the disk has too little room, it fails and leaves the current database as it was.
 - It refuses while a program has the database open. This relies on file locks, which some network drives do not support. Keep the database itself on a disk of the computer, never on a network drive: SQLite's write-ahead log does not work over a network, so notes could be lost.
+- It refuses a backup that another program changes during the copy. On Windows, it also refuses one that a program has open for writing, and until the copy is made, nobody can write to the backup, rename it or delete it.
 - If it is killed during the swap, there may be no database at the usual place. Nothing is lost: run it again, or restore the `.replaced-` file. Until then, opening or creating a database there fails with an error that names that file.
 - If it is killed just before the swap, a `<name>.replaced-…-wal` file can stay without its database. It is a copy, and you can delete it if `<name>` is there.
 

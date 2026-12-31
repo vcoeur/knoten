@@ -945,7 +945,7 @@ func TestDevicesTakeTurns(t *testing.T) {
 // A line that goes on is given time, and one that stops is not.
 func TestSlowLinesOfDevices(t *testing.T) {
 	r := newServer(t, func(s *settings) {
-		s.limits.uploadPause, s.limits.json, s.limits.send = 300*time.Millisecond, 200*time.Millisecond, 300*time.Millisecond
+		s.limits.uploadPause, s.limits.json, s.limits.send = time.Second, 200*time.Millisecond, time.Second
 	})
 	laptop := r.device("laptop")
 	const body = `{"proof":"0"}`
@@ -956,7 +956,7 @@ func TestSlowLinesOfDevices(t *testing.T) {
 	}
 	slow := r.connect(head)
 	for _, letter := range body {
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(r.limits.uploadPause / 10) // Longer in all than one pause may take.
 		io.WriteString(slow, string(letter))
 	}
 	if answer, err := http.ReadResponse(bufio.NewReader(slow), nil); err != nil || answer.StatusCode != http.StatusOK {
@@ -976,7 +976,7 @@ func TestSlowLinesOfDevices(t *testing.T) {
 		if got += count; err != nil {
 			break
 		}
-		time.Sleep(60 * time.Millisecond) // Longer in all than one piece may take.
+		time.Sleep(r.limits.send / 5) // Longer in all than one piece may take.
 	}
 	if got != answer.ContentLength || got < notes.MaxBodySize {
 		t.Errorf("%d of %d bytes arrived", got, answer.ContentLength)

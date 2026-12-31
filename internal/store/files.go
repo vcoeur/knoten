@@ -58,12 +58,16 @@ func createPrivateFile(path string) error {
 }
 
 // copyFile copies a file to a new private file and waits until its content is on the disk.
-func copyFile(ctx context.Context, source, target string) (err error) {
+func copyFile(ctx context.Context, source, target string) error {
 	from, err := os.Open(source)
 	if err != nil {
 		return err
 	}
 	defer from.Close()
+	return copyOpenFile(ctx, from, target)
+}
+
+func copyOpenFile(ctx context.Context, from io.Reader, target string) error {
 	to, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
