@@ -4,13 +4,17 @@ site_description: Linked notes in one encrypted database, with browser pages, a 
 site_author: Alice Voland
 copyright: 'Developed by Alice Voland &middot; <a href="https://vcoeur.com">vcoeur.com</a> &middot; <a href="/legal/">Legal</a>'
 
-# No repo_url here: with it, every page asks GitHub for the stars and the latest release,
-# and the legal page promises no third-party embeds.
+repo_url: https://github.com/vcoeur/knoten
+repo_name: vcoeur/knoten
+edit_uri: edit/main/docs/
+
 theme:
   name: material
   font: false
   favicon: assets/favicon.svg
   logo: assets/favicon.svg
+  icon:
+    repo: fontawesome/brands/github
   features:
     - navigation.instant
     - navigation.tracking
