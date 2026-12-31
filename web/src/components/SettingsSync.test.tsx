@@ -7,6 +7,7 @@ import { api, type LoadedNote, NoAnswer } from "../api/client";
 import type { SyncState, SyncWaiting } from "../api/documents";
 import { fullDate, timeOrDate } from "../dates";
 import { en } from "../texts/en";
+import { fr } from "../texts/fr";
 
 vi.hoisted(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -133,6 +134,7 @@ for (const [state, error, sentence, style] of [
   ["failed", "unreachable", en.sync.reasons.unreachable, "notice"],
   ["stopped", "unauthorized", "The server does not know this device any more.", "notice-bad"],
   ["bad_connection", "file", "Its file is damaged", "notice-bad"],
+  ["failed", "bad_changes", "the network may ask for a login first", "notice"],
   ["failed", "an unknown kind", en.sync.failed, "notice"],
 ] as const) {
   it(`explains the state ${state} with the error ${error}, and shows the words of the server as text only`, async () => {
@@ -141,12 +143,34 @@ for (const [state, error, sentence, style] of [
     expect(said()).toContain("it says: `<b>x</b>` evil");
     expect(place.querySelector("b")).toBeNull();
     expect(place.firstElementChild?.className).toBe(style);
+    expect(said().includes("None has worked since knoten was started.")).toBe(state !== "bad_connection");
   });
 }
 
+it("explains the same reasons in both languages", () => {
+  expect(Object.keys(fr.sync.reasons)).toEqual(Object.keys(en.sync.reasons));
+  expect(Object.keys(fr.sync.waitingReasons)).toEqual(Object.keys(en.sync.waitingReasons));
+});
+
 it("warns of notes that agents can still read on the server", async () => {
   await show({ notes_to_hide: 1 });
-  expect(place.querySelector("[role=alert]")?.textContent).toContain("Agents can still read it there");
+  expect(place.querySelector("[role=alert]")?.textContent).toContain(
+    "1 note is hidden here, but perhaps not on the server yet. Agents may still be able to read it there.",
+  );
+});
+
+it("says that a file may stay away for ever, after a sync that worked", async () => {
+  await show({ files_to_receive: 1 });
+  expect(said()).toContain("0 notes, 1 fileNot here yet. If that does not change, perhaps nobody has this file.");
+  await show({ files_to_receive: 0 });
+  await pass(11_000);
+  expect(said()).not.toContain("perhaps nobody");
+});
+
+it("does not say so while a sync can still bring the file", async () => {
+  await show({ state: "failed", files_to_receive: 1 });
+  expect(said()).toContain("1 file");
+  expect(said()).not.toContain("perhaps nobody");
 });
 
 it("asks again while it is seen, and never while it is hidden", async () => {

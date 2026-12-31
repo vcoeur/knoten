@@ -336,7 +336,7 @@ func TestSyncShowsWhatWaits(t *testing.T) {
 	}
 	status := describeSyncStatus(sync.Status{Connection: &sync.Connection{Name: "laptop"}, NotesToSend: 3, NotesToHide: 2,
 		Problems: []sync.Waiting{{NoteID: "A", ToServer: true, Reason: "it breaks a rule"}}, MoreProblems: 4})
-	for _, part := range []string{"3 notes", "2 OF THE NOTES", "note A, to the server: it breaks a rule", "4 more", "only known during a sync"} {
+	for _, part := range []string{"3 notes", "2 NOTES ARE HIDDEN HERE", "note A, to the server: it breaks a rule", "4 more", "only known during a sync"} {
 		if !strings.Contains(status, part) {
 			t.Errorf("%q is not in\n%s", part, status)
 		}

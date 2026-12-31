@@ -489,6 +489,70 @@ func (n *Notebook) Unsent(ctx context.Context, viewer Viewer, hiding bool, after
 	return unsent, err
 }
 
+// Unsynced is what a device still has to exchange with the server, as far as it knows. It is for the owner: a round asks Unsent, Wanted
+// and WantedFiles.
+type Unsynced struct {
+	// NotesToSend counts the notes of Unsent, NotesToReceive those of Wanted, and FilesToReceive the files of WantedFiles.
+	NotesToSend, NotesToReceive, FilesToReceive int
+	// NotesToHide counts the notes that are hidden here, or will be once they are here, and that agents can perhaps still read on the
+	// server. A note counts unless this device knows that the server hides it: also if it was never sent, if the server has a version
+	// that is not here yet, and if a visible version was perhaps sent and no answer came. It is 0 once every note went across.
+	NotesToHide int
+	// Problems are the notes that the last try left with a problem, and MoreProblems counts those that the list leaves out.
+	Problems     []SyncProblem
+	MoreProblems int
+}
+
+// SyncProblem is why a note could not be sent, or not be taken over.
+type SyncProblem struct {
+	NoteID   string
+	ToServer bool
+	Reason   string
+}
+
+// Unsynced counts what waits, and lists some of the problems. The settings ask for it every few seconds, so it reads no text of a note.
+// Only the owner may use it.
+func (n *Notebook) Unsynced(ctx context.Context, viewer Viewer, mostProblems int) (found Unsynced, err error) {
+	if err := viewer.require(owner); err != nil {
+		return Unsynced{}, err
+	}
+	// The notes here that must be pulled first, and those whose current version the server does not have.
+	const lists = `WITH wanted(note) AS (SELECT n.number FROM sync_wanted w CROSS JOIN notes n ON n.id = w.note_id),
+		unsent(note) AS (SELECT i.number FROM notes i INDEXED BY notes_revision CROSS JOIN note_sync u ON u.note = i.number
+			WHERE u.confirmed_id IS NOT i.revision_id) `
+	err = n.read(ctx, viewer, func(s *session) error {
+		var here, coming int
+		// A version that the server can have taken without an answer continues from the confirmed one, so it was stored here later.
+		err := s.queryRow(lists+`SELECT
+			(SELECT count(*) FROM unsent WHERE note NOT IN (SELECT note FROM wanted)),
+			(SELECT count(*) FROM sync_wanted),
+			(SELECT count(DISTINCT hash) FROM revision_attachments u WHERE NOT EXISTS (SELECT 1 FROM attachments WHERE hash = u.hash)),
+			(SELECT count(*) FROM notes n JOIN note_sync y ON y.note = n.number
+				WHERE n.number IN (SELECT note FROM unsent UNION SELECT note FROM wanted) AND n.hidden
+					AND (n.number IN (SELECT note FROM wanted) OR y.confirmed_id IS NULL
+						OR EXISTS (SELECT 1 FROM revisions v WHERE v.note_id = n.id AND v.hidden = 0
+							AND v.sequence >= (SELECT sequence FROM revisions WHERE id = y.confirmed_id)))),
+			(SELECT count(DISTINCT f.note_id) FROM waiting_revisions f JOIN notes o ON o.id = substr(f.author, 10)
+				WHERE f.sender = ? AND `+isConflictNote+` AND o.hidden AND NOT EXISTS (SELECT 1 FROM notes WHERE id = f.note_id))`, fromServer).
+			Scan(&found.NotesToSend, &found.NotesToReceive, &found.FilesToReceive, &here, &coming)
+		if err != nil {
+			return err
+		}
+		found.NotesToHide = here + coming
+		problems, err := queryPage(s, Page{Limit: mostProblems}, func(row scanner) (problem SyncProblem, err error) {
+			err = row.Scan(&problem.NoteID, &problem.ToServer, &problem.Reason)
+			return problem, err
+		}, lists+`SELECT id, to_server, problem FROM (
+				SELECT n.id, 1 AS to_server, y.problem, n.hidden, y.change_number FROM note_sync y JOIN notes n ON n.number = y.note
+					WHERE y.problem <> '' AND y.confirmed_id IS NOT n.revision_id AND y.note NOT IN (SELECT note FROM wanted)
+				UNION ALL SELECT note_id, 0, problem, 0, change_number FROM sync_wanted WHERE problem <> '')
+			ORDER BY to_server DESC, hidden DESC, change_number`)
+		found.Problems, found.MoreProblems = problems.Items, problems.Total-len(problems.Items)
+		return err
+	})
+	return found, err
+}
+
 // Confirm records on a device that the server accepted a revision, with the position that Accept returned. Only the owner
 // may use it.
 func (n *Notebook) Confirm(ctx context.Context, viewer Viewer, noteID, revisionID string, proof Position) error {

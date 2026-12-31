@@ -129,10 +129,36 @@ func TestSyncCountsConflictNotes(t *testing.T) {
 	f.stop()
 	f.requireLog(b.private("Tree", tree.ID, "birch"), "`knoten search conflict` finds them, and the web pages compare them\" count=1", "sync works")
 
-	// What contradicts nothing makes no conflict note.
+	// What contradicts nothing makes no conflict note, also if both sides have changed the note.
 	writeIn(t, a.book, tree.ID, "A lime.")
 	a.sync()
 	if done := b.sync(); done.NotesReceived == 0 || done.Conflicts != 0 {
 		t.Errorf("an ordinary change gives %+v", done)
 	}
+	title := "Lime"
+	changeIn(t, a.book, tree.ID, notes.Change{Title: &title})
+	a.sync()
+	writeIn(t, b.book, tree.ID, "A lime with leaves.")
+	if done := b.sync(); done.NotesReceived != 1 || done.NotesSent != 1 || done.Conflicts != 0 {
+		t.Errorf("a merge without a conflict gives %+v", done)
+	}
+	if merged := check(b.book.Get(t.Context(), notes.Owner(), tree.ID))(t); merged.Title != title || merged.Body != "A lime with leaves." {
+		t.Errorf("the merged note is %+v", merged)
+	}
+
+	// A conflict note is there although the sync fails after it, so it counts.
+	a.sync()
+	contradict("A maple.", "A willow.")
+	b.line.breakFrom(false, func(_ int, path string) bool { return path == "/api/v1/sync/push" })
+	if done, err := b.Sync(t.Context()); !errors.Is(err, ErrUnreachable) || done.Conflicts != 1 {
+		t.Errorf("a sync that fails after a conflict gives %+v, %v", done, err)
+	}
+	b.line.calm()
+	b.sync()
+	contradict("A pine.", "A fir.")
+	b.line.breakFrom(false, func(_ int, path string) bool { return path == "/api/v1/sync/push" })
+	f = b.follow(onlyChanges)
+	f.eventuallyLogs("sync failed")
+	f.stop()
+	f.requireLog(b.private("Lime", tree.ID, "fir"), "the web pages compare them\" count=1", "sync failed")
 }
