@@ -119,7 +119,7 @@ jobs:
           if [[ v$VERSION == "$highest" ]]; then
             names+=(--tag "$IMAGE:latest")
           else
-            echo "\`latest\` stays where it is. The highest tag without letters is: ${highest:-none}." >> "$GITHUB_STEP_SUMMARY"
+            echo "\`latest\` was not moved. The highest tag without letters is: ${highest:-none}." >> "$GITHUB_STEP_SUMMARY"
           fi
           docker buildx imagetools create "${names[@]}" "$IMAGE@$DIGEST"
           echo "Published \`$IMAGE:$VERSION@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"

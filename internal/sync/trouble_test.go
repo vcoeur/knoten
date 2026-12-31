@@ -154,6 +154,7 @@ func TestAServerThatStandsStill(t *testing.T) {
 	if err != nil || time.Since(start) < a.silence {
 		t.Errorf("with a slow line: %+v, %v after %v", result, err, time.Since(start))
 	}
+	a.silence = usualSilence // A slow computer needs more for what must work.
 	s.settle()
 }
 
@@ -195,6 +196,7 @@ func TestALateCloseOfTheRequest(t *testing.T) {
 		t.Errorf("the round ended with %+v, %v after %v", result, err, a.line.all())
 	}
 	a.line.calm()
+	a.silence = usualSilence
 	a.sync()
 	s.requireSame(a)
 }
@@ -221,7 +223,6 @@ func TestAServerThatDoesNotReadOrAnswer(t *testing.T) {
 	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) { <-request.Context().Done() }))
 	defer silent.Close()
 	a.silence = 300 * time.Millisecond
-	a.line.inner.(*http.Transport).ResponseHeaderTimeout = 2 * time.Second
 
 	sendTo := func(path, address string) {
 		a.line.set(func(_ int, request *http.Request) (*http.Response, error) {
@@ -244,6 +245,8 @@ func TestAServerThatDoesNotReadOrAnswer(t *testing.T) {
 		t.Errorf("the round took %v", took)
 	}
 
+	transport := a.line.inner.(*http.Transport)
+	transport.ResponseHeaderTimeout = 2 * time.Second
 	sendTo("/api/v1/sync", strings.TrimPrefix(silent.URL, "http://"))
 	start = time.Now()
 	result, err = a.Round(t.Context())
@@ -257,6 +260,7 @@ func TestAServerThatDoesNotReadOrAnswer(t *testing.T) {
 		connection.Close()
 	}
 	a.line.calm()
+	a.silence, transport.ResponseHeaderTimeout = usualSilence, answerTime // A slow computer needs more for a large file.
 	a.goForward(firstPause)
 	if result := a.sync(); result.FilesSent != 1 {
 		t.Errorf("afterwards: %+v", result)
