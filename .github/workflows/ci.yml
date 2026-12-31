@@ -98,11 +98,9 @@ jobs:
       - run: make go-test
 
   go-elsewhere:
-    name: Go tests on ${{ matrix.system }} (may fail)
+    name: Go tests on ${{ matrix.system }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
-    # These tests never ran on these systems before, so a failure is shown and stops nothing. Take this line away once they pass.
-    continue-on-error: true
     permissions:
       contents: read
     strategy:
