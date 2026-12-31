@@ -410,7 +410,7 @@ func TestOpenForPeople(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := ""
-	for reader := bufio.NewReader(output); !strings.Contains(text, "Ctrl+C ends this"); {
+	for reader := bufio.NewReader(output); !strings.Contains(text, "ends this, and so does Ctrl+C"); {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			t.Fatal(err)

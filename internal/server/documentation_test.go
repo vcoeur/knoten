@@ -118,6 +118,7 @@ func requireExample(t *testing.T, name, section string, key store.Key) {
 	if !matchesRoute(name, method, path) {
 		t.Errorf("the example asks for %s %s", method, path)
 	}
+	time.Sleep(2 * time.Millisecond) // Logins of the same millisecond have no order, and the examples show this one first.
 	headers := []header{r.logIn(), r.origin()}
 	for _, line := range head[1:] {
 		headers = append(headers, header(line))

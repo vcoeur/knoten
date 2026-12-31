@@ -24,6 +24,13 @@ import (
 // syncPace is how often a server syncs its own database with the server that it is connected to. Tests make it faster.
 var syncPace = sync.UsualPace
 
+// pageGrace is how long `knoten open` waits for another page after its last one was closed, and lastSyncLimit how long the sync after
+// that may take. Tests make them shorter.
+var (
+	pageGrace     = 5 * time.Second
+	lastSyncLimit = 20 * time.Second
+)
+
 // computerName is replaced by tests.
 var computerName = os.Hostname
 
@@ -33,8 +40,9 @@ func (v *vault) device() (*sync.Device, error) {
 }
 
 // runServer answers requests until ctx is cancelled, and meanwhile syncs the database if it is connected to a server. When it
-// returns, nothing of both runs any more, so the database can be closed.
-func (v *vault) runServer(ctx context.Context, running *server.Server) error {
+// returns, nothing of both runs any more, so the database can be closed. With endsWithPages, it also ends after the last page was closed
+// and a last sync.
+func (v *vault) runServer(ctx context.Context, running *server.Server, endsWithPages bool) error {
 	device, err := v.device()
 	if err != nil {
 		stopUnused(ctx, running)
@@ -42,6 +50,9 @@ func (v *vault) runServer(ctx context.Context, running *server.Server) error {
 	}
 	running.SyncState = func(ctx context.Context) (exchange.SyncState, error) { return syncStateOf(ctx, device) }
 	running.SyncNow = device.SyncNow
+	if endsWithPages {
+		running.PageGrace, running.LastWork = pageGrace, func(ctx context.Context) { syncLast(ctx, device) }
+	}
 	following, stop := context.WithCancel(ctx)
 	ended := make(chan struct{})
 	go func() {
@@ -53,6 +64,20 @@ func (v *vault) runServer(ctx context.Context, running *server.Server) error {
 		<-ended
 	}()
 	return running.Run(ctx)
+}
+
+// syncLast asks for a sync and waits for its end, but not for long. What then still waits is sent at the next start.
+func syncLast(ctx context.Context, device *sync.Device) {
+	limited, cancel := context.WithTimeout(ctx, lastSyncLimit)
+	defer cancel()
+	device.SyncNow()
+	for device.IsSyncing() {
+		select {
+		case <-limited.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func newConnectionDocument(connection sync.Connection) exchange.Connection {

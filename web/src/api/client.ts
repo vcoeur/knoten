@@ -18,6 +18,7 @@ import type {
   OpenConflict,
   Page,
   PairingCode,
+  Presence,
   PurgedNote,
   ResolvedTitle,
   RevisionDocument,
@@ -204,6 +205,13 @@ export const api = {
   /** The pages repeat this question by themselves. */
   connection: (signal?: AbortSignal) => ask<SyncState>("GET", "/api/v1/connection", { signal, neverOpensLogin: true }),
   syncNow: () => ask<SyncState>("POST", "/api/v1/connection/sync"),
+  /** Tells that a page is open. `page` is a name that it makes up. */
+  pageIsHere: (page: string) =>
+    ask<Presence>("POST", "/api/v1/pages/here", { json: JSON.stringify({ page }), neverOpensLogin: true }),
+  /** Tells that a page goes away. The browser can send a beacon while the page closes. */
+  pageIsGone: (page: string): void => {
+    navigator.sendBeacon("/api/v1/pages/gone", new Blob([JSON.stringify({ page })], { type: "application/json" }));
+  },
   check: (signal: AbortSignal) => ask<Health>("GET", "/api/v1/check", { signal, mayTakeLong: true }),
 
   list: (choice: NoteChoice, asking?: Asking) =>

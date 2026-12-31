@@ -1,4 +1,5 @@
 import { api } from "./api/client";
+import { loginGate } from "./api/loginGate";
 import { writeOpenDrawing } from "./editor/openDrawing";
 import { Capture } from "./notes/capture";
 import { Conflicts } from "./notes/conflicts";
@@ -32,6 +33,29 @@ export function protectUnsavedText(): void {
     void keepAll(); // First, because a drawing that is open may only now become an unsaved text.
     if (unsavedHere().length === 0) return;
     event.preventDefault(); // The browser asks whether to leave.
+  });
+}
+
+const betweenSigns = 60_000;
+const newVisit = () => crypto.getRandomValues(new Uint32Array(2)).join("-");
+
+/** Tells the server when this page comes and goes: `knoten open` ends after its last page has said goodbye. */
+export function tellPresence(): void {
+  let visit = newVisit();
+  const sayHere = () => void api.pageIsHere(visit).catch(() => {}); // The next sign follows in a minute.
+  sayHere();
+  setInterval(sayHere, betweenSigns);
+  loginGate.subscribe(() => {
+    if (!loginGate.isClosed) sayHere();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) sayHere(); // The browser may have let the page sleep.
+  });
+  window.addEventListener("pagehide", () => api.pageIsGone(visit)); // Not earlier: the user can still decide to stay.
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    visit = newVisit(); // It comes back after its goodbye, which holds for the old name.
+    sayHere();
   });
 }
 

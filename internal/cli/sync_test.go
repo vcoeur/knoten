@@ -522,7 +522,7 @@ func TestTheServerWaitsForTheEndOfTheSync(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ended := make(chan error, 1)
-	go func() { ended <- v.runServer(ctx, running) }()
+	go func() { ended <- v.runServer(ctx, running, false) }()
 	<-log.begun
 	cancel()
 	select {

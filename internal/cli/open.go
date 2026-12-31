@@ -136,8 +136,11 @@ func (p *program) openCommand() *cobra.Command {
 	return command
 }
 
-// recordPatience is how long `knoten open` waits for a server that has just started to write where it listens.
-const recordPatience = 5 * time.Second
+// servingPatience is how long `knoten open` waits for a server that has just started to write where it listens, or for one that is
+// stopping to end, which takes up to 10 seconds. Tests make it shorter.
+var servingPatience = 15 * time.Second
+
+var errSilent = errors.New("does not answer")
 
 func (v *vault) showInWindow(ctx context.Context, pages web.Pages, listen string) (result, error) {
 	isEncrypted, err := store.IsEncrypted(v.path)
@@ -155,7 +158,7 @@ func (v *vault) showInWindow(ctx context.Context, pages web.Pages, listen string
 	}
 	options := server.Options{Store: v.store, Notes: v.notes, Access: v.entrance(), Pages: pages, Database: v.path, Encrypted: isEncrypted,
 		Listen: listen, MaxUpload: server.UsualMaxUpload, Log: v.program.errors}
-	for end := time.Now().Add(recordPatience); ; {
+	for end := time.Now().Add(servingPatience); ; {
 		running, err := v.startServer(ctx, options)
 		if err == nil {
 			return v.showStarted(ctx, running, found)
@@ -163,10 +166,13 @@ func (v *vault) showInWindow(ctx context.Context, pages web.Pages, listen string
 		if !errors.Is(err, store.ErrServed) {
 			return result{}, explainTakenAddress(err)
 		}
-		if record, isThere := readServingRecord(recordPath); isThere {
-			return v.showRunning(ctx, record, found)
-		}
-		if !time.Now().Before(end) {
+		record, isThere := readServingRecord(recordPath)
+		if isThere {
+			shown, err := v.showRunning(ctx, record, found)
+			if !errors.Is(err, errSilent) || !time.Now().Before(end) {
+				return shown, err
+			}
+		} else if !time.Now().Before(end) {
 			return result{}, extend(err, "That server did not write where it listens, so it cannot be used. Stop it, and run `knoten open` again", nil)
 		}
 		select {
@@ -191,12 +197,13 @@ func noBrowser(err error) error {
 	return failed(kindSystem, "the notes cannot be shown in a browser: %w. `knoten serve` prints a link that you can open yourself", err)
 }
 
-// showStarted serves until the command is stopped. The server answers before the browser is started, so the window never waits.
+// showStarted serves until the command is stopped or the last page was closed. The server answers before the browser is started, so
+// the window never waits.
 func (v *vault) showStarted(ctx context.Context, running *server.Server, found browser.Program) (result, error) {
 	serving, stop := context.WithCancel(ctx)
 	defer stop()
 	ended := make(chan error, 1)
-	go func() { ended <- v.runServer(serving, running) }()
+	go func() { ended <- v.runServer(serving, running, true) }()
 	document := openDocument{URL: running.URL(), Started: true, OwnWindow: found.HasOwnWindow, Process: os.Getpid()}
 	if err := showInBrowser(found, running.LoginLink); err != nil {
 		stop() // The link is useless without a server, and the next server replaces it.
@@ -206,7 +213,7 @@ func (v *vault) showStarted(ctx context.Context, running *server.Server, found b
 	if v.program.json {
 		writeJSON(v.program.output, document)
 	} else {
-		io.WriteString(v.program.output, printable(fmt.Sprintf("knoten listens on %s\n%s\nCtrl+C ends this. Closing the window does not\n", running.Address(), document.describeWindow())))
+		io.WriteString(v.program.output, printable(fmt.Sprintf("knoten listens on %s\n%s\nClosing the last window or tab with your notes ends this, and so does Ctrl+C\n", running.Address(), document.describeWindow())))
 	}
 	if err := <-ended; err != nil {
 		return result{}, err
@@ -214,24 +221,30 @@ func (v *vault) showStarted(ctx context.Context, running *server.Server, found b
 	return result{data: map[string]bool{"stopped": true}, text: "Stopped\n"}, nil
 }
 
-// showRunning logs in at a server that another process runs for the same database. The new link ends the one before it.
+// showRunning logs in at a server that another process runs for the same database. The new link ends the one before it. It fails with
+// errSilent if the server does not answer, perhaps because it is stopping.
 func (v *vault) showRunning(ctx context.Context, record servingRecord, found browser.Program) (result, error) {
 	if !record.mayGetLogin() {
 		return result{}, usageError("the server of this database runs at %s, which is not only for this computer. `knoten open` sends no login there: "+
 			"open that address in a browser, and log in with the password", notes.Shorten(record.URL))
 	}
+	silent := failed(kindInUse, "the server of this database %w at %s. Stop it, and run `knoten open` again", errSilent, notes.Shorten(record.URL))
 	if !answersAt(ctx, record.URL, "") {
-		return result{}, failed(kindInUse, "the server of this database does not answer at %s. Stop it, and run `knoten open` again", notes.Shorten(record.URL))
+		return result{}, silent
 	}
 	code, _, err := v.entrance().ReplaceLink(ctx, v.viewer)
 	if err != nil {
 		return result{}, err
 	}
+	// A server does not end by itself while a link waits. So one that still answers after the link was made is there for the window.
+	if !answersAt(ctx, record.URL, "") {
+		return result{}, errors.Join(silent, v.entrance().RemoveLinks(ctx, v.viewer))
+	}
 	document := openDocument{URL: record.URL, OwnWindow: found.HasOwnWindow, Process: record.Process}
 	if err := showInBrowser(found, record.URL+"/login?code="+code); err != nil {
 		return result{}, errors.Join(noBrowser(err), v.entrance().RemoveLinks(ctx, v.viewer)) // Nobody will use the link.
 	}
-	return result{data: document, text: fmt.Sprintf("knoten already runs at %s, as process %d\n%s\nTo stop it, press Ctrl+C where it was started, or end that process\n",
+	return result{data: document, text: fmt.Sprintf("knoten already runs at %s, as process %d\n%s\nIf `knoten open` started it, it stops after its last window is closed. To stop it now, press Ctrl+C where it was started, or end that process\n",
 		document.URL, document.Process, document.describeWindow())}, nil
 }
 

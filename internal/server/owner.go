@@ -25,8 +25,14 @@ func logInByPassword(q *request, body loginRequest) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	session, secret, err := s.Access.LogIn(q.Context(), body.Password)
-	done()
+	defer done()
+	var session access.Session
+	var secret string
+	s.whileOpen(func() {
+		if session, secret, err = s.Access.LogIn(q.Context(), body.Password); err == nil {
+			s.pages.expect()
+		}
+	})
 	if errors.Is(err, access.ErrDenied) {
 		return nil, failed(exchange.KindUnauthorized, "the password is wrong, or none is set")
 	}
@@ -46,7 +52,14 @@ func logInByLink(q *request) error {
 	if q.Method != http.MethodGet {
 		return failed(exchange.KindUsage, "a login link must be opened with GET")
 	}
-	session, secret, err := q.server.Access.UseLink(q.Context(), q.query.Get("code"))
+	var session access.Session
+	var secret string
+	var err error
+	q.server.whileOpen(func() { // Between the end of the link and the first word of its page, nothing else shows that one comes.
+		if session, secret, err = q.server.Access.UseLink(q.Context(), q.query.Get("code")); err == nil {
+			q.server.pages.expect()
+		}
+	})
 	if errors.Is(err, access.ErrDenied) {
 		refusal := q.server.countWrongSecret(q.Request, nil)
 		if refusal != nil {

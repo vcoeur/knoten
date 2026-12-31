@@ -60,7 +60,7 @@ knoten open
 
 `knoten init` creates an encrypted database and its key, and prints where they are. **Copy the key file to another device now**, for example in a password manager: without it, the notes and their backups are lost.
 
-`knoten open` shows the notes in a browser window. It needs a screen. Ctrl+C in the terminal ends it.
+`knoten open` shows the notes in a browser window. It needs a screen. It ends when you close the last window with your notes, or with Ctrl+C in the terminal.
 
 [The guide](guide.md) goes on from here.
 
@@ -81,15 +81,11 @@ Icon=$HOME/.local/share/icons/knoten.svg
 Terminal=false
 StartupNotify=false
 Categories=Office;
-Actions=stop;
-
-[Desktop Action stop]
-Name=Stop Knoten
-Exec=pkill -INT -x -f "$(command -v knoten) open"
 END
 ```
 
-- **Closing the window does not stop knoten.** Right-click the entry and choose "Stop Knoten", also before you update it. This only stops a knoten that was started from the menu.
+- **Closing the last window with your notes stops knoten**, after a last sync. That takes about 5 seconds as a rule, and up to about 40 seconds.
+- An entry that you made for version 1.1.0 also has "Stop Knoten". Use it a last time [before you update](#updating-on-your-computer): closing the window does not stop version 1.1.0. After the update you do not need it any more. To remove it, paste the commands again.
 - If nothing opens, run `knoten open` in a terminal: it says why.
 - This was tried on Ubuntu with GNOME.
 
@@ -171,7 +167,7 @@ Make backups on the server too, and keep them on another computer. [Backups](ser
 
 ### As a container
 
-The image is `ghcr.io/vcoeur/knoten`, for x86_64 and arm64, with the version as its tag: `ghcr.io/vcoeur/knoten:1.1.0`. The repo has an example for it, `compose.yaml`. You need Docker with Compose. Make a folder for the example, and fetch it:
+The image is `ghcr.io/vcoeur/knoten`, for x86_64 and arm64, with the version as its tag: `ghcr.io/vcoeur/knoten:1.1.1`. The repo has an example for it, `compose.yaml`. You need Docker with Compose. Make a folder for the example, and fetch it:
 
 ```bash
 mkdir knoten
@@ -197,7 +193,7 @@ docker compose cp knoten:/key/knoten.key ~
 - **The health check asks the server whether it answers.** `docker compose ps` shows the result.
 - **To update**, run `docker compose exec knoten knoten check`, and [do not go on if it reports damage](#updating). Make a backup as below, write the new version into `compose.yaml`, after `image:`, and run `docker compose up --detach`. It fetches the new image. To go back, write the old version there again. If that one refuses the database, restore the backup.
 - **The volumes stay when you update.** `docker compose down --volumes` deletes them, with all notes.
-- **To build the image yourself**, get the source with `git clone --branch v1.1.0 https://github.com/vcoeur/knoten.git`, and run `docker build --build-arg VERSION=1.1.0 --tag ghcr.io/vcoeur/knoten:1.1.0 .` in it. All three numbers are the version that `compose.yaml` names. This needs neither Go nor Node.
+- **To build the image yourself**, get the source with `git clone --branch v1.1.1 https://github.com/vcoeur/knoten.git`, and run `docker build --build-arg VERSION=1.1.1 --tag ghcr.io/vcoeur/knoten:1.1.1 .` in it. All three numbers are the version that `compose.yaml` names. This needs neither Go nor Node.
 
 A backup is made in the volume, and then copied out of it. Its name has the date and the time, because a backup never replaces a file:
 
@@ -267,7 +263,15 @@ A new version can change the database, and an older program then refuses it with
     make go-build
     ```
 
-2. Stop `knoten open` or `knoten serve` with Ctrl+C. Then look for damage, and make the backup, so that it has everything:
+2. Stop `knoten open` or `knoten serve` with Ctrl+C. From version 1.1.1 on, you can also close all windows of `knoten open`, and wait up to about 40 seconds.
+
+    **If you started version 1.1.0 from the menu, stop it now, and close its windows.** Otherwise it goes on with the old program after the update, and closing a window does not stop it. Right-click the entry "Knoten" and choose "Stop Knoten", or run:
+
+    ```bash
+    pkill -INT -x -f "$(command -v knoten) open"
+    ```
+
+    Then look for damage, and make the backup, so that it has everything:
 
     ```bash
     knoten check

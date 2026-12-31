@@ -1171,6 +1171,40 @@ POST /api/v1/connection/sync
 }
 ```
 
+### `POST /api/v1/pages/here`
+
+Needs: **owner**
+
+A web page says that it is open: when it starts, about once a minute after that, and when it comes back. `page` is a random name that the page gives itself, with at most 64 bytes.
+
+The server of `knoten open` [stops after its last page was closed](server.md#on-your-computer). A page that was not heard for 5 minutes no longer counts, but only a goodbye can stop the server, never a silence. `knoten serve` answers in the same way, and never stops by itself.
+
+```http
+POST /api/v1/pages/here
+
+{"page": "2094417283-771906554"}
+```
+
+```json
+{"here": true}
+```
+
+### `POST /api/v1/pages/gone`
+
+Needs: **owner**
+
+A web page says goodbye, because it is closed or left. If no other page is open, the server of `knoten open` waits about 5 seconds, syncs a last time and stops. A page that comes meanwhile prevents that. The name of a page that has said goodbye does not count again: a page that comes back needs a new one.
+
+```http
+POST /api/v1/pages/gone
+
+{"page": "2094417283-771906554"}
+```
+
+```json
+{"here": false}
+```
+
 ### `GET /api/v1/check`
 
 Needs: **owner**

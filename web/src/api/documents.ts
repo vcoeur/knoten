@@ -96,6 +96,11 @@ export interface Consulted {
   consulted: boolean;
 }
 
+/** Whether a page counts as open. */
+export interface Presence {
+  here: boolean;
+}
+
 export interface PurgedNote {
   purged_id: string;
 }
