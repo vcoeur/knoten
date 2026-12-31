@@ -164,7 +164,7 @@ describe("the window for a drawing", () => {
 
   it("asks before it opens a drawing that takes long, and the browser has the text by then", async () => {
     const { page } = here;
-    slowFrames(2);
+    slowFrames(4); // More than 3 seconds also on a fast computer, and less than 20 on a slow one.
     await page.addInitScript(() => {
       if (window !== top) return;
       const keptBefore: string[] = [];
