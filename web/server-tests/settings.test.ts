@@ -534,12 +534,36 @@ it("stays at the section that the address names while the others get their conte
   await page.mouse.wheel(0, -200);
   await expect.poll(top).toBeGreaterThan(150);
   const chosen = await top();
-  await page.evaluate(() => {
-    document.body.style.paddingBottom = "500px";
+  await page.getByRole("main").evaluate((main) => {
+    main.style.paddingBottom = "500px";
   });
   await page.waitForTimeout(300);
   expect(await top()).toBe(chosen);
   expect(here.problems).toEqual([]);
+});
+
+it("does not go back to the section that the address names once the user clicks or types", async () => {
+  const { page } = here;
+  // Chrome would keep the place by itself, but not every browser does.
+  await page.addInitScript(() => {
+    addEventListener("DOMContentLoaded", () => document.documentElement.style.setProperty("overflow-anchor", "none"));
+  });
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await logIn(page, "/settings");
+  const add = devices().getByRole("button", { name: "Add a device" });
+  const scrolled = () => page.evaluate(() => window.scrollY);
+  for (const press of [() => add.click(), () => add.press("Enter")]) {
+    await page.goto("/");
+    await page.goto("/settings#sync");
+    await add.waitFor();
+    await page.waitForLoadState("networkidle");
+    const before = await scrolled();
+    expect(before).toBeGreaterThan(0);
+    await press();
+    await pairingCode().waitFor();
+    await page.waitForTimeout(300);
+    expect(await scrolled()).toBe(before);
+  }
 });
 
 it("tells the damage that a check finds", async () => {

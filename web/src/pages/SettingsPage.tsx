@@ -46,7 +46,7 @@ export function SettingsPage() {
 
 /**
  * Shows the section that the address names after its `#`, with the keyboard at its heading. The sections above get their content later,
- * so it is brought back into view until the user scrolls.
+ * so it is brought back into view until the user scrolls, clicks or types.
  */
 function useSectionFromAddress(id: string | undefined) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -60,18 +60,27 @@ function useSectionFromAddress(id: string | undefined) {
       shown = { position: window.scrollY, height: document.body.offsetHeight };
     };
     const observer = new ResizeObserver(show);
+    const stop = () => observer.disconnect();
     const onScroll = () => {
       // With another height, it can be the browser that has scrolled, and the observer comes next.
       const isByUser = window.scrollY !== shown.position && document.body.offsetHeight === shown.height;
-      if (isByUser) observer.disconnect();
+      if (isByUser) stop();
+    };
+    const onInput = (event: Event) => {
+      // The login window can come first, and what is typed there says nothing about this page.
+      if (!(event.target as Element).closest("dialog")) stop();
     };
     element.focus({ preventScroll: true });
     show();
     observer.observe(document.body);
     window.addEventListener("scroll", onScroll);
+    window.addEventListener("pointerdown", onInput);
+    window.addEventListener("keydown", onInput);
     return () => {
-      observer.disconnect();
+      stop();
       window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("pointerdown", onInput);
+      window.removeEventListener("keydown", onInput);
     };
   }, [isWanted]);
   return heading;
