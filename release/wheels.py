@@ -93,6 +93,9 @@ program in it, only this message.
 There are packages for these systems, with macOS 12 or later:
 {platforms}
 
+For a new version, those for macOS can come later than the others. On a
+Mac, try again in a few hours.
+
 On other systems, build knoten from its source:
     https://knoten.vcoeur.com/install/#from-source
 
