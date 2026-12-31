@@ -706,7 +706,7 @@ func TestReadingANoteDoesNotBlockOthers(t *testing.T) {
 		change func() error
 	}{
 		{"create", func() error {
-			_, err := notebook.Create(t.Context(), Owner(), Content{Title: "Slow too", Body: slow}, false)
+			_, err := notebook.Create(t.Context(), Owner(), Content{Title: "Slow too", Body: slow + "b"}, false)
 			return err
 		}},
 		{"edit", func() error {
@@ -736,7 +736,7 @@ func TestReadingANoteDoesNotBlockOthers(t *testing.T) {
 			}
 		}
 		t.Logf("%s: reading takes %v, other saves waited at most %v", name, parsing, longest)
-		// If the reading blocked it, it would wait for all of it. Writing takes a while too, whatever the reading takes.
+		// If reading blocked the other save, that save would wait for the whole reading. Writing the large note blocks it for a while too.
 		if longest > parsing*3/4 {
 			t.Errorf("%s: another save waited %v, while reading takes %v", name, longest, parsing)
 		}
