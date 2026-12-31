@@ -1,7 +1,8 @@
 name: release
 
-# A tag such as v1.2.3 publishes the Go version: first the packages on PyPI, then the image on ghcr.io. A version that is out never
-# changes, so a run can be repeated: it goes on with what is missing.
+# A tag such as v1.2.3 publishes the Go version: first the packages on PyPI, then the image on ghcr.io. The packages for macOS follow
+# when their tests have passed, and nothing else waits for them. A version that is out never changes, so a run can be repeated: it goes
+# on with what is missing.
 
 on:
   push:
@@ -10,12 +11,6 @@ on:
 
 permissions: {}
 
-# One after the other, because each one can move the name `latest`. Only one run can wait: a third tag would cancel the second one, so
-# push a tag when the release before it is through.
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
   checks:
     name: Checks
@@ -23,7 +18,8 @@ jobs:
     permissions:
       contents: read
 
-  # PyPI trusts this job because of the name of this file. It must stay here: PyPI refuses a job from a reusable workflow.
+  # PyPI trusts this job and `publish-macos` because of the name of this file. They must stay here: PyPI refuses a job from a reusable
+  # workflow.
   build-and-publish:
     name: Publish to PyPI
     needs: checks
@@ -37,16 +33,55 @@ jobs:
         with:
           artifact-ids: ${{ needs.checks.outputs.packages }} # The very files that were tried.
           path: dist-go
+      - name: Leave the packages for macOS to `publish-macos`
+        run: rm dist-go/*macosx*
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist-go/
           skip-existing: true # A repeated run uploads only what is missing.
+
+  # If this fails or never gets a Mac, only the packages for macOS are missing. AGENTS.md says how to go on.
+  macos:
+    name: macOS
+    needs: checks
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: read
+    with:
+      packages: ${{ needs.checks.outputs.packages }}
+
+  publish-macos:
+    name: Publish to PyPI for macOS
+    needs: [checks, build-and-publish, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # environment: pypi # As in `build-and-publish`.
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.checks.outputs.packages }}
+          path: dist-go
+      - name: Take only the packages for macOS
+        run: |
+          mkdir macos
+          mv dist-go/*macosx* macos/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: macos/
+          skip-existing: true
 
   image:
     name: Publish the image
     needs: build-and-publish # So `latest` never names a version that PyPI does not have.
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # One after the other, because each one can move the name `latest`. This is not for the whole run: one that waits for a Mac would hold
+    # up the next tag. Only one image can wait: a third one would cancel the second one.
+    concurrency:
+      group: release-image
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write

@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_call: # release.yml runs all of this on a tag, before it publishes anything.
+  workflow_call: # release.yml runs all of this but the job `macos` on a tag, before it publishes anything.
     outputs:
       packages:
         description: The number of the artifact with the packages
@@ -97,18 +97,12 @@ jobs:
       - run: make go-cross
       - run: make go-test
 
-  go-elsewhere:
-    name: Go tests on ${{ matrix.system }}
-    runs-on: ${{ matrix.runner }}
+  go-windows:
+    name: Go tests on Windows
+    runs-on: windows-latest
     timeout-minutes: 40
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { system: macOS, runner: macos-latest }
-          - { system: Windows, runner: windows-latest }
     steps:
       - uses: actions/checkout@v6
         with:
@@ -200,8 +194,6 @@ jobs:
         include:
           - { system: Linux x86-64, runner: ubuntu-latest, tag: manylinux2014_x86_64, alpine-tag: musllinux_1_1_x86_64 }
           - { system: Linux arm64, runner: ubuntu-24.04-arm, tag: manylinux2014_aarch64, alpine-tag: musllinux_1_1_aarch64 }
-          - { system: macOS arm64, runner: macos-latest, tag: macosx_12_0_arm64 }
-          - { system: macOS x86-64, runner: macos-26-intel, tag: macosx_12_0_x86_64 }
           - { system: Windows x86-64, runner: windows-latest, tag: win_amd64 }
           - { system: Windows arm64, runner: windows-11-arm, tag: win_arm64 }
     env:
@@ -228,6 +220,16 @@ jobs:
           docker run --rm --network none --volume "$PWD:/knoten:ro" --workdir /knoten \
             python:3.14-alpine@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193 \
             python release/try_package.py "$ALPINE_TAG"
+
+  macos:
+    name: macOS
+    needs: packages
+    if: github.ref_type != 'tag' # There, release.yml runs it, so that the other systems do not wait for a Mac.
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: read
+    with:
+      packages: ${{ needs.packages.outputs.id }}
 
   image:
     name: Try the image on ${{ matrix.system }}

@@ -1,0 +1,59 @@
+name: macOS
+
+# Everything that needs a Mac. It is a file of its own because release.yml runs it beside the release: a Mac can be hard to get, and
+# Linux and Windows must not wait for it.
+
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: The number of the artifact with the packages
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  go:
+    name: Go tests
+    runs-on: macos-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./internal/store ./internal/cli
+        env:
+          CGO_ENABLED: "0"
+
+  try-package:
+    name: Try the package on ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: arm64, runner: macos-latest, tag: macosx_12_0_arm64 }
+          - { system: x86-64, runner: macos-26-intel, tag: macosx_12_0_x86_64 }
+    env:
+      TAG: ${{ matrix.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.packages }}
+          path: dist-go
+      - run: python release/try_package.py "$TAG"
