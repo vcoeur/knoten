@@ -324,25 +324,32 @@ export const fr: Texts = {
     lastThatWorked: (date) => `La dernière qui a réussi : ${date}.`,
     noneWorked: "Aucune n’a réussi depuis le démarrage de knoten.",
     reasons: {
-      unreachable: "Le serveur est injoignable. Il est peut-être arrêté, ou le réseau est coupé.",
+      unreachable:
+        "Le serveur est injoignable. Il est peut-être arrêté, ou le réseau est coupé ou demande d’abord de s’identifier, comme dans un hôtel.",
+      bad_changes:
+        "La réponse est inutilisable et ne vient peut-être pas de knoten : le réseau demande peut-être d’abord de s’identifier, comme dans un hôtel, ou un autre programme se trouve à cette adresse.",
       unauthorized:
         "Le serveur ne connaît plus cet appareil. Lancez `knoten disconnect`, puis `knoten connect` avec un nouveau code.",
       wrong_server:
-        "À cette adresse se trouve un autre serveur, une autre version de knoten ou une copie de cette base. Le message dit quoi faire.",
-      server_failed: "Le serveur refuse, ou une erreur y est survenue.",
+        "Cette adresse mène à un autre serveur, à une autre version de knoten, à une copie de cette base ou à une page de connexion du réseau. Le message dit quoi faire.",
+      server_failed: "Le serveur refuse, une erreur y est survenue, ou autre chose répond à sa place.",
       disk_full: "Il reste trop peu de place sur le disque du serveur.",
       too_many_attempts: "Le serveur demande d’attendre.",
     },
     message: "Message",
     toHide: (count) =>
       count < 2
-        ? `${count} note est cachée ici, mais pas encore sur le serveur. Les agents peuvent encore l’y lire, si elle avait déjà été envoyée.`
-        : `${count} notes sont cachées ici, mais pas encore sur le serveur. Les agents peuvent encore les y lire, si elles avaient déjà été envoyées.`,
+        ? `${count} note est cachée ici, mais peut-être pas encore sur le serveur. Les agents peuvent peut-être encore l’y lire.`
+        : `${count} notes sont cachées ici, mais peut-être pas encore sur le serveur. Les agents peuvent peut-être encore les y lire.`,
     address: "Serveur",
     device: "Cet appareil",
     toSend: "À envoyer",
     toReceive: "À recevoir",
     notesAndFiles: (ofNotes, ofFiles) => `${notes(ofNotes)}, ${files(ofFiles)}`,
+    notGiven: (count) =>
+      count < 2
+        ? "Pas encore ici. Si cela ne change pas, peut-être que personne n’a ce fichier."
+        : "Pas encore ici. Si cela ne change pas, peut-être que personne n’a ces fichiers.",
     needYouList: "À régler par vous",
     waitList: "Attend une prochaine synchronisation",
     problemList: "Problèmes du dernier essai",
@@ -355,6 +362,7 @@ export const fr: Texts = {
       over_limit: "Trop grand.",
       disk_full: "Trop peu de place libre.",
       damaged: "Endommagé.",
+      bad_changes: "La réponse ne vient peut-être pas de knoten.",
       changed_meanwhile: "Modifié pendant la synchronisation.",
     },
   },

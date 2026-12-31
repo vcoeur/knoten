@@ -13,9 +13,11 @@ type Status struct {
 	Connection *Connection
 	// HasSynced is false until a round has read changes of the server, and again after everything had to be compared.
 	HasSynced bool
-	// NotesToSend counts the notes that the server does not have in their current version, and NotesToHide those of them that agents
-	// can still read on the server.
-	NotesToSend, NotesToHide int
+	// NotesToSend counts the notes that the server does not have in their current version.
+	NotesToSend int
+	// NotesToHide counts the notes that are hidden here and that agents can perhaps still read on the server, also those that must be
+	// received first. It counts too many rather than too few, and is 0 once every note went across.
+	NotesToHide int
 	// NotesToReceive counts the notes that the server has in a version that is not here yet.
 	NotesToReceive int
 	// FilesToReceive counts the files that notes name and that are not here. A text can name a file that nobody has.
@@ -42,58 +44,15 @@ func (d *Device) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	status.HasSynced = state != notes.SyncState{}
-	addProblem := func(noteID, problem string, toServer bool) {
-		switch {
-		case problem == "":
-		case len(status.Problems) == mostListed:
-			status.MoreProblems++
-		default:
-			status.Problems = append(status.Problems, Waiting{NoteID: noteID, ToServer: toServer, Reason: problem})
-		}
+	unsynced, err := d.notes.Unsynced(ctx, owner, mostListed)
+	if err != nil {
+		return Status{}, err
 	}
-	for _, hiding := range []bool{true, false} {
-		for after := int64(0); ; {
-			unsent, err := d.notes.Unsent(ctx, owner, hiding, after, notes.MaxPageSize)
-			if err != nil {
-				return Status{}, err
-			}
-			if len(unsent) == 0 {
-				break
-			}
-			after = unsent[len(unsent)-1].Number
-			status.NotesToSend += len(unsent)
-			if hiding {
-				status.NotesToHide += len(unsent)
-			}
-			for _, note := range unsent {
-				addProblem(note.NoteID, note.Problem, true)
-			}
-		}
+	status.NotesToSend, status.NotesToHide = unsynced.NotesToSend, unsynced.NotesToHide
+	status.NotesToReceive, status.FilesToReceive = unsynced.NotesToReceive, unsynced.FilesToReceive
+	for _, problem := range unsynced.Problems {
+		status.Problems = append(status.Problems, Waiting{NoteID: problem.NoteID, ToServer: problem.ToServer, Reason: problem.Reason})
 	}
-	for after := int64(0); ; {
-		wanted, err := d.notes.Wanted(ctx, owner, after, notes.MaxPageSize)
-		if err != nil {
-			return Status{}, err
-		}
-		if len(wanted) == 0 {
-			break
-		}
-		after = wanted[len(wanted)-1].Number
-		status.NotesToReceive += len(wanted)
-		for _, note := range wanted {
-			addProblem(note.NoteID, note.Problem, false)
-		}
-	}
-	for after := ""; ; {
-		files, err := d.notes.WantedFiles(ctx, owner, after, notes.MaxPageSize)
-		if err != nil {
-			return Status{}, err
-		}
-		if len(files) == 0 {
-			break
-		}
-		after = files[len(files)-1]
-		status.FilesToReceive += len(files)
-	}
+	status.MoreProblems = unsynced.MoreProblems
 	return status, nil
 }
