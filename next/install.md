@@ -49,7 +49,7 @@ pipx install knoten
 uvx knoten version      # Runs it without installing it
 ```
 
-- There will be packages for Linux, for macOS 12 or later, and for Windows, each for x86_64 and arm64. They were tried on Debian and Alpine with x86_64. The programs for macOS and Windows have no signature of a known developer.
+- There will be packages for Linux, for macOS 12 or later, and for Windows, each for x86_64 and arm64. They were tried on Debian and Alpine with x86_64. For a new version, those for macOS can come some hours later than the others: until then, `pip` and `uv` stop on a Mac, and an installed knoten stays as it is. The programs for macOS and Windows have no signature of a known developer.
 - **On another system, `pip` and `uv` will stop**, and say how to build knoten from its source or stay with the Python version. With `--only-binary :all:` or `--prefer-binary` of pip, or `--no-build` of uv, they install the Python version 0.10.0 without a word: `knoten --version` shows what you have.
 - If you have the Python version from PyPI, an update replaces its program by this one. It uses other files and leaves your old notes as they are: [Notes as Markdown files](markdown.md) says how to copy them.
 
