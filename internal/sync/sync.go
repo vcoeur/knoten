@@ -1,5 +1,5 @@
 // Package sync is the side of a device in sync: it pairs a database with a server, and runs the rounds that exchange notes and their
-// files with it over HTTP. The rules are in internal/notes, whose sync.go shows the order of one round, and next/api.md has the calls of
+// files with it over HTTP. The rules are in internal/notes, whose sync.go shows the order of one round, and docs/api.md has the calls of
 // the server. This package adds the network, and what to do after each error. It has no SQL.
 //
 // The server is not trusted. Every answer has a limit for its size, and whatever it sends goes through the checks of internal/notes.

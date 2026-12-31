@@ -10,10 +10,10 @@
 - If a request has a token and a cookie, only the token counts.
 - `Host` must be the name of the server. Changes that come from other web sites are refused. Reading is not, but browsers send no cookie with such a request, or do not show the answer to the other site.
 - A body is JSON with `Content-Type: application/json`, except for an uploaded file and a [file from a device](#post-apiv1syncfiles). An unknown field and an unknown parameter are errors.
-- **The shape of a JSON body is limited**, and a body that breaks one of these rules gets `over_limit` before it is read. Every note that keeps [the limits of a note](README.md) fits them, however its text is escaped:
-  - It has at most 750,000 values and names, and 400,000 in the calls for sync. Lists and objects count too.
-  - Each name, text and number has at most 6000 bytes, as it is written in the JSON. Only these fields can be longer: `body`, `properties`, `set_properties`, `unset_properties`, the `text` for the inbox, and `body` and `properties` of a revision. Write their names exactly like this: with an escape or a capital letter in the name, the limit stays 6000 bytes.
-  - At most 10 lists and objects are in each other, except inside properties.
+- **The shape of a JSON body is limited**, and a body that breaks one of these rules gets `over_limit` before it is read. Every note that keeps [the limits of a note](internals.md#what-a-note-is) fits them, however its text is escaped:
+    - It has at most 750,000 values and names, and 400,000 in the calls for sync. Lists and objects count too.
+    - Each name, text and number has at most 6000 bytes, as it is written in the JSON. Only these fields can be longer: `body`, `properties`, `set_properties`, `unset_properties`, the `text` for the inbox, and `body` and `properties` of a revision. Write their names exactly like this: with an escape or a capital letter in the name, the limit stays 6000 bytes.
+    - At most 10 lists and objects are in each other, except inside properties.
 
 Each call says what it needs: **nobody** (no login), **read**, **append**, **write** or **owner**. Each one includes those before it. **device** stands apart: only the token of a device opens these calls, not even the owner's login, and it opens nothing else. These calls include hidden notes. No token is ever the owner. A hidden note does not exist for an agent, and the answers never tell that there is one.
 
@@ -505,7 +505,7 @@ POST /api/v1/notes/$NOTE/unhide
 
 Needs: **owner**
 
-Removes a note in the trash for good from this database, with its history. [Another device can still have it](README.md#sync). `from` is as for deleting.
+Removes a note in the trash for good from this database, with its history. [Another device can still have it](internals.md#sync). `from` is as for deleting.
 
 ```http
 POST /api/v1/notes/$TRASHED/purge
@@ -766,7 +766,7 @@ GET /api/v1/trash
 
 Needs: **owner**
 
-The [conflict notes](README.md#merging-two-versions) that the owner has not settled yet, the last received first. `conflict` is the note that keeps the version of a device, and `first` the note with the version of the server, also from the trash. `first` is null if that one was removed for good. Moving the conflict note to the trash or giving it another title settles the conflict. `note` keeps the conflicts of one note, by the id of either note; the one that this note was made for comes first. `limit` (50, at most 200) and `offset` choose the page.
+The [conflict notes](internals.md#merging-two-versions) that the owner has not settled yet, the last received first. `conflict` is the note that keeps the version of a device, and `first` the note with the version of the server, also from the trash. `first` is null if that one was removed for good. Moving the conflict note to the trash or giving it another title settles the conflict. `note` keeps the conflicts of one note, by the id of either note; the one that this note was made for comes first. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
 GET /api/v1/conflicts?note=$NOTE
@@ -1023,7 +1023,7 @@ GET /api/v1/status
 
 Needs: **owner**
 
-How this database syncs with the server that it is [connected to](README.md#sync). It is about this database as a device, while the calls [under `sync/`](#sync) are for the devices of this server. It asks nothing of the other server, and never waits for a sync. The token is never in the answer.
+How this database syncs with the server that it is [connected to](internals.md#sync). It is about this database as a device, while the calls [under `sync/`](#sync) are for the devices of this server. It asks nothing of the other server, and never waits for a sync. The token is never in the answer.
 
 `state` is one of:
 
@@ -1305,7 +1305,7 @@ DELETE /api/v1/devices/$LAPTOP
 
 ## Sync
 
-A device keeps its own copy of all notes. [The README](README.md#sync) tells how it merges. One round uses the calls below in this order:
+A device keeps its own copy of all notes. [How knoten works](internals.md#sync) tells how it merges. One round uses the calls below in this order:
 
 1. `sync/push` for the changes that hide a note, so that agents lose sight of it first.
 2. `sync/changes`, page by page, until `more` is false.
@@ -1325,7 +1325,7 @@ A file that cannot be sent or fetched stops no note, and nothing else. The devic
 
 **A position** is a place in the changes of the server, such as `"14-0123456789abcdef"`: a number, and a random mark that a restored server does not know. `"0"` is the place before the first change. A device keeps two: `after`, up to where it has read the changes, and `proof`, the newest one that an answer gave it as `newest`. **It sends the proof with every call.** If the server does not know a position, the whole request gets `unknown_position`, nothing is accepted, and the device compares everything from `"0"`.
 
-**A revision** has everything that [its hash](README.md#the-hash-of-a-revision) covers:
+**A revision** has everything that [its hash](internals.md#the-hash-of-a-revision) covers:
 
 - `id` is that of the note, and `revision` its own. `parent` and `second_parent` are null if there is none.
 - `created_ms` and `note_created_ms` are milliseconds since 1970.

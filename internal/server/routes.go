@@ -33,7 +33,7 @@ const (
 
 var pageParameters = []string{"limit", "offset"}
 
-// routes is everything that the server answers. next/api.md describes it, and a test compares the two.
+// routes is everything that the server answers. docs/api.md describes it, and a test compares the two.
 var routes = []route{
 	page("/{$}"),
 	page("/notes/{id}"),

@@ -125,7 +125,7 @@ func (p *program) open(ctx context.Context, caller caller) (*vault, error) {
 		err = fmt.Errorf("%w. `knoten init` creates one", err)
 		if !p.database.isSet && hasPythonVersion() {
 			err = fmt.Errorf("%w. The Python version of knoten was used here: `knoten import` then copies its notes into the new database, "+
-				"see https://github.com/vcoeur/knoten/blob/main/next/markdown.md", err)
+				"see https://knoten.vcoeur.com/coming-from-python/", err)
 		}
 		return nil, err
 	}

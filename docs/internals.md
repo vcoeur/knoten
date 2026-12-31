@@ -1,10 +1,8 @@
-# knoten, Go version (in progress)
+# How knoten works
 
-This is the next version of knoten, written in Go. It can be used from the terminal, by agents, over HTTP, and in a browser, and several devices can sync through a server of your own. Nothing is released: you build it yourself with `make web`, which needs Node, and then `make go-build`, which makes `bin/knoten`. Without `make web`, everything but the pages works. The released version is the Python package described in the [main README](../README.md).
+This page is for developers, and for users who want to know exactly what happens to their notes: how they are stored, what an agent can learn, how sync works, and what is not protected. You do not need it to use knoten: [the guide](guide.md) is for that.
 
-Start with **[Installing knoten](install.md)** and **[the guide](guide.md)**. **[Commands](commands.md)** has every command, **[Notes as Markdown files](markdown.md)** the export and the import, **[The server](server.md)** how to reach the notes over HTTP, and **[The HTTP API](api.md)** its calls. This page describes how it works.
-
-Both versions can be installed, because they use other files. The program has the same name, `knoten`, so call this one by its path.
+knoten is written in Go. The code is in [the repo on GitHub](https://github.com/vcoeur/knoten), and the names of files and folders on this page are those of the repo.
 
 ## Storage
 
@@ -39,7 +37,7 @@ What it does not protect against:
 - It keeps the replaced database, with its `-wal` file, as `<name>.replaced-<date>-<time>`. Restoring that one undoes the restore. Nothing deletes it for you.
 - If the disk has too little room, it fails and leaves the current database as it was.
 - It refuses while a program has the database open. This relies on file locks, which some network drives do not support. Keep the database itself on a disk of the computer, never on a network drive: SQLite's write-ahead log does not work over a network, so notes could be lost.
-- It refuses a backup that another program changes during the copy. On Windows, it also refuses one that a program has open for writing, and until the copy is made, nobody can write to the backup, rename it or delete it.
+- It refuses a backup that another program changes during the copy. On Windows, it also refuses one that a program has open for writing, and until the copy is made, nobody can write to the backup, rename it or delete it. A network drive may not stop programs that run on its own server. So copy a backup from there to this computer first, and restore the copy.
 - If it is killed during the swap, there may be no database at the usual place. Nothing is lost: run it again, or restore the `.replaced-` file. Until then, opening or creating a database there fails with an error that names that file.
 - If it is killed just before the swap, a `<name>.replaced-…-wal` file can stay without its database. It is a copy, and you can delete it if `<name>` is there.
 
@@ -161,10 +159,10 @@ The hash covers this text, so every program must write the same one:
 - The keys of every object are sorted by their bytes in UTF-8. JavaScript sorts in another order: it puts U+1F600 before U+FFFF, and UTF-8 puts it after.
 - Lists keep their order, and numbers are written exactly as they were given: `1.50` stays `1.50`.
 - In keys and texts, only these characters are escaped:
-  - `"` as `\"` and `\` as `\\`
-  - U+0008, U+0009, U+000A, U+000C and U+000D as `\b`, `\t`, `\n`, `\f` and `\r`
-  - the other characters below U+0020 as `\u` and four lowercase hexadecimal digits, such as `\u001f`
-  - U+2028 and U+2029 as `\u2028` and `\u2029`
+    - `"` as `\"` and `\` as `\\`
+    - U+0008, U+0009, U+000A, U+000C and U+000D as `\b`, `\t`, `\n`, `\f` and `\r`
+    - the other characters below U+0020 as `\u` and four lowercase hexadecimal digits, such as `\u001f`
+    - U+2028 and U+2029 as `\u2028` and `\u2029`
 - Every other character is written as itself in UTF-8. That includes `/`, `<`, `>`, `&`, `é` and U+007F.
 
 A device that receives a revision must keep this text as it is. Reading it and writing it again with another library can change it, and then the hash is wrong.

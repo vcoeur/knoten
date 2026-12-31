@@ -1,5 +1,5 @@
 // Package vault writes notes as a folder of Markdown files, keeps such a folder up to date, and imports a folder of Markdown
-// files. It is a library for the command line, and next/markdown.md describes what users see of it.
+// files. It is a library for the command line, and docs/markdown.md describes what users see of it.
 //
 // It adds no rule about notes: it reads and changes them through internal/notes. Three rules are its own:
 // a file that knoten did not write is never changed or deleted, a folder that is imported is never changed, and what cannot

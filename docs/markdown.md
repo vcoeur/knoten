@@ -1,6 +1,6 @@
 # Notes as Markdown files
 
-The Go version of knoten keeps notes in one database file. It can also write them as a folder of Markdown files, keep that folder up to date, and import a folder of Markdown files. The commands are `knoten export` and `knoten import`, see [commands.md](commands.md). The code is in `internal/vault/`.
+knoten keeps notes in one database file. It can also write them as a folder of Markdown files, keep that folder up to date, and import a folder of Markdown files. The commands are `knoten export` and `knoten import`, see [commands.md](commands.md). The code is in `internal/vault/`.
 
 ## Export
 
@@ -61,7 +61,7 @@ With `--watch`, the folder follows the notes until you stop it. It looks for cha
 An import reads one of these, and **never changes the folder**:
 
 - an export, also after changes by hand
-- a vault of the Python version of knoten, from its `kasten` folder
+- a vault of the Python version of knoten, which is 0.10 and earlier, from its `kasten` folder: [Coming from knoten 0.10](coming-from-python.md) has the steps
 - any other folder of Markdown files, with its subfolders
 
 It first reads everything and makes a report. A dry run stops there. Then it writes the notes, reads each one again and compares it with its file: it puts the original links back in the stored text, which must then be the text of the file, byte for byte.
@@ -143,7 +143,7 @@ The families of the Python version become these kinds: person, organization, ent
 - Files to which no link leads that knoten can read. It does not look at HTML such as `<img src>`, or at links in properties
 - Folders with a dot at the start of their name, except `.trash` and `.attachments`
 - Symbolic links
-- Files that are not UTF-8, and notes over the [limits](README.md#what-a-note-is)
+- Files that are not UTF-8, and notes over the [limits](internals.md#what-a-note-is)
 
 Notes in `.trash` go to the trash, or are left out if you ask for it. Their date of deletion comes from the index, else it is that of the import.
 

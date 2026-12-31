@@ -94,7 +94,7 @@ There are packages for these systems, with macOS 12 or later:
 {platforms}
 
 On other systems, build knoten from its source:
-    https://github.com/vcoeur/knoten/blob/main/next/install.md#from-source
+    https://knoten.vcoeur.com/install/#from-source
 
 To stay with the older knoten, which is written in Python and is another
 program with other files, ask for that one:

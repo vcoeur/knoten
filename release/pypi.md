@@ -12,13 +12,13 @@ knoten init               # Creates the database and its key: copy the key to an
 knoten open               # Shows your notes in a browser window
 ```
 
-This package is one program for Linux, macOS and Windows. It needs no Python library and no database server.
+This package is one program for Linux, macOS and Windows. It needs no Python library and no database server. The programs for macOS and Windows are not signed.
 
-**This is another program than knoten 0.10 and earlier**, which was written in Python and kept notes as Markdown files. It uses other files, and changes none of the old ones. `knoten import FOLDER` copies the old notes. [Notes as Markdown files](https://github.com/vcoeur/knoten/blob/main/next/markdown.md) says what it keeps.
+**This is another program than knoten 0.10 and earlier**, which was written in Python and kept notes as Markdown files. It uses other files, and changes none of the old ones. `knoten import FOLDER` copies the old notes. [Coming from knoten 0.10](https://knoten.vcoeur.com/coming-from-python/) has the steps, and says how to stay with the old one.
 
-- [The guide](https://github.com/vcoeur/knoten/blob/main/next/guide.md)
-- [Installing, updating and removing](https://github.com/vcoeur/knoten/blob/main/next/install.md)
-- [All commands](https://github.com/vcoeur/knoten/blob/main/next/commands.md)
-- [The server](https://github.com/vcoeur/knoten/blob/main/next/server.md)
+- [The guide](https://knoten.vcoeur.com/guide/)
+- [Installing, updating and removing](https://knoten.vcoeur.com/install/)
+- [All commands](https://knoten.vcoeur.com/commands/)
+- [The server](https://knoten.vcoeur.com/server/)
 
 knoten is under the MIT license. `knoten licenses` shows it, with those of the libraries in the program.

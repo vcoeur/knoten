@@ -1,8 +1,8 @@
-# Guide to knoten, Go version
+# Guide to knoten
 
 knoten keeps your notes in one encrypted file on your computer, and links them to each other. You write and read them in a browser window or in a terminal, and programs such as AI agents can use the notes that you let them see. If you want, a server of your own keeps the notes of all your devices the same.
 
-This guide goes through it in the order in which you need it. [Installing knoten](install.md) comes first. This version is not published yet, so you build it yourself.
+This guide goes through it in the order in which you need it. [Installing knoten](install.md) comes first.
 
 - [The first start](#the-first-start)
 - [Writing, linking and finding notes](#writing-linking-and-finding-notes)
@@ -23,7 +23,7 @@ The first command makes the database and its key, and says where they are. **Cop
 
 The second one shows your notes in a browser window, and you are logged in already. The terminal stays busy as long as knoten runs, so use a second one for the commands below. Closing the window does not stop knoten. Ctrl+C in the terminal does. [The server](server.md#on-your-computer) says more about `knoten open`.
 
-To bring notes with you, `knoten import` reads a folder of Markdown files: see [Markdown files](commands.md#markdown-files).
+To bring notes with you, `knoten import` reads a folder of Markdown files: see [Markdown files](commands.md#markdown-files). If they come from knoten 0.10, read [Coming from knoten 0.10](coming-from-python.md) first.
 
 ## Writing, linking and finding notes
 
@@ -137,10 +137,10 @@ Each device has its own key. So if you [sync](#two-or-more-devices) and lose the
 2. In the folder of the database, move `knoten.db` to another folder, and with it every file whose name starts with `knoten.db-` or `knoten.db.replaced-`. Leave `knoten.db.connection` where it is: it has the pairing with the server.
 3. Make a new database with a new key, and get the notes:
 
-   ```bash
-   knoten init
-   knoten sync
-   ```
+    ```bash
+    knoten init
+    knoten sync
+    ```
 
 ## A server of your own
 

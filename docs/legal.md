@@ -13,7 +13,7 @@ Mentions légales for the `knoten.vcoeur.com` documentation site. The canonical 
 - **Contact**: `alice@vcoeur.com`
 - **Director of publication**: Alice Voland
 
-This site is maintained as a personal, non-commercial technical documentation project for the open-source [`knoten`](https://github.com/vcoeur/knoten) CLI.
+This site is maintained as a personal, non-commercial technical documentation project for the open-source [`knoten`](https://github.com/vcoeur/knoten) program.
 
 ## Host
 

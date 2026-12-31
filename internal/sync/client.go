@@ -68,7 +68,7 @@ func newClient() *http.Client {
 type ServerError struct {
 	// Status is the one of HTTP. It is 200 for a refusal of one note.
 	Status int
-	// Kind is the name of the error as next/api.md lists it, or empty if the answer named none: a proxy can answer too.
+	// Kind is the name of the error as docs/api.md lists it, or empty if the answer named none: a proxy can answer too.
 	Kind string
 	// Message is what the server said, cut to a length. It is for the owner and never for a log, because it can name a note.
 	Message string

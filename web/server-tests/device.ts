@@ -15,7 +15,7 @@ interface Version {
   aliases?: string[];
 }
 
-/** The hash of a revision, as next/README.md describes it. */
+/** The hash of a revision, as docs/internals.md describes it. */
 function hashOf(fields: string[]): string {
   const hash = createHash("sha256");
   for (const field of fields) {

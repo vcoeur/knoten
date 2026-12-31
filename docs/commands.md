@@ -1,392 +1,278 @@
----
-title: Commands · knoten
-description: Full CLI reference for knoten — read, write, sync, graph, and config commands.
----
+# Commands of knoten
 
-# Commands
+One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema --json` describes everything on this page for programs. If you are new to knoten, start with [the guide](guide.md).
 
-Every command accepts `--json` for machine-readable output, with three exceptions that have no payload worth shaping: `init`, `config edit`, and `mcp serve`. On a TTY without `--json`, output is rendered with rich tables and highlighted snippets. Agent skills should always pass `--json`.
-
-### `knoten schema`
-
-Dump the whole machine-readable contract — every command and its flags, the family/prefix/kind table, the permission ladder, and the error kinds with their exit codes. Introspected from the live app, so it never drifts. One call lets an agent self-orient without reading these docs.
+## Start
 
 ```bash
-knoten schema --json
+knoten init                                  # Creates an encrypted database and its key
+knoten create "Tree" --body "Needs [[Water]]. #garden"
+knoten read "Tree"
+knoten search "gard"
 ```
 
-## Read commands
+**Copy the key file to another device.** Without the key, the notes and their backups are lost.
 
-These never hit the network. They resolve against the local Markdown mirror + SQLite FTS5 index.
+| Command | What it does |
+|---|---|
+| `knoten init` | Creates the database, and a key if there is none. `--plain` creates it without encryption. No other command creates a database, except `backup restore` |
+| `knoten status` | Shows which database is used, by whom, and how many notes it has. With `--server`, it only asks the running server of the database whether it answers, for 3 seconds at most, and needs no key. The exit code is 2 if it does not |
+| `knoten version` | Shows the version, as `knoten --version` does |
+| `knoten licenses` | Shows the licenses of knoten and of everything in it. A program from `make go-build` has them only after `make go-notices` |
+| `knoten schema` | Lists the commands. With `--json`, also flags, errors, limits and environment variables |
 
-### `knoten search`
+## Where things are
 
-Ranked full-text search on the local index, with snippets, filters, and JSON output.
+| What | Order in which knoten looks for it |
+|---|---|
+| Database | `--database PATH`, `KNOTEN_DATABASE`, then `knoten.db` in the data folder of the system: `~/.local/share/knoten/` on Linux, `~/Library/Application Support/knoten/` on macOS, `%LOCALAPPDATA%\knoten\` on Windows |
+| Key | `KNOTEN_KEY`, which holds the key itself, then the file named by `--key-file PATH` or `KNOTEN_KEY_FILE`, then `knoten.key` in the settings folder of the system: `~/.config/knoten/` on Linux, `~/Library/Application Support/knoten/` on macOS, `%APPDATA%\knoten\` on Windows |
 
-```bash
-knoten search "zettelkasten"
-knoten search "query" --fuzzy --tag research --json
-knoten search "trigram" --family permanent --limit 5
-knoten search "alice" --in title --json          # scope the match to a column
-knoten search "auth" --in title,filename --json  # repeatable / comma-separated
+The key file must be an ordinary file, not a pipe. The key is only looked for if the database is encrypted. It is never printed, and it cannot be given as an argument, because other programs can see arguments. There is no settings file.
+
+## Naming a note
+
+A note is named by its id, its exact title or one of its aliases. Case does not count. knoten never guesses, because a wrong guess would change the wrong note. If it finds nothing, it lists close titles, and says if the note is in the trash.
+
+Put `--` before a title or a text that starts with a dash, and flags before that: `knoten read --json -- "-1 degree"`.
+
+`restore` and `purge` look in the trash. If several notes there have the title, they list the ids.
+
+## Read
+
+| Command | What it shows |
+|---|---|
+| `knoten read NOTE` | A note, with its revision |
+| `knoten list` | Notes, the last changed first |
+| `knoten search QUERY` | Notes with every word. [How knoten works](internals.md#search) describes the rules |
+| `knoten links NOTE` | The links in a note, and where they lead |
+| `knoten backlinks NOTE` | The notes that link to it |
+| `knoten graph NOTE` | The notes around it, and the links between them. `--depth` is 1, up to 5. `--direction` is `both`, `out` or `in`. It shows the 300 nearest notes and 2,000 links at most, and says when there are more |
+| `knoten unresolved` | Links that lead to no note |
+| `knoten tags`, `knoten kinds` | What is in use, and how often |
+| `knoten duplicates` | Notes that share a title |
+
+`list` and `search` take `--kind` and `--tag`. They and `trash` and `inbox list` take `--limit` (50, up to 500) and `--offset`.
+
+Text for people never contains control characters from notes: they are shown as `�`. Use `--json` to get a text exactly.
+
+## Write
+
+| Command | What it does |
+|---|---|
+| `knoten create TITLE` | Creates a note: `--body-file`, `--body`, `--kind`, `--alias`, `--set-property`, `--set-property-json`, `--properties-file`, `--hidden` |
+| `knoten edit NOTE` | Opens the text in your editor (`VISUAL`, then `EDITOR`) |
+| `knoten edit NOTE --from REVISION` | Changes what the flags say: those of `create` without `--hidden`, and `--title`, `--no-aliases`, `--unset-property`. `--alias` replaces all aliases |
+| `knoten append NOTE` | Adds a text at the end, on a new line |
+| `knoten rename NOTE TITLE` | Changes the title. The old one becomes an alias, so links keep working |
+| `knoten delete NOTE` | Moves a note to the trash |
+| `knoten trash` | Lists the trash. With `--json`, each note has its `revision`, for `restore --from` |
+| `knoten restore NOTE` | Takes a note out of the trash. `--title` gives it another title |
+| `knoten purge NOTE` | Removes a note in the trash for good from this database, with its history |
+| `knoten hide NOTE`, `knoten unhide NOTE` | Hides a note from agents, or lets them see it again. To read a note yourself, use `knoten read` |
+
+**Texts** come from `--body-file PATH`, from standard input with `--body-file -`, or from `--body TEXT`. They are kept byte for byte. A file is safer, because a shell changes some characters.
+
+**No change is lost.** `edit` needs the revision that you read. If someone has changed the note since, nothing is saved, and the error gives the current revision. The other commands that change a note take `--from` too, but do not need it.
+
+**Texts are kept.** If a command fails after it has read a text from standard input, a pipe or your editor, it keeps the text in a new file and names it. A text from an ordinary file or from `--body` is still where it was. After a conflict, the error names a file with your text in these cases too. These files are in folders called `knoten-text-…` in the temporary folder of the system, which it empties from time to time. **They are not encrypted**, so delete them when you no longer need them. If this file cannot be written either, for example on a full disk, the error says so, and a text from standard input or a pipe is lost. Values of properties are not kept.
+
+**In the editor**, Ctrl+C is for the editor and does not stop knoten. If you close the window, knoten saves what the editor has written, or keeps the file. If the text comes back unchanged, knoten says so and keeps the file, which is not encrypted, because some editors return before you have finished. Tell those to wait, for example with `EDITOR="code --wait"`.
+
+**Many at once.** `knoten create --batch FILE` and `knoten edit --batch FILE` read a JSON list. An item that fails does not stop the others, and each one is reported.
+
+```json
+[{"title": "Tree", "kind": "topic", "body": "...", "aliases": ["Trees"], "properties": {"height": 12}, "hidden": false}]
 ```
 
-Ranking: **title > filename > body**. Add `--fuzzy` for typo-tolerant + substring match (trigram FTS + rapidfuzz on titles).
-
-`--in <column>` restricts the match to one or more FTS5 columns — `title`, `body`, `filename` — repeatable or comma-separated. Invalid column names are a `user` error, and `--in` cannot be combined with `--fuzzy` (ranked search only). When set, the active scope is echoed back in the JSON payload as `scope`.
-
-When a title or filename matches but the body has no match, the body snippet falls back to the note's first non-empty body line (truncated, no `<<>>` markers) so highly-ranked hits still carry a preview.
-
-When a ranked search returns **0 hits**, knoten runs a cheap fuzzy probe under the same filters; if fuzzy would have found matches it adds `fuzzy_total` to the payload and a `hint` like `0 ranked hits; --fuzzy would find 3`. The mode is never switched automatically.
-
-`--fields minimal` trims each JSON hit to `{id, filename, title, family, kind, score, snippet}` (default `full` keeps the whole hit). The projection is JSON-only — the TTY table already shows a curated subset and ignores the flag.
-
-### `knoten similar`
-
-Related notes without embeddings. Resolves the target like `read` (UUID, exact filename, or unambiguous prefix), derives a query from the note's title + most frequent body terms, runs it through ranked search (matching any term), drops the note itself, and returns the top hits. Network- and lock-free.
-
-```bash
-knoten similar "! Core insight" --json
-knoten similar 202604151820-core-insight --limit 5 --json
-knoten similar "! Core insight" --family permanent --json
+```json
+[{"note": "Tree", "from": "REVISION", "title": "...", "kind": "...", "body": "...", "aliases": [], "properties": {},
+  "set_properties": {"height": 13}, "unset_properties": ["width"], "hidden": true}]
 ```
 
-`--limit` defaults to 10 (max 50). `--family` / `--kind` / `--tag` narrow the candidate pool, same as `search`. JSON is `{target_id, target_filename, derived_query, total, hits}` — `hits` share the `search` hit shape.
+A field that is left out stays as it is. `properties` replaces them all. A field given twice is refused, also with other capital letters. Only the first few items that name a missing note get `close_titles`.
 
-### `knoten read`
+## History
 
-Full note body, wiki-links, and backlinks, resolved from the local mirror.
+| Command | What it does |
+|---|---|
+| `knoten history NOTE` | Lists the revisions |
+| `knoten history show REVISION` | Shows the note as it was |
+| `knoten revert NOTE REVISION` | Brings back an earlier content, as a new revision |
 
-```bash
-knoten read "- First thought"
-knoten read 202604151820-first-thought --json
-knoten read "- First thought" "- Second thought" --json   # multiple targets
-knoten read "! Core insight" --fields meta --json          # metadata only, no body
-knoten read "! Core insight" --max-body-chars 2000 --json  # cap the body
-```
+For a note with the title "show", write `knoten history -- show`.
 
-**Multiple targets.** Pass two or more targets to read them in one offline, lock-free pass. A single target keeps the exact flat note payload (back-compatible). With two or more, the payload becomes `{targets, notes, failed}` — `notes` is the list of resolved note payloads (each the usual read shape), `failed` lists `{target, error, message}` for any that didn't resolve. Each target resolves independently (one bad target never aborts the rest); the command exits 0 when at least one note resolved, and exits 1 with the usual error envelope (first failure's kind) only when every target failed. `--no-backlinks` and `--fields` / `--max-body-chars` apply to all targets.
+## Files
 
-**Token-budget controls.** `--fields meta` omits the `body` field entirely (frontmatter, wiki-links, and backlinks stay; composes with `--no-backlinks`). `--max-body-chars N` truncates `body` to N characters and adds `body_truncated: true` + `body_total_chars: <int>` when (and only when) a cut happened. `--max-body-chars` cannot be combined with `--fields meta` (a `user` error).
+| Command | What it does |
+|---|---|
+| `knoten upload FILE` | Stores a file, and shows the link to write in a note |
+| `knoten download HASH` | Saves it under its own name, or at `--output PATH`. It never replaces a file, and the file has its name only once it is complete |
+| `knoten attachments clean` | Removes the files that no note and no revision uses, if they were uploaded more than a day ago |
 
-### `knoten list`
+## Capture
 
-Metadata listing — filter by family, kind, or tag.
+| Command | What it does |
+|---|---|
+| `knoten inbox add TEXT` | Makes a note of the kind `fleeting` with the tag `#inbox` from a text, a file or a web address |
+| `knoten inbox list` | Lists them. A note leaves this list when you change its kind or remove the tag |
 
-```bash
-knoten list --family permanent --limit 10
-knoten list --tag research --json
-knoten list --updated-after 2026-06-01 --json
-knoten list --created-after 2026-06-01T09:00:00Z --json
-```
+A file is recognised because it exists, and a web address by `http://` or `https://`. `--as-text`, `--as-file` and `--as-url` decide it, and `--body-file` gives a longer text. A web address is only written down: nothing is downloaded.
 
-`--updated-after` / `--created-after` keep only notes updated / created on or after the given moment. Each accepts a bare `YYYY-MM-DD` date or a full ISO-8601 timestamp (a bare date is inclusive of that whole day); an unparseable value is a `user` error. Active date filters are echoed back in the JSON payload (`updated_after` / `created_after`).
+## Safety
 
-`--fields minimal` trims each JSON entry to `{id, filename, family, kind, updated_at}` (default `full` keeps the whole entry). JSON-only, like `search --fields`.
+| Command | What it does |
+|---|---|
+| `knoten backup PATH` | Writes a complete, checked copy, also while other programs write |
+| `knoten backup restore PATH` | Replaces the database by a backup. [How knoten works](internals.md#restoring-a-backup) describes what stays. It says if the restored database has no key, if only the replaced one had none, or if the replaced one does not open with this key |
+| `knoten check` | Reads everything and reports damage. The exit code is 2 if there is any |
+| `knoten repair` | Builds search, links and tags again |
+| `knoten compact` | Gives free space back to the disk |
 
-### `knoten backlinks`
+`purge`, `backup restore`, `attachments clean` and [`connect`](#sync) ask first. Without a terminal, or with `--json`, they need `--yes`.
 
-Notes that wiki-link to a target.
+## Markdown files
 
-```bash
-knoten backlinks "@ Alice Voland" --json
-```
+[Notes as Markdown files](markdown.md) describes the files, and what an import keeps and changes.
 
-### `knoten graph`
+| Command | What it does |
+|---|---|
+| `knoten export FOLDER` | Writes the notes as Markdown files, or brings an earlier export up to date. `--include-hidden` adds the hidden notes. `--watch` keeps the folder up to date until Ctrl+C |
+| `knoten import FOLDER` | Adds the notes of an export, of a vault of the Python version or of any folder of Markdown files. `--dry-run` only reports what would happen |
 
-BFS wiki-link neighbourhood for broadened search. Returns nodes with distance + edges. Depth 0–5.
+**The files are not encrypted.** A file that someone else wrote or changed is never replaced. The exit code of an export is 1 if the folder is not as it should be, for example because of such a file.
 
-```bash
-knoten graph "! Core insight" --depth 2 --direction both
-knoten graph "@ Alice Voland" --depth 3 --direction out --json
-```
+`knoten import` never changes the folder, and never replaces a note. Start with `--dry-run`. The report has the summary first, then what to look at, up to 10 of each kind, and then only the number of the expected changes. `--report PATH` writes all of it to a new file, and `--json` prints all of it. The exit code is 1 if anything could not be read or stored, or is there already with another content or another id, or if a private note of the Python version was not found: the other notes are imported. A dry run finds the same, except for what changes until the import.
 
-### `knoten tags` / `knoten kinds`
+For a vault of the Python version, `knoten import` looks for its index. If it does not find it, the report starts with a warning. Give its place with `--python-index PATH` then, before the first real import, because the ids of the notes depend on it, and so does what agents can read. An index that does not fit the folder is refused, and the message says what to do if you changed many texts by hand. `--skip-trash` leaves out the deleted notes.
 
-Enumerate the tags and kinds present in the vault.
+With `--json`, `knoten export --watch` prints **one document on each line**: the report of the first export, and of each one that changed something. An error that may pass is a line with `error`. The last line after Ctrl+C is `{"stopped":true}`, and the exit code is 0.
 
-```bash
-knoten tags
-knoten kinds --json
-```
+## Agents
 
-### `knoten unresolved`
+`knoten skill install` copies instructions for agents to `~/.config/agents/skills/knoten/`. `--project`, `--claude` and `--dest FOLDER` choose another place, and `--force` replaces a skill that is there. The Python version uses the same places. `knoten skill status` shows what is installed.
 
-Dangling wiki-link targets — links pointing at notes that don't exist yet — grouped by target, with the notes that reference each. Run it after a write to find the stubs you still need to create.
+| Setting | Effect |
+|---|---|
+| `KNOTEN_AGENT` or `--agent NAME` | Every command runs as this agent: it does not see hidden notes, and the history tells the owner what it changed |
+| `KNOTEN_AGENT_ACCESS` or `--access` | `read`, `append` or `write`, which is the usual one |
 
-```bash
-knoten unresolved --json
-knoten unresolved --target "! Core insight" --json   # only links FROM this note
-```
+A flag can lower what the environment gives, never raise it, and nothing turns an agent back into the owner. Only the owner can use `init`, `hide`, `unhide`, `purge`, `attachments clean`, `backup`, `backup restore`, `check`, `repair`, `compact`, `import` and the commands of the [server](#server) and of [sync](#sync), and `--include-hidden` of `export`. An `export` of an agent has only the notes that this agent can see.
 
-`--target <note>` (UUID, filename, or prefix — resolved like `read`) scopes the output to dangling links referenced **from** that one note. The JSON shape is unchanged, just filtered; the resolved note is echoed back as `target: {id, filename}`.
+**This is a rule of good conduct, not protection.** A program that runs as you can read the key, and then every note.
 
-### `knoten path`
+## Server
 
-Absolute path of a note's mirror file. Plain one-line output by default (grep-friendly); `{id, filename, path}` with `--json`.
+[The server](server.md) describes how to use it on one computer and on the internet, and [the HTTP API](api.md) every call.
 
-```bash
-knoten path "! Core insight"
-knoten path "! Core insight" --json
-```
+| Command | What it does |
+|---|---|
+| `knoten serve` | Offers the notes to a browser and to agents, until Ctrl+C. It listens on `127.0.0.1:7979`, or at `--listen ADDRESS`. `--public-url URL` is needed if other computers can reach it. `--trusted-proxy ADDRESS` is the address from which the reverse proxy connects, and `--max-upload MEGABYTES` is 100 |
+| `knoten open` | Shows the notes in a browser window on this computer, already logged in. It uses the server that runs for the database, and ends then. If none runs, it starts one on `127.0.0.1:7979`, or at `--listen ADDRESS`, and goes on like `serve` until Ctrl+C. It needs the web pages in the program, and refuses a server that other computers can reach |
+| `knoten password set` | Sets or changes the password for the server, and ends every session, login link and pairing code. It asks for it, or reads one line from standard input. It is never an argument |
+| `knoten password remove` | Removes the password, and ends every session, login link and pairing code |
+| `knoten token create NAME` | Makes a token for an agent, with `--access read`, `append` or `write`, and shows it once. `--expires DATE` is its last day |
+| `knoten token list` | Lists the tokens, with their end and the hour of their last use |
+| `knoten token revoke NAME` | Makes a token useless for good. Its name cannot be used again |
+| `knoten device add` | Makes a code with which one of your own devices can be paired with the server, and shows it once. It works once and for 10 minutes, and a new one, a start of the server, another password or the end of every login ends it earlier. `--public-url URL` is the address of the server, as for `serve`. Without it, the code is for a server on the same computer. [`knoten connect`](#sync) uses it on the device |
+| `knoten device list` | Lists the devices, also removed ones, with the hour of their last use |
+| `knoten device remove NAME-OR-ID` | Ends the access of a device at once. `device list` shows the ids. If a text is the id of one device and the name of another, it means the id. The notes that are on it stay there. Its name can be used again |
 
-### `knoten citekeys`
+Only the owner can use them.
 
-The vault's in-use CiteKeys — the distinct, non-empty `source` frontmatter values across all notes, sorted ascending. A reference note stores its CiteKey in its `source` field, so this is the set of CiteKeys already taken. Plain output is one CiteKey per line (pipes cleanly into a collision-aware minting tool); JSON is `{citekeys, count, prefix}`. `--prefix STR` keeps only CiteKeys starting with `STR` (case-sensitive).
+With `--json`, `knoten serve` prints one document as soon as it listens, with `url`, `login_link` and `password_is_set`. After Ctrl+C it prints `{"stopped":true}`, and the exit code is 0. Its log goes to standard error.
 
-```bash
-knoten citekeys
-knoten citekeys --prefix Alice2026 --json
-knoten citekeys | quelle resolve "<x>" --taken-file -   # avoid minting a collision
-```
+With `--json`, `knoten open` prints one document once the browser was started: `url`, `started`, `own_window` and `process`. It never prints the login link. `started` is `false` if a server ran already, and `own_window` is `false` if the usual browser shows the notes in a tab. `process` is the number of the process of the server, to stop it. If `knoten open` started the server itself, it then goes on like `knoten serve`, and prints `{"stopped":true}` after Ctrl+C.
 
-## Write commands
+## Sync
 
-In remote mode, writes hit the configured backend first (whatever `KNOTEN_API_URL` points at) and refresh the affected note locally. In local mode, writes go straight to the Markdown vault. The local mirror is never authoritative in remote mode.
+These commands are for the database of a device, such as a laptop, that syncs with [your own server](server.md#your-own-devices). They are only for the owner.
 
-Every write response (`create`, `edit`, `append`, `restore`, `reference`, `upload`) accepts `--fields minimal|full` like the read commands. With `--fields full` the response carries the written note's `wikilinks: [{title, id, broken}]` — `broken: true` flags a target that does not resolve to an existing note. After a single write you can read dangling links straight off the response (`jq '.wikilinks[] | select(.broken)'`) instead of running a vault-wide [`unresolved`](#knoten-unresolved).
-
-### `knoten create`
-
-```bash
-knoten create --filename "! New idea" --body "First draft."
-echo "Draft body" | knoten create --filename "! New idea" --body-file - --json
-knoten create --filename "% Foo" --dry-run --json    # resolve family/kind + unresolved links, no write
-```
-
-Seed typed frontmatter with `--frontmatter-file PATH.json` (ints/lists/null round-trip).
-
-**Batch.** Create many notes from a JSON array of drafts under one lock pass — one permission prompt, no per-call shell-escaping. Each item is `{filename, body?, kind?, tags?, frontmatter?, ai?}`; a single bad draft doesn't abort the rest.
-
-```bash
-knoten create --batch drafts.json --json      # or '-' to read the array from stdin
-```
-
-The result is `{operation, count, created, failed, results: [{index, ok, id|error}]}`. Add `--dry-run` to preview every draft without writing.
-
-### `knoten reference`
-
-Create a CiteKey-anchored reference note from a quelle Source JSON object (`--from-source FILE`, or `-` for stdin). Maps a quelle `Publication` dict (snake_case) to a knoten reference note: the filename is `<CiteKey>= <Title>`, the quelle `kind` maps to a knoten reference kind (`article`/`preprint`→`article`, `book`/`book-chapter`→`book`, `web`→`web`, `media`→`media`, anything else→`document`), and the frontmatter is rebuilt in knoten's hyphen-key convention (`family`, `kind`, `source`, `title`, `authors` as `[[@ Name]]` wikilinks, `year`, `publisher`, `edition`, `isbn-13`, `isbn-10`, `page-count`, `subjects`, `url` — each set only when the Source carries it). The CiteKey is `x_vcoeur.citekey` when present, else the top-level `citation_key`. Wikilink-special characters (`|`, `#`, `[`, `]`) and path separators (`/`, `\`) are stripped from the title used in the filename so the note stays linkable as `[[CiteKey= Title]]` and stays a single flat file (a raw web title like `Working on projects | uv` would otherwise break at the `|`, and `astral-sh/uv` would split the note into a stray sub-directory); the original title is kept verbatim in the `title` frontmatter field.
-
-```bash
-quelle fetch --book 9781250103505 --json | knoten reference --from-source - --json
-knoten reference --from-source source.json --body-file summary.md --ai --json
-knoten reference --from-source source.json --dry-run --json   # preview, no write
-```
-
-`--body`/`--body-file` add a summary blurb; `--ai` wraps it in `#ai begin`/`#ai end` markers (and the note picks up the `ai` tag). `--dry-run` previews the filename, mapped kind, frontmatter, and unresolved links without writing (and needs no token). `--fields minimal|full` selects the response shape.
-
-### `knoten edit`
-
-```bash
-knoten edit "! New idea" --body "Revised body." --add-tag research
-knoten edit "! New idea" --body-file new-body.md --json
-knoten edit "! New idea" --dry-run --json     # validate (permissions, prefix, changes), no write
-```
-
-**Typed frontmatter.** `--set-frontmatter key=value` sends the value as a *string*. To change a numeric/list/bool/null field on an existing note, use `--set-frontmatter-json key=<json-literal>` so the type round-trips:
-
-```bash
-knoten edit "@ Jane Doe" --set-frontmatter-json birth-year=1990 --json
-knoten edit "Scott2019= …" --set-frontmatter-json 'authors=["[[@ Kim Scott]]"]' --json
-```
-
-**Batch.** Edit many notes from a JSON array of patches under one lock pass — one permission prompt, no per-call shell-escaping. Works in both local and remote mode (remote does N API round-trips inside one process). Each item is `{target, filename?, title?, body?, add_tags?, remove_tags?, set_frontmatter?, unset_frontmatter?, ai?}`; `set_frontmatter` values are typed JSON (ints/lists/bool/null round-trip). A single bad patch doesn't abort the rest. `--batch` is mutually exclusive with a positional target and the per-note edit flags.
-
-```bash
-knoten edit --batch patches.json --json   # or '-' to read the array from stdin
-```
-
-The result is `{operation: "edit-batch", count, edited, failed, results: [{index, ok, id|error}]}`. Add `--dry-run` to validate/preview every patch (permissions, prefix, changes, unresolved links) without writing.
-
-### `knoten append`
-
-Appends to an existing note without rewriting the head. Content comes from `--content <text>` or `--content-file <path>` (`-` for stdin) — exactly one of the two.
-
-```bash
-knoten append "! New idea" --content "A later thought."
-echo "A later thought." | knoten append "! New idea" --content-file - --json
-```
-
-`--ai` wraps the appended content in `#ai begin` / `#ai end` markers.
-
-### `knoten rename`
-
-Rewrites `[[old-filename]]` wiki-links in every referencing note. Rolls back on partial failure. Family prefix must stay the same. `--dry-run` validates the rename without writing.
-
-```bash
-knoten rename "! New idea" "! Core insight" --json
-knoten rename "! New idea" "! Core insight" --dry-run --json
-```
-
-In remote mode the server's cascade rewrites every referencing note regardless of the API token's per-note permissions, so a referencing note the token cannot READ is mirrored as a metadata-only placeholder (same as a restricted note during sync) instead of failing the rename. The JSON output carries `restricted_affected`, the count of such notes (0 on the common path).
-
-### `knoten delete` / `knoten restore`
-
-`delete` moves the file to `<vault>/.trash/` — reversible. `rm foo.md` in a shell is a permanent delete (no trash copy). Declining the interactive confirmation prompt exits 0 (a successful no-op, not an error). The `--json` response is `{"deleted_id": "<uuid>"}` — **that id is the restore handle**: pass it to `knoten restore` (or find it again via `knoten trash`). `restore` accepts only a note UUID — trash lookups are by id, not filename. Restore requires WRITE on the note; a local pre-check fast-fails when the mirror knows the level, and `--force` bypasses it (the server stays the final authority).
-
-```bash
-knoten delete "- Scratch" --json          # → {"deleted_id": "0d4f…"}
-knoten restore 0d4f6c0e-93f7-4f4e-9a44-1c8b1a2f3d4e
-```
-
-### `knoten trash`
-
-List soft-deleted notes (read-only), most-recently-deleted first. Remote mode lists the server's trash (`GET /api/trash/notes`); local mode lists the local `trashed_notes` table — both work offline-consistent with their own source of truth. The `--json` payload is `{"data": [{"id", "filename", "title", "family", "kind", "source", "permissions", "created_at", "updated_at", "deleted_at"}], "total"}`; `--fields minimal` trims each JSON row to `id`, `filename`, `deleted_at`. `--limit` caps the rows. Each `id` is the restore handle for `knoten restore`.
-
-```bash
-knoten trash --json
-knoten trash --limit 10 --fields minimal --json
-```
-
-### `knoten upload` / `knoten download`
-
-Attachment operations. Attachments live under `<vault>/.attachments/`. `upload` stores the blob and creates a linked **file-family note** whose filename you pass with `--filename` (required; must use a `CiteKey+` or `YYYY-MM-DD+` prefix). `download` targets that file-family **note** — by UUID, exact filename, or unambiguous prefix — and streams its attachment back out.
-
-```bash
-knoten upload ./figure.png --filename "2026-06-09+ figure.png"
-knoten download "2026-06-09+ figure.png"
-knoten download 0d4f6c0e-93f7-4f4e-9a44-1c8b1a2f3d4e -o out/figure.png
-```
-
-Without `-o/--output`, `download` writes to the current directory using only the **basename** of the note's filename — the filename is server-controlled, so the default destination is confined to the cwd (unusable basenames are rejected with a `user` error). Pass `-o <path>` to choose any destination explicitly.
-
-## Inbox
-
-Quick-capture flow — `knoten inbox` lowers the friction of getting a thought, photo, or URL into the vault as a fleeting `#inbox` note.
-
-The capture argument is classified by a heuristic: an existing readable file → uploaded as an attachment; something matching `^https?://` → URL (with a best-effort `<title>` fetch to derive a slug); anything else → plain text. Force a mode with `--as-file` / `--as-url` / `--as-text` (mutually exclusive).
-
-**Filename grammar.** Captures follow a fixed naming convention (local time):
-
-- Fleeting note: `- YYYY-MM-DD HHMM inbox <slug>`
-- Uploaded file note: `YYYY-MM-DD+ inbox <slug> HHMM<ext>` — `HHMM` sits right before the extension so a chronological sort by date prefix groups one day's inbox files together.
-- `<slug>` is a lower-cased slug of the text / file stem / page title (non-alphanumeric runs become `-`, max 40 chars; falls back to `note` / `photo` / `link` when empty).
-
-### `knoten inbox add`
-
-Capture an argument as a new fleeting `#inbox` note. File arguments are uploaded as a file-family note and the fleeting wikilinks to it; URL arguments put `[title](url)` (or the bare URL) in the body; text becomes the body verbatim. The fleeting always carries the `inbox` tag, plus any extra `--tag` values (repeatable). `--note` adds an optional context line to the body.
-
-```bash
-knoten inbox add "an idea I had on the train" --json
-knoten inbox add ./photo.jpg --note "whiteboard from the design session"
-knoten inbox add https://example.com/article --tag research --json
-```
-
-### `knoten inbox append`
-
-Append a captured argument to an existing fleeting (UUID, exact filename, or unambiguous prefix). Same heuristic as `add`; the fleeting's tags are not modified. `--note` adds a context line after the payload.
-
-```bash
-knoten inbox append "- 2026-06-09 0915 inbox train-idea" "follow-up thought"
-knoten inbox append "- 2026-06-09 0915 inbox train-idea" ./sketch.png --json
-```
-
-### `knoten inbox list`
-
-List pending `#inbox` fleetings, excluding ones already tagged `#inbox-promoted` (filtered in SQL, so promoted notes never consume page slots and `total` is the global pending count). Sorted by creation time, oldest first — the inbox is FIFO. `--limit` (default 50, max 500) and `--offset` paginate.
-
-```bash
-knoten inbox list --json
-knoten inbox list --limit 10 --offset 10
-```
-
-## Sync commands
-
-### `knoten sync`
-
-Pull new / changed notes from the remote into the local mirror. Always pushes local writes and pending deletes first, then runs delete detection and reconciliation (re-fetch missing files, remove orphans). The pull pass fetches note bodies in chunks of 50 via `POST /api/notes/batch-read`; on a server that predates the endpoint (the route itself 404s) it falls back transparently to per-note `GET /api/notes/{id}` for the rest of the run — detected once, not retried per chunk.
-
-```bash
-knoten sync                        # incremental
-knoten sync --verify               # + full body-hash verification
-knoten sync --full                 # clear cursor, rebuild from scratch
-knoten sync --force-delete         # override the mass-delete circuit breaker
-```
-
-A note with an unpushed local edit (`synced=0`) is never overwritten by the pull pass — it is kept, reported in the result's `conflicts` list, and uploaded by the push pass. After a successful push, the note is re-fetched and re-mirrored so the local copy immediately carries the server's normalisation (inserted filename prefix, injected frontmatter, derived title/source, new `updatedAt`). A push that the remote *permanently* rejects (bad filename grammar, duplicate filename/reference, frontmatter type mismatch) is recorded on the row and skipped by subsequent push passes — it appears in the result's `push_rejected` list (`{id, reason}`) and a `warnings` entry, instead of being retried every sync forever; edit the note locally to clear the marker and re-arm the retry. Transient failures (network, 5xx, 429) keep retrying. Delete detection is skipped when the remote scan is inconsistent (server `total` disagrees with the scanned count), and refuses to remove more than 20% of the local synced notes (and more than 5) unless `--force-delete` is passed; both guards surface in the result's `warnings` list.
-
-Server payloads are validated at the ingest boundary, and a value that fails validation skips **that one note** with a `warnings` entry — it never aborts the run. Two cases, both counted in the result's `skipped_invalid` field: a hostile filename (path separators, NUL, empty), and a frontmatter value containing a control character (the mirror writes frontmatter as single-line YAML scalars, so a raw newline would corrupt the file). The warning names the note (id + filename) and, for frontmatter, the offending key — fix the value on the server, then re-sync. The same per-note skip applies everywhere a server payload is mirrored: the pull pass, the reconcile re-fetch (missing file / hash drift), and the post-push re-fetch (the push itself succeeded; the row stays marked synced and only the mirror refresh is skipped).
-
-In TTY mode, `sync` prints phase-by-phase progress to stderr. In `--json` mode, stderr is silent and only the final JSON result is emitted on stdout.
-
-### `knoten verify`
-
-Runs SQLite integrity check, FTS5 / notes cardinality check, file existence, and orphan cleanup.
-
-In local mode only the non-destructive checks run — integrity, cardinality, and the stat-walk that catches up external edits. No orphan sweep, no re-fetch: the vault is the source of truth, not a mirror to repair. The JSON payload carries `"mode": "local"`.
-
-```bash
-knoten verify
-knoten verify --hashes             # also compare every file to its recorded body hash
-```
-
-### `knoten reindex`
-
-Rebuild derived tables (FTS5, tags, wikilinks, frontmatter fields) from the `notes` table + on-disk files. No network. Use when `verify` reports FTS5 drift or when you are offline.
-
-```bash
-knoten reindex
-```
-
-## Config and status
-
-### `knoten status`
-
-Inspect the mirror — note count, last sync, lock state, drift warnings.
-
-```bash
-knoten status
-knoten status --json
-```
-
-### `knoten config`
-
-```bash
-knoten config show                 # all values, API token redacted
-knoten config show --json
-knoten config path                 # resolved config / data / cache paths
-knoten config path --json
-knoten config edit                 # open .env in $EDITOR
-```
-
-### `knoten init`
-
-Bootstraps the vault, state, and a commented `.env`. Idempotent — safe to re-run.
-
-```bash
-knoten init
-```
-
-### `knoten reset`
-
-Delete the local mirror (cache + vault). The next sync is forced full. Prompts unless `--yes`; in `--json` mode `--yes` is required.
-
-```bash
-knoten reset --yes
-knoten reset --yes --json
-```
-
-## Agent integration
-
-### `knoten skill`
-
-knoten ships a convention-free [agent skill](https://docs.claude.com/en/docs/claude-code/skills) (`SKILL.md`) that teaches an LLM to drive the CLI safely. Install it into a skills directory:
-
-```bash
-knoten skill install --user        # ~/.config/agents/skills/knoten/SKILL.md (default)
-knoten skill install --project     # ./.agents/skills/knoten/SKILL.md
-knoten skill install --claude      # ~/.claude/skills/knoten/SKILL.md
-knoten skill status                # where it's installed and whether it matches the bundled copy
-```
-
-The bundled skill is deliberately generic — layer your own vault conventions in a separate skill that references it.
-
-### `knoten mcp serve`
-
-Optional [Model Context Protocol](https://modelcontextprotocol.io/) server over the vault, for agents that prefer MCP tools to a shell. It is a thin facade over the same service layer the CLI uses — the CLI remains the primary integration. Needs the optional `mcp` dependency:
-
-```bash
-uv tool install 'knoten[mcp]'      # or: pipx inject knoten 'mcp>=1.0'
-knoten mcp serve                   # stdio transport
-```
+| Command | What it does |
+|---|---|
+| `knoten connect CODE` | Connects this database to the server that made the code with `knoten device add`. It shows the address and what will go there, and asks before it sends anything. `--yes` answers that. `--name NAME` is the name of the device on the server, instead of the name of the computer, of which only the first 60 bytes are taken |
+| `knoten sync` | Exchanges notes and files with the server now, and shows how many went each way and what waits, with the reason |
+| `knoten sync status` | Shows the server, the name of this device there, whether it has synced, how many notes and files wait, and the problems of the last try. It asks nothing of the server, and works while a sync runs |
+| `knoten disconnect` | Forgets the server. Every note stays. It also removes a damaged connection. The server still knows the device, so remove it there with `knoten device remove` |
+
+**The code is a secret for 10 minutes.** Without `CODE`, `knoten connect` asks for it and does not show it, or reads it from standard input. That is safer, because other programs can see arguments and shells keep them.
+
+`knoten connect` exchanges nothing yet. Run `knoten sync` after it. If `knoten serve` or `knoten open` runs for the database, it [syncs by itself](server.md#your-own-devices), and notices `connect` and `disconnect` without a new start.
+
+**If `connect` fails after the server has made the device**, the message says that the device exists there or may exist there. Remove it on the server: nothing can use it.
+
+Ctrl+C stops `knoten sync` at any moment. The next one goes on from there. A first sync can take hours, and shows nothing until its end. It goes on for as long as files come across, and takes over changes in between. While another sync of the database runs, `sync`, `connect` and `disconnect` fail with `in_use`. **To disconnect during a sync**, for example from the wrong server, stop `knoten serve`, `knoten open` or `knoten sync` with Ctrl+C, and then run `knoten disconnect` again.
+
+The exit code of `knoten sync` is 1 if something waits that needs you, for example a file that is too large for the server, also if the list is too long to show it. The rest was exchanged. What waits only for a later sync gives 0, however much it is. If the sync itself failed, there is an error, and its message says what was exchanged before.
+
+If a note was changed here and on the server in ways that contradict each other, the sync makes a [conflict note](internals.md#merging-two-versions) with the version of this device, and says how many it made. `knoten search conflict` finds them, and the [web pages](server.md) compare the two versions, under "Conflicts". That alone gives the exit code 0.
+
+With `--json`:
+
+- `sync` has `notes_sent`, `notes_received`, `files_sent`, `files_received`, `conflicts`, `waiting`, `more_waiting` and `again`, which is `true` if another sync at once can do more. Then `waiting` can lack files that had no turn yet. It also lacks a file that the server said it has and then did not give, until the server does so again: `files_to_receive` of `sync status` counts that one. `files_sent` counts the files that the server took. Whether it kept them is asked later: in the same sync if that one goes on for long enough, otherwise in the next one. A file that it lost is then sent and counted once more, so one `files_sent` can count a file twice. A note that was merged counts as sent and as received. `conflicts` counts the conflict notes that it made on this device. Each entry of `waiting` has the `id` of a note or the hash of a `file`, `to_server`, `error`, `message` and `needs_owner`. `error` can be one that only [the API](api.md) lists, or `null`. `compared_all` is `true` if the server did not know what this device had read, as after a restore.
+- `sync status` has `connection`, which is `null` without a server, `has_synced`, `notes_to_send`, `notes_to_hide`, `notes_to_receive`, `files_to_receive`, `problems` and `more_problems`. `notes_to_hide` counts the notes that are hidden here and that agents can perhaps still read on the server. A note also counts if this device cannot know: if it was never sent, if everything must be compared again, or if the server has a version that is not here yet. Once every note went across, it is 0. **Problems with sending a file are not there**: only `sync` finds them.
+- `connect` answers with `address`, `name` and `device_id`. The token of the device is never shown.
+
+## Output for programs
+
+Every command takes `--json`, and then prints one JSON document on standard output. Only `export --watch`, `serve` and an `open` that started the server print several.
+
+- Names are in `snake_case`. Dates are in RFC 3339, in UTC, with milliseconds.
+- A list is `{"data": [...], "total": n}`. `total` counts all pages.
+- A change answers with the note, without its text, its `revision`, and `changed`. That is `false` if the note was already like that, so nothing was saved.
+- `id` is always a note, and `revision` a revision, also in `history` and `history show`.
+- An error is `{"error": "<kind>", "message": "...", "code": n}`, sometimes with more fields. Decide by `error`: messages can change.
+- `text_file` in an error is a file that holds the text of the note that you gave, and nothing else. It is only there if there is such a file: see [Write](#write).
+- `batch_file` is a file that holds what you gave for `--batch` and that could not be read or used, as JSON: the whole list, or one item. It is only there if the batch did not come from an ordinary file. It is never the text of a note.
+- `text_is_cut` means that what you gave was too long, and only its start is in the file.
+- `key_changed` of `backup restore` is `true` if the replaced database had no key and the backup has one, and `false` if both have the same key or none, or if nothing was replaced. It is `null` if the replaced database does not open with the key of the backup. That is so for every restore between two different keys, and for one of a backup without a key over a database with one: a database with a damaged start looks the same.
+- `knoten schema --json` lists these fields of errors in `error_fields`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | It worked |
+| 1 | The request must be corrected. For a batch: at least one item failed |
+| 2 | Something is wrong with the system, the database, or the command was stopped |
+
+A shell shows another code if the program is killed by a signal, for example 141 when `head` closes the pipe.
+
+| Error | Code | Meaning |
+|---|---|---|
+| `usage` | 1 | The command line or an environment variable is wrong |
+| `not_connected`, `already_connected` | 1 | This database is not connected to a server, or is connected already |
+| `unauthorized` | 1 | The server does not accept the pairing code, or not this device any more. The message says what to do |
+| `wrong_server` | 1 | This database cannot sync with what is at the address: another server than the one that was connected, another version of sync, a copy of the same database, or a redirect |
+| `too_many_attempts` | 2 | The server got too many wrong codes or tokens. The message says how long to wait |
+| `unreachable` | 2 | The server cannot be reached, or the connection broke. Try again later. For `status --server`: no server answers |
+| `disk_full` | 2 | The disk of the server has too little free space. What the server had for this device was still received |
+| `server_failed` | 2 | The server refused or failed in another way. The message has its status, its error and what it says |
+| `bad_changes` | 2 | The answer cannot come from a knoten server that works. Another site may be at this address |
+| `not_found` | 1 | There is no such note, revision, attachment, token or device. `close_titles` can help, and `in_trash` lists notes with this name in the trash |
+| `content_missing` | 1 | A note names this attachment, but its content is not here. It can still come from another device. Nothing is damaged |
+| `ambiguous` | 1 | Several notes in the trash have this name: see `candidates` |
+| `conflict` | 1 | The note has changed since `--from`: see `current_revision` and `text_file` |
+| `title_taken` | 1 | Another note has this title: see `taken_by`, its id |
+| `in_trash`, `not_in_trash` | 1 | The note must be restored first, or is not in the trash |
+| `over_limit` | 1 | A note or a name is larger than allowed |
+| `invalid` | 1 | A title, a kind, a text, properties, a file name, a password, a token, a pairing code or the name of a device cannot be used |
+| `forbidden` | 1 | This agent may not do that |
+| `confirmation_needed` | 1 | The command needs `--yes` |
+| `unavailable` | 1 | A command of the Python version that this one does not have |
+| `no_database` | 1 | There is no database at this place |
+| `not_a_database` | 1 | The file is not a knoten database |
+| `key` | 1 | The key is missing, wrong or badly protected |
+| `exists` | 1 | The file is already there, and knoten does not replace it. For a token: its name is or was in use. For `connect`: another device has the name |
+| `file` | 1 | A file or a folder cannot be read or written, also the one with the connection to the server |
+| `newer_version` | 2 | A newer version of knoten has changed the database |
+| `restore_interrupted` | 2 | A restore was stopped halfway. The message says how to go on |
+| `too_slow` | 1 | Finding the answer takes more than a minute, for example because many notes share their aliases. Ask for less, such as a smaller `--depth` |
+| `in_use` | 2 | Another program uses the database, another server serves it, another sync of it runs, or another program uses the folder of an export or the Python index. Try again in a moment |
+| `damaged` | 2 | The database or an attachment is damaged |
+| `stopped` | 2 | The command was stopped, for example with Ctrl+C |
+| `system` | 2 | Anything else |
+
+After `stopped` or `system`, look before you repeat a command that adds something: the change may have been saved.
+
+## Not in this version
+
+The Python version is knoten 0.10 and earlier: see [Coming from knoten 0.10](coming-from-python.md). Its commands `verify`, `reindex`, `reset`, `path`, `config`, `mcp`, `similar`, `citekeys` and `reference` are left out, and each says what to use instead, if there is something. `sync` is there, but it is another one: it works with a server of this version only.

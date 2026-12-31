@@ -42,7 +42,7 @@ type revision struct {
 	state
 }
 
-// fields are what the hash of a revision covers, in this order. next/README.md describes them for other programs.
+// fields are what the hash of a revision covers, in this order. docs/internals.md describes them for other programs.
 // The first one names the format, so that another one can be added.
 func (r revision) fields() []string {
 	return append([]string{

@@ -34,7 +34,7 @@ func (d derived) equal(other derived) bool {
 
 // derivedRules must be raised when a change to this package, or to a library, makes it find other links, tags or words
 // in the same note, or look up titles differently. TestDerivedDataIsAsInItsVersion fails when that happens. Raise the
-// schema version with it: next/README.md says why.
+// schema version with it: docs/internals.md says why.
 const derivedRules = 1
 
 // derivedVersion also changes by itself with the Unicode tables of Go and of golang.org/x/text.

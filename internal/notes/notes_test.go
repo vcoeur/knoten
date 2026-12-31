@@ -388,7 +388,7 @@ func TestRevisionHash(t *testing.T) {
 	example := revision{id: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", noteID: "01a2af23-c32c-7cf9-ba30-a47149ff8998", parentID: "ZYXWVUTSRQPONMLKJIHGFEDCBA",
 		created: 1_800_000_000_000, noteCreated: 1_700_000_000_000, author: "agent:scribe", state: state{Content: Content{Title: "Été",
 			Kind: "note", Body: "Hello\n", Aliases: []string{"Summer", "Holidays"}, Properties: properties}, hidden: true}}
-	documentation, err := os.ReadFile("../../next/README.md")
+	documentation, err := os.ReadFile("../../docs/internals.md")
 	must(t, documentation, err)
 	_, block, _ := strings.Cut(string(documentation), "<!-- hash example -->\n```\n")
 	block, _, _ = strings.Cut(block, "```")
