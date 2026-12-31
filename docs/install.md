@@ -171,7 +171,7 @@ docker compose cp knoten:/key/knoten.key ~
 - **The health check asks the server whether it answers.** `docker compose ps` shows the result.
 - **To update**, make a backup as below, write the new version into `compose.yaml`, after `image:`, and run `docker compose up --detach`. It fetches the new image. To go back, write the old version there again. If that one refuses the database, restore the backup.
 - **The volumes stay when you update.** `docker compose down --volumes` deletes them, with all notes.
-- **To build the image yourself**, get the source with `git clone https://github.com/vcoeur/knoten.git`, and run `docker build --tag ghcr.io/vcoeur/knoten:1.0.0 .` in it, with the version that `compose.yaml` names. This needs neither Go nor Node.
+- **To build the image yourself**, get the source with `git clone --branch v1.0.0 https://github.com/vcoeur/knoten.git`, and run `docker build --build-arg VERSION=1.0.0 --tag ghcr.io/vcoeur/knoten:1.0.0 .` in it. All three numbers are the version that `compose.yaml` names. This needs neither Go nor Node.
 
 A backup is made in the volume, and then copied out of it. Its name has the date and the time, because a backup never replaces a file:
 

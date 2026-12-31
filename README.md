@@ -1,6 +1,6 @@
 # knoten
 
-knoten keeps your notes in one encrypted file on your computer, and links them to each other. You write them in Markdown, in a browser window or in a terminal. AI agents can use the notes that you let them see. If you want, a server of your own keeps the notes of all your devices the same.
+knoten keeps your notes in one encrypted file on your computer, and links them to each other. You write them in Markdown, in a browser window or in a terminal. AI agents can use the notes that you let them see. If you want, a server of your own brings what you write on one device to all the others.
 
 There is no hosted service, and one database has one owner. [The overview](docs/index.md) says more about what it does and what it does not do.
 

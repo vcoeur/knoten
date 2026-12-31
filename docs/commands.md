@@ -1,6 +1,6 @@
 # Commands of knoten
 
-One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema --json` describes everything on this page for programs. If you are new to knoten, start with [the guide](guide.md).
+One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema --json` describes everything on this page for programs. If you are new to knoten, start with [the guide](guide.md). Version 0.10 and earlier has [its own pages](https://github.com/vcoeur/knoten/tree/v0.10.0/docs).
 
 ## Start
 

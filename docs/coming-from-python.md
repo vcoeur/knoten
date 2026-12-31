@@ -18,14 +18,15 @@ The steps below were tried on Linux, with invented notes and with knoten 0.10.0 
 - **There is a key.** `knoten init` makes it. Without the key, nobody can read the notes, you included, so copy it to another device.
 - **There is no `.env` and no other settings file.** knoten 1.0 does not read the old one.
 - **There is no MCP server**, and no `mcp` extra to install. Agents use the commands, or the [HTTP API](api.md) of a server of your own.
-- **The server is part of the program.** Version 1.0 cannot use a server of version 0.10, and the other way round.
+- **The server is part of the program.** Version 1.0 cannot use a server of version 0.10, and version 0.10 cannot use a server of version 1.0.
 - **Every note keeps its history**, from the import on.
 
 Many commands have the same name, but other flags and other JSON:
 
 | In 0.10 | In 1.0 |
 |---|---|
-| `knoten create --filename "! Oak"` | `knoten create "! Oak"`. A prefix such as `!` is a part of the title and has no other meaning |
+| `knoten create --filename "! Oak"` | `knoten create "! Oak"`. The `!` stays in the title, but no longer decides what kind of note it is |
+| `knoten read "! Oa"`, with the beginning of a title | The whole title, or the id |
 | `knoten append NOTE --content TEXT` | `knoten append NOTE --body TEXT` |
 | `knoten edit NOTE --body TEXT` | The same with `--from REVISION`, so that no change is lost. `knoten read NOTE` shows the revision |
 | `knoten edit NOTE --add-tag garden` | Write `#garden` in the text |
@@ -45,6 +46,8 @@ If you wrote scripts or instructions for agents, change them before you use them
 ## Bringing your notes over
 
 If your notes were on a server, read [the part about that](#if-your-notes-were-on-a-server) first.
+
+If you have updated already, run the old program without installing it: write `uvx --from "knoten<1" knoten` wherever a step needs the old program, for example `uvx --from "knoten<1" knoten config path`.
 
 1. Look where your notes are, with the old program:
 
@@ -73,7 +76,7 @@ If your notes were on a server, read [the part about that](#if-your-notes-were-o
     knoten import ~/.local/share/knoten/kasten --dry-run
     ```
 
-    The report counts the notes, the deleted ones and the files, and lists what to look at. **The line `index` must name the index of step 1.** If the report says that the index was not used, add `--python-index PATH`. Without the index, notes get other ids, and notes that agents could not read are no longer hidden from them.
+    The report counts the notes, the deleted ones and the files, and lists what to look at. **The line `index` must name the index of step 1.** If the report says that the index was not used, add `--python-index PATH`. Without the index, notes get new ids for good, so whatever names a note by its old id no longer finds it, and notes that agents could not read are no longer hidden from them.
 
 5. Import:
 
@@ -97,7 +100,9 @@ If your notes were on a server, read [the part about that](#if-your-notes-were-o
 
     If you installed them with `--claude` or `--project`, give the same flag here.
 
-**What comes along:** the text, the links and the tags, the dates, the properties at the start of a file, attached files, and the notes in the trash. Titles keep their prefix. Notes that agents could not read stay hidden from them.
+**What comes along:** the text, the links and the tags, the dates, the properties at the start of a file, attached files, and the notes in the trash. Titles keep their prefix.
+
+**Notes that agents could not read stay hidden** from every agent that runs with the variable `KNOTEN_AGENT`. The instructions of step 7 tell agents to set it. Set it yourself in your own scripts: [the guide](guide.md#agents) shows how.
 
 **What changes:** a link to an attached file, such as `![[2026-04-15+ Map.png]]`, becomes a link to the file itself. [Notes as Markdown files](markdown.md#import) describes all of it.
 
@@ -117,7 +122,15 @@ Then the folder on your computer is a copy, and it can lack something. Do this b
     knoten sync
     ```
 
-    It ends without an error even if the server refused a note. "permanently rejected" means that this note is only on this computer. It is still imported.
+    It ends without an error even if the server refused a note. "permanently rejected" means that a new note, or your last change of a note, is only on this computer. It is still imported. If it was a change, also look at the note on the server: its text there can be newer.
+
+    **Notes that the token of the old program may not read are only on the server.** The import skips them and still says "Imported". The dry run only counts them, as "Placeholders". A note that the token may not even list is in no report. To bring them over, allow the token to read them on the server, and get them. A plain `knoten sync` does not do that:
+
+    ```bash
+    knoten sync --full
+    ```
+
+    After the import, hide each of these notes again with `knoten hide TITLE`, because agents can read it now. **Keep the old server until you have seen all your notes in the new program.**
 
 3. Compare the two folders:
 
@@ -144,7 +157,7 @@ Then the folder on your computer is a copy, and it can lack something. Do this b
 
     **Do this before the import.** A note that was imported without its file is not changed by a later import.
 
-5. When the dry run lists no missing file, go on with step 5 above.
+5. Go on with step 5 above when the dry run lists no missing file, or only files that the server does not have either, such as a picture that was already missing in the old program.
 
 The trash of the server does not come along: restore what you want to keep before the last sync.
 
@@ -161,6 +174,8 @@ An import only reads. The folder with your old notes, the index and the `.env` s
 | Index, on Linux in `~/.cache/knoten/` | `index.sqlite` | Nothing |
 
 **So never delete these folders as a whole.** After the import, the two versions know nothing of each other: what you write in one is not in the other. The old files are not encrypted. When you no longer need them, delete `kasten`, `index.sqlite` and `.env` one by one. `.env` can hold the token of the old server.
+
+**Before you delete `kasten`, run the import again with `--report PATH`, and read the report.** Files that no note links to, and files that could not be read, are only in the old folder. Folders with a dot at the start of their name, such as `.obsidian`, are not imported either.
 
 ## Staying with 0.10
 

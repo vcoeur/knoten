@@ -25,7 +25,7 @@ knoten init     # Once: makes the database and its key
 knoten open     # Shows the notes in a browser window
 ```
 
-In the window you write a note, link it to another one with `[[Water]]`, and give it a tag with `#garden`. Each note shows which notes lead to it. There is a search, a history of every note, a picture of the notes around a note, and a trash. Notes can hold files, diagrams and drawings.
+In the window you write a note, link it to another one with `[[Water]]`, and give it a tag with `#garden`. Each note shows which notes lead to it. There is a search, a history of every note, a map of the notes that are linked to a note, and a trash. Notes can hold files, diagrams and drawings.
 
 The same in a terminal:
 
@@ -40,7 +40,7 @@ $ knoten search gard
 ```
 
 - **Several devices:** each one has all notes, also without a network. They exchange them through [a server of your own](guide.md#a-server-of-your-own), which is the same program.
-- **Agents** use the same commands, with JSON as the answer. A note that you hide does not exist for them. On your own computer this is a rule and not a lock: [the guide](guide.md#agents) says what makes it one.
+- **Agents** use the same commands, with JSON as the answer. A note that you hide does not exist for them. On your own computer, an agent could still get around this: [the guide](guide.md#agents) says how to prevent it.
 - **Markdown files** can be imported, and all notes can be written as Markdown files at any time.
 
 ## What it does not do
