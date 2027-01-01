@@ -87,19 +87,61 @@ func TestFiltersUseIndexes(t *testing.T) {
 	notebook := newNotebook(t)
 	for _, viewer := range []Viewer{Owner(), Agent("robot", ReadAccess)} {
 		condition, arguments := PropertyFilter{"date", "2023"}.condition(viewer)
-		err := notebook.read(t.Context(), viewer, func(s *session) error {
-			steps, err := queryAll(s, func(row scanner) (detail string, err error) {
-				err = row.Scan(new(int), new(int), new(int), &detail)
-				return detail, err
-			}, `EXPLAIN QUERY PLAN SELECT n.id FROM notes n WHERE n.deleted_at IS NULL`+condition, arguments...)
-			for _, step := range steps {
-				if strings.HasPrefix(step, "SCAN") && step != "SCAN k" && !strings.Contains(step, "CONSTANT ROW") {
-					t.Errorf("a filter reads everything: %s, in\n%s", step, strings.Join(steps, "\n"))
+		for query, arguments := range map[string][]any{
+			`SELECT n.id FROM notes n WHERE n.deleted_at IS NULL` + condition: arguments,
+			viewer.firstLiterature(): {1},
+		} {
+			err := notebook.read(t.Context(), viewer, func(s *session) error {
+				steps, err := queryAll(s, func(row scanner) (detail string, err error) {
+					err = row.Scan(new(int), new(int), new(int), &detail)
+					return detail, err
+				}, `EXPLAIN QUERY PLAN `+query, arguments...)
+				for _, step := range steps {
+					if strings.HasPrefix(step, "SCAN") && step != "SCAN k" && !strings.Contains(step, "CONSTANT ROW") {
+						t.Errorf("this reads everything: %s, in\n%s", step, strings.Join(steps, "\n"))
+					}
 				}
-			}
-			return err
-		})
-		must(t, 0, err)
+				return err
+			})
+			must(t, 0, err)
+		}
+	}
+}
+
+// Two devices can each make a note with the same title or alias. A filter finds a link by the names of the note that it leads to, and by no
+// name of the other one.
+func TestFiltersWithSharedNames(t *testing.T) {
+	notebook := newNotebook(t)
+	importOld(t, notebook, 1, Content{Title: "Kim", Aliases: []string{"First", "K."}})
+	createAs(t, notebook, Owner(), Content{Title: "Other", Aliases: []string{"Second", "L."}}, false)
+	createAs(t, notebook, Owner(), Content{Title: "Book", Properties: propertiesOf(t, `{"by":"[[Kim]]"}`)}, false)
+	createAs(t, notebook, Owner(), Content{Title: "Letter", Properties: propertiesOf(t, `{"by":"[[K.]]"}`)}, false)
+	executeSQL(t, notebook, `UPDATE notes SET title = 'KIM', title_key = 'kim' WHERE title = 'Other'`)
+	executeSQL(t, notebook, `UPDATE note_aliases SET alias_key = 'k.' WHERE alias_key = 'l.'`) // It is the newer one, so it gets the links.
+	for value, want := range map[string][]string{"Kim": {"Book", "Letter"}, "First": {"Book"}, "Second": {"Letter"}, "K.": {"Book", "Letter"}} {
+		found, err := notebook.List(t.Context(), Owner(), having("by", value), Page{})
+		got := titles(must(t, found, err).Notes)
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("%s finds %q, want %q", value, got, want)
+		}
+	}
+}
+
+// A list of short values under a long name must not take many times the room of its note.
+func TestTheSizeOfTheValuesIsLimited(t *testing.T) {
+	many, long := make([]int, MaxPropertyValues), strings.Repeat("n", MaxNameSize)
+	for number := range many {
+		many[number] = 1000 + number
+	}
+	encoded, err := json.Marshal(map[string]any{long: many, "type": "book", "source": "[[Cosmos]]", "z": "left out"})
+	values := propertiesOf(t, string(must(t, encoded, err))).values()
+	size, count := 0, map[string]int{}
+	for _, value := range values {
+		size += len(value.name) + len(value.key)
+		count[value.name]++
+	}
+	if room := MaxPropertyValuesSize - size; room < 0 || room > MaxNameSize+len("1000") || count["type"] != 1 || count["source"] != 1 || count["z"] != 0 {
+		t.Errorf("%d bytes are recorded, in %d values under the long name, and the others are %v", size, count[long], len(values)-count[long])
 	}
 }
 

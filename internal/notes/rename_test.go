@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func renameType(t *testing.T, notebook *Notebook, name, newName string) (int, error) {
@@ -67,6 +68,12 @@ func TestRenameAType(t *testing.T) {
 		"type person": json.RawMessage(`{"color":[1.50],"kind":"entity","meant_for":"Somebody"}`), "rule x": json.RawMessage(`1.0`)}, nil)
 	replaceSchema(t, notebook, must(t, strange, err))
 	kim, before := noteTitled(t, notebook, "Kim"), contentOf(t, notebook)
+	notebook.now = func() time.Time { return time.Now().Add(time.Hour) }
+	lastChanged := func() []string {
+		found, err := notebook.List(t.Context(), Owner(), Filter{}, Page{})
+		return titles(must(t, found, err).Notes)
+	}
+	order := lastChanged()
 
 	changed, err := renameType(t, notebook, "person", "human being")
 	if must(t, changed, err) != 4 { // Kim, the hidden one, the one in the trash and the one in the inbox.
@@ -89,9 +96,12 @@ func TestRenameAType(t *testing.T) {
 		if history[0].ParentID != old.RevisionID || history[0].Author != authorOwner {
 			t.Errorf("the history is %+v", history)
 		}
-		if old.InTrash() && (!note.Deleted.Equal(old.Deleted) || !note.Updated.Equal(old.Updated)) {
-			t.Errorf("the date of the deletion moved from %v to %v", old.Deleted, note.Deleted)
+		if !note.Deleted.Equal(old.Deleted) || !note.Updated.Equal(old.Updated) || !history[0].Created.Equal(old.Updated) {
+			t.Errorf("the date of the last change moved from %v to %v", old.Updated, note.Updated)
 		}
+	}
+	if got := lastChanged(); !slices.Equal(got, order) {
+		t.Errorf("the list is in the order %q, and was in the order %q", got, order)
 	}
 	if same, err := notebook.Get(t.Context(), Owner(), other.ID); must(t, same, err).RevisionID != other.RevisionID {
 		t.Error("a note changed that only has the word elsewhere")
@@ -151,6 +161,49 @@ func TestRenameAProperty(t *testing.T) {
 		t.Errorf("the rename leaves %q", got)
 	}
 	requireHealthy(t, notebook)
+}
+
+// A merge can leave a name in a list that no definition has any more. Then the new name can be there already.
+func TestANewNameIsNamedOnce(t *testing.T) {
+	notebook := newLibrary(t)
+	stored, err := schemaNoteOf(t, notebook).Properties.With(map[string]json.RawMessage{
+		"type book": json.RawMessage(`{"kind":"source","requires":["authors","url","writers"]}`), "type web": json.RawMessage(`{"kind":"source","requires":["url","writers"],"suggests":["authors","doi"]}`),
+		"type media": json.RawMessage(`{"kind":"source","requires":["authors"],"suggests":["writers","doi"]}`)}, nil)
+	replaceSchema(t, notebook, must(t, stored, err))
+	changed, err := renameProperty(t, notebook, "authors", "writers")
+	must(t, changed, err)
+	schema, _ := readSchemaOf(t, notebook)
+	for name, want := range map[string]string{"book": "[writers url] []", "web": "[url writers] [doi]", "media": "[writers] [doi]"} {
+		if got := fmt.Sprint(schema.Types[name].Requires, schema.Types[name].Suggests); got != want {
+			t.Errorf("%s names %s, want %s", name, got, want)
+		}
+	}
+	if problems := schema.problems(); len(problems) != 0 {
+		t.Errorf("the schema has the problems %v", problems)
+	}
+}
+
+// One note that goes over a limit refuses the rename of all, also of those that were changed before it.
+func TestARenameOverALimit(t *testing.T) {
+	for name, test := range map[string]struct {
+		content Content
+		newName string
+	}{
+		"size":    {Content{Title: "Full", Properties: propertiesOf(t, `{"type":"person","text":"`+strings.Repeat("x", MaxDetailsSize-len(`Full{"type":"person","text":""}`))+`"}`)}, "persons"},
+		"entries": {Content{Title: "Full", Body: strings.Repeat("[[a]] ", MaxEntries), Properties: propertiesOf(t, `{"type":"person"}`)}, aFile}, // It counts as an attachment.
+	} {
+		t.Run(name, func(t *testing.T) {
+			notebook := newNotebook(t)
+			importOld(t, notebook, 1, Content{Title: "First", Properties: propertiesOf(t, `{"type":"person"}`)})
+			importOld(t, notebook, 2, test.content)
+			before, newest := contentOf(t, notebook), newestIn(t, notebook)
+			changed, err := renameType(t, notebook, "person", test.newName)
+			requireError(t, "the rename", err, ErrTooLong)
+			if changed != 0 || contentOf(t, notebook) != before || newestIn(t, notebook) != newest {
+				t.Errorf("it changed %d notes, or something else", changed)
+			}
+		})
+	}
 }
 
 func TestRefusedRenames(t *testing.T) {
@@ -234,7 +287,7 @@ func TestAnInterruptedRename(t *testing.T) {
 }
 
 func TestRenamesAndSync(t *testing.T) {
-	for name, devices := range map[string][2]int{"on a device": {1, 0}, "on the server": {0, 1}} {
+	for name, devices := range map[string][2]int{"on a device": {1, 0}, "on the server": {0, 1}, "on one of two devices": {1, 2}} {
 		t.Run(name, func(t *testing.T) {
 			w := newSyncWorld(t, 2)
 			renaming, other := w.places()[devices[0]], w.places()[devices[1]]
@@ -258,6 +311,9 @@ func TestRenamesAndSync(t *testing.T) {
 				if note.Body != "1\n2\n" || note.Properties != propertiesOf(t, `{"type":"human","telephone":"1"}`) {
 					t.Errorf("%s has %+v", place.name, note)
 				}
+				if gone := getNote(t, place, gone.ID); !gone.InTrash() || gone.Properties != propertiesOf(t, `{"type":"human"}`) {
+					t.Errorf("the note deleted on %s is now %+v on %s", other.name, gone, place.name)
+				}
 				if got := misfitsOf(t, place.Notebook, Owner()); !slices.Equal(got, []string{"Lee: type unknown_type person"}) {
 					t.Errorf("%s has to repair %q", place.name, got)
 				}
@@ -280,5 +336,56 @@ func TestRenamesAndSync(t *testing.T) {
 				}
 			}
 		})
+	}
+
+	// If the definition is changed elsewhere, one schema wins as a whole, and the one without the new name needs the same rename again.
+	for name, test := range map[string]struct {
+		rename   func(*testing.T, *Notebook, string, string) (int, error)
+		from, to string
+		change   func(*Schema)
+		misfit   string
+	}{
+		"type": {renameType, "person", "human", func(s *Schema) { s.Types["person"] = TypeRule{Kind: KindEntity, MeantFor: "Somebody"} }, "Kim: type unknown_type human"},
+		"property": {renameProperty, "authors", "writers", func(s *Schema) { s.Properties["authors"] = PropertyRule{Form: FormLink, Several: true} },
+			"Cosmos: authors missing"},
+	} {
+		for _, devices := range [][2]int{{1, 0}, {2, 1}, {0, 1}} { // The schema that is on the server first wins.
+			isLost := devices[0] > devices[1]
+			t.Run(fmt.Sprint(name, " beside another definition, ", devices), func(t *testing.T) {
+				w := newSyncWorld(t, 2)
+				renaming, other := w.places()[devices[0]], w.places()[devices[1]]
+				createAs(t, renaming.Notebook, Owner(), Content{Title: "Kim", Kind: KindEntity, Properties: propertiesOf(t, `{"type":"person"}`)}, false)
+				w.passTime()
+				if name == "property" {
+					createAs(t, renaming.Notebook, Owner(), Content{Title: "Cosmos", Kind: KindSource, Properties: propertiesOf(t, `{"type":"book","authors":"[[Kim]]"}`)}, false)
+				}
+				w.settle()
+				changed, err := test.rename(t, renaming.Notebook, test.from, test.to)
+				if must(t, changed, err) != 1 {
+					t.Errorf("%d notes changed", changed)
+				}
+				changeSchema(t, other.Notebook, test.change)
+				w.settle()
+				requireMisfits := func(want ...string) {
+					t.Helper()
+					for _, place := range w.places() {
+						if got := misfitsOf(t, place.Notebook, Owner()); !slices.Equal(got, want) {
+							t.Errorf("%s has to repair %q, want %q", place.name, got, want)
+						}
+					}
+				}
+				if !isLost {
+					requireMisfits()
+					return
+				}
+				requireMisfits(test.misfit)
+				changed, err = test.rename(t, other.Notebook, test.from, test.to)
+				if must(t, changed, err) != 0 {
+					t.Errorf("the second time, %d notes changed", changed)
+				}
+				w.settle()
+				requireMisfits()
+			})
+		}
 	}
 }

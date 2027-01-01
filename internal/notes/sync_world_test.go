@@ -522,7 +522,7 @@ func TestRandomChangesOnDevices(t *testing.T) {
 		"stops inside a call", "repeated calls", "restores", "restores in a round", "copied devices", "wide notes", "equal titles", "wrong clocks", "missing files",
 		"writes in a round", "rounds in a round", "backups in a round", "several newest shared revisions", "lines switched",
 		"revisions with an id", "inbox entries with an id", "schema changes", "conflicts in the schema", "refused by the schema", "notes sorted",
-		"renames", "notes changed by a rename"} {
+		"renames", "notes changed by a rename", "notes with a new name at the end"} {
 		if did[event] == 0 {
 			t.Errorf("it never came to this: %s", event)
 		}
@@ -594,6 +594,7 @@ func (m *syncModel) run() {
 	m.requireStillHidden()
 	if m.orderly {
 		m.requireLinesInOrder()
+		m.requireNewNames()
 	}
 	m.bringFiles()
 	// Imported notes bring their ids along, and those start with zeros.
@@ -817,8 +818,25 @@ func (m *syncModel) create(place *syncPlace) {
 		m.wrote(body, err)
 		return
 	}
-	_, err := place.Create(m.t.Context(), Owner(), Content{Title: m.title(), Body: body}, false)
+	content := Content{Title: m.title(), Body: body}
+	if m.orderly { // In the inbox, so the type need not be defined yet.
+		schema, _, err := place.Schema(m.t.Context(), Owner())
+		name, _ := ownType(must(m.t, schema, err), slices.Index(m.places(), place))
+		content.Properties, err = Properties{}.With(map[string]json.RawMessage{propertyType: jsonText(name)}, nil)
+		must(m.t, 0, err)
+	}
+	_, err := place.Create(m.t.Context(), Owner(), content, false)
 	m.wrote(body, err)
+}
+
+// ownType returns the name that the type of a device has in an orderly world, and the one that it does not have now.
+func ownType(schema Schema, device int) (name, other string) {
+	name = fmt.Sprint("type of ", device)
+	other = name + " renamed"
+	if _, isRenamed := schema.Types[other]; isRenamed {
+		name, other = other, name
+	}
+	return name, other
 }
 
 func (m *syncModel) agentWrites(place *syncPlace) {
@@ -864,11 +882,8 @@ func (m *syncModel) changeSchema(place *syncPlace) {
 	_, hasType := schema.Types[name]
 	switch choice := m.random.IntN(11); {
 	case m.orderly:
-		name = fmt.Sprint("type of ", position)
-		other := name + " renamed"
-		if _, exists := schema.Types[other]; exists {
-			name, other = other, name
-		}
+		var other string
+		name, other = ownType(schema, position)
 		if rule, exists := schema.Types[name]; exists && choice < 3 {
 			_, notes, err := place.RenameType(ctx, Owner(), revisionID, name, other)
 			must(m.t, notes, err)
@@ -939,11 +954,13 @@ func (m *syncModel) renameProperty(place *syncPlace) {
 	m.renamed(notes, err)
 }
 
-// renamed counts what a rename did. It writes no new words.
+// renamed counts what a rename did, if it changed notes. It writes no new words.
 func (m *syncModel) renamed(notes int, err error) {
 	m.t.Helper()
-	m.did["renames"]++
-	m.did["notes changed by a rename"] += notes
+	if notes > 0 {
+		m.did["renames"]++
+		m.did["notes changed by a rename"] += notes
+	}
 	m.wroteByRules("", err)
 }
 
@@ -1219,6 +1236,29 @@ func (m *syncModel) requireLinesInOrder() {
 	for word, state := range m.switched {
 		if !states[word+state] {
 			m.t.Errorf("the line %s was switched %s, and that was undone", word, state)
+		}
+	}
+}
+
+// requireNewNames looks for a rename that did not reach a note. After a conflict, a schema or a note can have the earlier name again, so these
+// do not count.
+func (m *syncModel) requireNewNames() {
+	if countIn(m.t, m.server.Notebook, `revisions WHERE author = 'conflict:`+SchemaID+`'`) > 0 {
+		return
+	}
+	schema, _, err := m.server.Schema(m.t.Context(), Owner())
+	must(m.t, 0, err)
+	for device := range m.places() {
+		name, other := ownType(schema, device)
+		has := func(typeName string) int {
+			return countIn(m.t, m.server.Notebook, `notes n WHERE `+typeOf("n")+` = ? AND NOT EXISTS (SELECT 1 FROM revisions r
+				WHERE r.note_id = n.id AND r.author LIKE 'conflict:%' OR r.author = 'conflict:' || n.id)`, typeName)
+		}
+		if missed := has(other); missed > 0 {
+			m.t.Errorf("%d notes still have the type %q, which is now %q", missed, other, name)
+		}
+		if strings.HasSuffix(name, "renamed") {
+			m.did["notes with a new name at the end"] += has(name)
 		}
 	}
 }

@@ -18,7 +18,7 @@ import (
 // If this fails, a change to this package or to a library finds other links, tags, words or values of properties in the same text. Raise
 // derivedRules, so that existing databases are updated, and then change the expected value.
 func TestDerivedDataIsAsInItsVersion(t *testing.T) {
-	const wantRules, want = 3, "27f755752f2979ac002828718bb06c44b8cdc447885bdd239ed95e1d9a784a81"
+	const wantRules, want = 3, "a650967f1b5389d7d37968c26aad01b4fe34b2dadbc26966510e8b44444b9936"
 	var found strings.Builder
 	for _, body := range append(ordinaryPieces, strings.Join(ordinaryPieces, ""), strings.Join(ordinaryPieces, " "),
 		"Œuvre ẞ ΟΔΟΣ İ ǅ \u212b e\u0301 한국 हिन्दी ½ ᵃ #Œuvre #ΟΔΟΣ #İ [[Straße]] [[ΟΔΟΣ]] [[\u212b]] [[İ]]", strings.Repeat("> ", 60)+"#deep",
@@ -31,6 +31,8 @@ func TestDerivedDataIsAsInItsVersion(t *testing.T) {
 	fmt.Fprintf(&found, "%q %q\n", reading.links, reading.linkKeys)
 	values := propertiesOf(t, `{"Type": ["Œuvre", "[[Straße#Teil|text]]", " ẞ ", 1.50, true, null, "", ["x"], {"a": "b"}], "type": "ΟΔΟΣ", "a": "x [[y]]", "date": "2023-05-14"}`)
 	fmt.Fprintf(&found, "%+v\n", readContent(Content{Properties: values}).values)
+	full := propertiesOf(t, `{"a": "left out", "source": "[[S]]", "type": ["b"`+strings.Repeat(`, "x"`, MaxPropertyValues)+`]}`)
+	fmt.Fprintf(&found, "%+v\n", readContent(Content{Properties: full}).values)
 	digest := sha256.Sum256([]byte(found.String()))
 	if got := hex.EncodeToString(digest[:]); got != want || derivedRules != wantRules {
 		t.Errorf("rules %d give %s", derivedRules, got)

@@ -100,7 +100,8 @@ func changed[T comparable](common, theirs, mine T) T {
 	return theirs
 }
 
-// isDeleted keeps a note out of the trash if its content was changed while the other side put it there.
+// isDeleted keeps a note out of the trash if its content was changed while the other side put it there. A new name for a type or a property
+// is no such change: it touches every note that has it, also those that nobody looked at.
 func isDeleted(common, theirs, mine Note) bool {
 	if theirs.Deleted == mine.Deleted {
 		return theirs.Deleted
@@ -109,7 +110,29 @@ func isDeleted(common, theirs, mine Note) bool {
 	if theirs.Deleted {
 		live = mine
 	}
-	return !common.Deleted && live.hasContentOf(common)
+	return !common.Deleted && live.hasContentOrNewNames(common)
+}
+
+const typeProperty = "type"
+
+// hasContentOrNewNames tells whether the note differs from another one at most in the value of its type, and in the names under which the same
+// values are. This also holds for several new names after each other, so it does not matter how many of them come in one merge.
+func (n Note) hasContentOrNewNames(other Note) bool {
+	values := func(properties map[string]json.RawMessage) (values []string) {
+		for name, value := range properties {
+			if name == typeProperty {
+				value = nil // Only that there is one counts.
+			}
+			values = append(values, string(value))
+		}
+		slices.Sort(values)
+		return values
+	}
+	if !slices.Equal(values(n.Properties), values(other.Properties)) {
+		return false
+	}
+	n.Properties = other.Properties
+	return n.hasContentOf(other)
 }
 
 func mergeAliases(common, theirs, mine Note) []string {

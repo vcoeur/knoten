@@ -1,7 +1,9 @@
 package merge
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -64,6 +66,71 @@ func (h *history) sync(t *testing.T, device int) bool {
 	return true
 }
 
+// settleInEveryOrder syncs until nothing waits. From here on nobody writes, and whoever syncs first, all come to the same note and stay there.
+func (h history) settleInEveryOrder(t *testing.T, check func(order []int, ending history)) {
+	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+		ending := h
+		ending.versions, ending.parents = slices.Clone(h.versions), slices.Clone(h.parents)
+		ending.copies, ending.devices = slices.Clone(h.copies), slices.Clone(h.devices)
+		for range 2 { // The first two devices still lack what the later ones merged.
+			for _, device := range order {
+				ending.sync(t, device)
+			}
+		}
+		for _, device := range order {
+			if ending.sync(t, device) {
+				t.Errorf("order %v: device %d is not at rest", order, device)
+			}
+		}
+		check(order, ending)
+	}
+}
+
+// One device gives new names, and the others delete or hide the note. Whenever they sync, a deleted note stays in the trash and gets the
+// last names.
+func TestNewNamesBesideADeletion(t *testing.T) {
+	deleted, all := 0, 0
+	repeat(t, 1500, func(t *testing.T, random *rand.Rand) {
+		h := history{devices: make([]int, 3)}
+		h.add(Note{Title: "T", Kind: "note", Properties: properties(`{"type":"t","p":"x","q":"x"}`)})
+		name, isDeleted := "p", false
+		for step := range 2 + random.IntN(8) {
+			device := random.IntN(3)
+			note := h.versions[h.devices[device]].clone()
+			switch choice := random.IntN(5); {
+			case choice == 0:
+				h.sync(t, device)
+				continue
+			case device == 0 && choice < 3:
+				note.Properties["type"] = json.RawMessage(fmt.Sprintf(`"t%d"`, step))
+			case device == 0:
+				value := note.Properties[name]
+				delete(note.Properties, name)
+				name = fmt.Sprint("p", step)
+				note.Properties[name] = value
+			case choice < 3:
+				note.Deleted, isDeleted = true, true
+			default:
+				note.Hidden = true
+			}
+			h.devices[device] = h.add(note, h.devices[device])
+		}
+		want := h.versions[h.devices[0]].Properties
+		h.settleInEveryOrder(t, func(order []int, ending history) {
+			if all++; isDeleted {
+				deleted++
+			}
+			got := ending.versions[ending.server]
+			if got.Deleted != isDeleted || !maps.EqualFunc(got.Properties, want, isSameValue) || len(ending.copies) > 0 {
+				t.Errorf("order %v: got %+v after %d conflicts, want the properties %s, in the trash: %v", order, got, len(ending.copies), want, isDeleted)
+			}
+		})
+	})
+	if deleted == 0 || deleted == all {
+		t.Errorf("%d of %d are in the trash, so this test says little", deleted, all)
+	}
+}
+
 func TestThreeDevicesComeToTheSameNote(t *testing.T) {
 	withConflicts, all := 0, 0
 	repeat(t, 1500, func(t *testing.T, random *rand.Rand) {
@@ -106,21 +173,7 @@ func TestThreeDevicesComeToTheSameNote(t *testing.T) {
 			}
 		}
 
-		// From here on nobody writes. Whoever syncs first, all come to the same note and stay there.
-		for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
-			ending := h
-			ending.versions, ending.parents = slices.Clone(h.versions), slices.Clone(h.parents)
-			ending.copies, ending.devices = slices.Clone(h.copies), slices.Clone(h.devices)
-			for range 2 { // The first two devices still lack what the later ones merged.
-				for _, device := range order {
-					ending.sync(t, device)
-				}
-			}
-			for _, device := range order {
-				if ending.sync(t, device) {
-					t.Errorf("order %v: device %d is not at rest", order, device)
-				}
-			}
+		h.settleInEveryOrder(t, func(order []int, ending history) {
 			all++
 			if len(ending.copies) > 0 {
 				withConflicts++
@@ -140,7 +193,7 @@ func TestThreeDevicesComeToTheSameNote(t *testing.T) {
 			if lines := only(contents(ending.versions[ending.server].Body), isText); len(lines) != len(count(lines)) {
 				t.Errorf("order %v: a line is there twice in %q", order, strings.Join(lines, "|"))
 			}
-		}
+		})
 	})
 	if withConflicts == 0 || withConflicts > all*9/10 {
 		t.Errorf("%d of %d have a conflict, so this test says little", withConflicts, all)

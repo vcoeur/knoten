@@ -124,16 +124,20 @@ func (r renaming) inDestinations(properties map[string]PropertyRule) {
 
 func (r renaming) inTypes(types map[string]TypeRule) {
 	for name, rule := range types {
-		rule.Requires, rule.Suggests = r.inList(rule.Requires), r.inList(rule.Suggests)
+		rule.Requires = r.inList(rule.Requires)
+		rule.Suggests = r.inList(rule.Suggests, rule.Requires...)
 		types[name] = rule
 	}
 }
 
-func (r renaming) inList(names []string) []string {
-	renamed := slices.Clone(names)
-	for position, name := range renamed {
+// inList names the new one only once, and not if it is among the others: a merge can leave a name in a list that no definition has.
+func (r renaming) inList(names []string, others ...string) (renamed []string) {
+	for _, name := range names {
 		if name == r.from {
-			renamed[position] = r.to
+			name = r.to
+		}
+		if name != r.to || !slices.Contains(renamed, name) && !slices.Contains(others, name) {
+			renamed = append(renamed, name)
 		}
 	}
 	return renamed
@@ -213,8 +217,8 @@ func (r renaming) inNote(stored Properties) (renamed Properties, hasBoth bool, e
 	return renamed, false, err
 }
 
-// replaceProperties adds a revision with other properties. In the trash, the date of the last change says when a note was deleted, so it
-// stays.
+// replaceProperties adds a revision with other properties. The date of the last change stays: nobody has worked on the note, and in the trash
+// this date says when it was deleted.
 func (s *session) replaceProperties(current Note, properties Properties) error {
 	next := current.state()
 	next.Properties = properties
@@ -225,12 +229,8 @@ func (s *session) replaceProperties(current Note, properties Properties) error {
 	if err != nil {
 		return fmt.Errorf("note %s: %w", current.ID, err)
 	}
-	created := max(s.now, current.Updated.UnixMilli())
-	if current.InTrash() {
-		created = current.Updated.UnixMilli()
-	}
-	_, err = s.save(revision{noteID: current.ID, parentID: current.RevisionID, noteCreated: current.Created.UnixMilli(), created: created,
-		author: s.viewer.author(), state: next}, nil)
+	_, err = s.save(revision{noteID: current.ID, parentID: current.RevisionID, noteCreated: current.Created.UnixMilli(),
+		created: current.Updated.UnixMilli(), author: s.viewer.author(), state: next}, nil)
 	return err
 }
 

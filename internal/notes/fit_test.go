@@ -286,21 +286,24 @@ func TestSyncTakesWhatBreaksTheRules(t *testing.T) {
 	}
 }
 
-// insertLiterature adds live notes t0, t1 and so on, with a link to the note Target, without a history.
+// insertLiterature adds live notes t1, t2 and so on with their property values, without a history.
 func insertLiterature(t *testing.T, notebook *Notebook, count int, properties string) {
 	t.Helper()
 	executeSQL(t, notebook, `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?1)
 		INSERT INTO notes (id, revision_id, hidden, created_at, updated_at, title, title_key, kind, aliases, properties, body)
 		SELECT 'n' || x, (SELECT revision_id FROM notes LIMIT 1), 0, 1, 1, 't' || x, 't' || x, 'literature', '[]', ?2, '' FROM c`, count, properties)
-	executeSQL(t, notebook, `INSERT INTO note_links SELECT number, 0, 'Target', 'target', '', '' FROM notes WHERE id LIKE 'n%'`)
+	for _, value := range propertiesOf(t, properties).values() {
+		executeSQL(t, notebook, `INSERT INTO note_properties SELECT number, ?, ?, ?, ? FROM notes WHERE id LIKE 'n%'`, value.name, value.position, value.key, value.isLink)
+	}
 }
 
 // The answer is the same in every copy of the notes, in whatever order they are stored.
 func TestTheFirstLiteratureNoteIsNamed(t *testing.T) {
 	notebook := newNotebook(t)
 	createAs(t, notebook, Owner(), Content{Title: "Target", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
-	insertLiterature(t, notebook, 3, `{"source":["[[Target]]"]}`)
-	executeSQL(t, notebook, `UPDATE notes SET properties = '{"source":"[[Elsewhere]]","text":"[[Target]]"}', title_key = 'a' WHERE id = 'n3'`)
+	insertLiterature(t, notebook, 3, `{"source":"[[Target]]"}`)
+	executeSQL(t, notebook, `UPDATE notes SET title_key = 'a' WHERE id = 'n3'`)
+	executeSQL(t, notebook, `UPDATE note_properties SET value_key = 'elsewhere' WHERE note = (SELECT number FROM notes WHERE id = 'n3')`)
 	executeSQL(t, notebook, `UPDATE notes SET title = 'T', title_key = 't' WHERE id = 'n1'`)
 	executeSQL(t, notebook, `UPDATE notes SET title = 't', title_key = 't' WHERE id = 'n2'`)
 	for turn, want := range []string{"T", "t"} {
@@ -313,12 +316,16 @@ func TestTheFirstLiteratureNoteIsNamed(t *testing.T) {
 	}
 }
 
-// The links in a source count wherever they are in it, and those of other properties never do.
-func TestTheSourceIsReadInAnyForm(t *testing.T) {
+// Only a link is a source, and those of other properties never are. Nothing else in a note can keep its source from being found.
+func TestWhatCountsAsASource(t *testing.T) {
+	many := `["` + strings.Repeat(`x","`, MaxPropertyValues) + `"]`
 	for properties, isSource := range map[string]bool{
 		`{"source":"[[Target]]"}`:                         true,
-		`{"source":["[[Target]]",5e10384]}`:               true,
-		`{"source":{"a":["see [[Target]]"]}}`:             true,
+		`{"source":" [[TARGET#Page 3|it]] "}`:             true,
+		`{"a":` + many + `,"source":"[[Target]]"}`:        true,
+		`{"type":` + many + `,"source":"[[Target]]"}`:     true,
+		`{"source":"see [[Target]]"}`:                     false,
+		`{"source":{"a":["[[Target]]"]}}`:                 false,
 		`{"other":{"source":"[[Target]]"}}`:               false,
 		`{"other":"[[Target]]","source":"[[Elsewhere]]"}`: false,
 		`{"other":"[[Target]]","source":5e10384}`:         false,
@@ -333,16 +340,14 @@ func TestTheSourceIsReadInAnyForm(t *testing.T) {
 	}
 }
 
-// Sorting these notes would need more memory than a connection has.
-func TestASourceOfManyLargeNotesCanBeDeleted(t *testing.T) {
+// Together, these notes are larger than the memory of a connection, and reading them would take longer than a check may.
+func TestASourceOfManyLargeNotes(t *testing.T) {
 	notebook := openNotebook(t, filepath.Join(t.TempDir(), "notes.db"), store.Key{}, store.Create)
 	target := createAs(t, notebook, Owner(), Content{Title: "Target", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
-	before := longestCheck
-	defer func() { longestCheck = before }()
-	longestCheck = time.Minute // This is about memory, and a computer can be slow.
-	insertLiterature(t, notebook, 200, `{"other":"[[Target]]","source":"[[Elsewhere]]"}`)
+	insertLiterature(t, notebook, 200, `{"source":"[[Target]]"}`)
 	executeSQL(t, notebook, `UPDATE notes SET properties = json_set(properties, '$.text', printf('%1300000s', '')) WHERE id LIKE 'n%'`)
-	deleteNote(t, notebook, target.ID)
+	_, err := notebook.Delete(t.Context(), Owner(), target.ID, target.RevisionID)
+	requireReasons(t, "deleting the source", err, "source has_literature t1")
 }
 
 // limitsOf counts how often a limit is set for what runs under this context. It relies on context.WithTimeout asking once for the limit

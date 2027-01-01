@@ -28,7 +28,7 @@ type Filter struct {
 //
 // A link is found by the title and by each alias of the note that it leads to, or by what is written in it if it leads nowhere. Accents
 // count there, as in every title. A year or a month also finds the dates in it: 2023 finds 2023-05-14. Of a note with very many values,
-// those over MaxPropertyValues are not found, nor is a value longer than MaxNameSize.
+// those over MaxPropertyValues and MaxPropertyValuesSize are not found, nor is a value longer than MaxNameSize.
 type PropertyFilter struct{ Name, Value string }
 
 // MaxFilterProperties is the most properties in one Filter. More are refused with ErrTooLong.

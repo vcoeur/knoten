@@ -108,11 +108,13 @@ So changes of different definitions on two devices are merged, and two changes o
 
 - **Each note gets a revision**, with the old one as its parent. So the history and the links stay, and sync takes the new name to the other devices as any other change.
 - In the schema, the definition moves with all its fields, also those that this version does not know. The lists `requires` and `suggests`, the `types` of a link and `today` follow.
-- **Hidden notes, notes in the inbox and notes in the trash are renamed too**, or they would come back with a name that nothing knows. A note in the trash keeps the date of its deletion.
-- A new name is refused if another definition has it, or one that differs only in case, accents or Unicode form. `type`, `source`, `date` and `files` keep their names.
+- **Hidden notes, notes in the inbox and notes in the trash are renamed too**, or they would come back with a name that nothing knows. So a rename also brings a note back to a server where it was purged, into the trash, if a device still had it there.
+- **Every note keeps the date of its last change**, because nobody has worked on it. In the trash, this date is that of the deletion. `knoten export --watch` finds changes by their date, so it writes the new names when it next compares everything, within a minute.
+- A new name is refused if another definition has it, or one that differs only in case, accents or Unicode form. `type`, `source`, `date` and `files` keep their names. Every literature note suggests the property `location`, whose name is fixed in the code: after a rename of it, they no longer suggest it.
 - **A property is not renamed if a note has both names**, because one value would be lost. The error names these notes. In the trash, such a note stays as it is.
 - If a note would go over a limit with the new name, nothing is renamed.
 - If another device makes a note with the old name before it knows of the new one, sync does not change this note. It is then among the notes that do not fit the schema. If two devices give the same thing two different new names, each note becomes a conflict.
+- **If another device changes the same definition meanwhile, one of the two schemas wins as a whole**, as in any conflict. If that is the one with the old name, all renamed notes are among those that do not fit. The same rename once more, on this schema, mends that and changes no note.
 - **Nobody else can save during a rename**, and it takes 1 to 2 ms for each note: 4 to 9 seconds for 5,000 notes. Another program waits 10 seconds for its turn, and then its save fails with an error.
 
 #### The rules for a note
@@ -256,7 +258,7 @@ A list and a search can keep the notes of a type, and those with certain propert
 - **Case and accents do not count in a value**, but they do in the name of the property.
 - **A link is found by the title and by every alias of the note that it leads to**, or by what is written in it if it leads nowhere. Accents count there, as in every title. Only a value that is one link and nothing else is a link here.
 - **A year or a month also finds the dates in it**: `2023` finds `2023-05-14`.
-- The first 5,000 values of a note are recorded, `type` first and then in the order of the sorted names. A name or a value of more than 1,000 bytes is left out. No note is refused because of this.
+- The first 5,000 values of a note are recorded, up to 1 MB together with the name of each: `type` first, then `source`, and then in the order of the sorted names. So the type of a note and the source of a literature note are always there. A name or a value of more than 1,000 bytes is left out. No note is refused because of this.
 - A link to a hidden note is for an agent the same as one that leads nowhere, so it finds such a link only by what is written in it.
 
 ### Attachments
@@ -331,6 +333,8 @@ The rules for both sides are in `internal/notes/`: the comment at the start of `
 ### Merging two versions
 
 The merge starts from the newest revision that both versions share. There can be several, none of them before another: two devices that each merged the same two versions share both. Then the merge is computed from each, and different results contradict each other, as do more than four such revisions. The result is a revision with two parents, first that of the server, and its author is `sync`. Both versions stay in the history. `internal/merge/` compares the texts line by line.
+
+If one side moved the note to the trash and the other one changed its content, it stays out of the trash. Another value of the property `type`, and another name for a property with the same value, do not count as such a change: a rename makes them in every note, and would bring back what was deleted elsewhere. The note in the trash then has the new name.
 
 If the two contradict each other, or if the result would be over a limit, the server's version stays whole. The one of the device becomes a **conflict note**, "Title (conflict, date, device)":
 

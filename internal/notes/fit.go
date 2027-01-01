@@ -527,57 +527,31 @@ func (p Properties) text(name string) (text string, isText bool) {
 }
 
 // requireNoLiterature refuses to take a source away from its literature notes. An agent is not told of the hidden ones: its change is
-// made, and the owner finds them without a source. The error names the first one by title, then by id.
+// made, and the owner finds them without a source. The error names the first one by title, then by id. It reads no properties, which can be
+// large: note_properties has every source that the rules allow.
 func (s *session) requireNoLiterature(id string) error {
 	number, err := s.locate(id)
 	if err != nil {
 		return err
 	}
-	keys, err := queryAll(s, scanText, `SELECT k.key FROM (
-			SELECT title_key AS key FROM notes WHERE number = ?1 UNION SELECT alias_key FROM note_aliases WHERE note = ?1) k
-		WHERE `+s.viewer.resolved("k.key")+` = ?1`, number)
+	var title string
+	err = s.queryRow(s.viewer.firstLiterature(), number).Scan(&title)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	leadsHere := map[string]bool{}
-	for _, key := range keys {
-		leadsHere[key] = true
-	}
-	type literature struct{ id, key, title string }
-	var first literature
-	err = s.eachRow(func(row scanner) (goOn bool, err error) {
-		var note literature
-		var properties string
-		if err := row.Scan(&note.id, &note.key, &note.title, &properties); err != nil {
-			return false, err
-		}
-		if first.id != "" && note.key != first.key {
-			return false, nil
-		}
-		if first.id != "" && note.id > first.id {
-			return true, nil
-		}
-		isLiteratureOfIt := func(link noteLink) bool { return leadsHere[titleKey(link.target)] }
-		if slices.ContainsFunc(sourceLinks(properties), isLiteratureOfIt) {
-			first = note
-		}
-		return true, nil
-	}, `SELECT n.id, n.title_key, n.title, n.properties FROM notes n INDEXED BY notes_live_title
-		WHERE n.kind = '`+KindLiterature+`' AND `+s.viewer.isSource()+` ORDER BY n.title_key`, number) // Sorting would hold all properties in memory.
-	if err == nil && first.id != "" {
-		return refuseBroken([]BrokenRule{newBrokenRule(propertySource, ReasonHasLiterature, first.title)})
-	}
-	return err
+	return refuseBroken([]BrokenRule{newBrokenRule(propertySource, ReasonHasLiterature, title)})
 }
 
-// sourceLinks returns the links in the source of a literature note. It makes no values of the other properties, which can be large.
-func sourceLinks(properties string) []noteLink {
-	var values map[string]json.RawMessage
-	var source any
-	if json.Unmarshal([]byte(properties), &values) != nil || decodeAny(string(values[propertySource]), &source) != nil {
-		return nil
-	}
-	return appendLinks(nil, source)
+// firstLiterature returns the SQL query for the title of the first literature note whose source is the note with the number ?1. With CROSS
+// JOIN, SQLite starts from the sources and not from every note, and with the limit it sorts without keeping more than one title.
+func (v Viewer) firstLiterature() string {
+	return `SELECT n.title FROM note_properties p INDEXED BY note_properties_value CROSS JOIN notes n ON n.number = p.note
+		WHERE p.name = '` + propertySource + `' AND p.is_link = 1 AND p.value_key IN (` + v.leadingKeys() + `)
+			AND n.kind = '` + KindLiterature + `' AND n.deleted_at IS NULL AND ` + v.sees("n") + `
+		ORDER BY n.title_key, n.id LIMIT 1`
 }
 
 // MisfitImports returns what is wrong with notes that are about to be imported, by their id, so that they can go to the inbox instead.

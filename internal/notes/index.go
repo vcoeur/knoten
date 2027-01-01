@@ -548,13 +548,18 @@ func (v Viewer) resolved(key string) string {
 			ORDER BY a.since DESC, t.id DESC LIMIT 1))`
 }
 
-// isSource returns the SQL condition that a note, under the alias n, is live and has a link to the note with the number ?1. Each key of that note is looked up once, however many links have it.
+// isSource returns the SQL condition that a note, under the alias n, is live and has a link to the note with the number ?1.
 func (v Viewer) isSource() string {
 	return `n.deleted_at IS NULL AND ` + v.sees("n") + ` AND n.number IN (
-			SELECT l.note FROM note_links l WHERE l.target_key IN (
-				SELECT k.key FROM (
-					SELECT title_key AS key FROM notes WHERE number = ?1 UNION SELECT alias_key FROM note_aliases WHERE note = ?1) k
-				WHERE ` + v.resolved("k.key") + ` = ?1))`
+			SELECT l.note FROM note_links l WHERE l.target_key IN (` + v.leadingKeys() + `))`
+}
+
+// leadingKeys returns the SQL query for the keys with which a link leads to the note with the number ?1. Each of them is looked up once, however
+// many links have it.
+func (v Viewer) leadingKeys() string {
+	return `SELECT k.key FROM (
+			SELECT title_key AS key FROM notes WHERE number = ?1 UNION SELECT alias_key FROM note_aliases WHERE note = ?1) k
+		WHERE ` + v.resolved("k.key") + ` = ?1`
 }
 
 // deriveStep is how long the write lock is held at a time, plus the time for one note. Other programs wait up to 10 s for

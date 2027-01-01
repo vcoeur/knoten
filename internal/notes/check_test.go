@@ -21,6 +21,7 @@ func dropReferences(t *testing.T, notebook *Notebook) {
 				'REFERENCES notes(id)', ''), 'DEFERRABLE INITIALLY DEFERRED', ''), 'ON DELETE CASCADE', '')
 				WHERE name IN ('notes', 'revisions')`,
 			`UPDATE sqlite_schema SET sql = replace(sql, 'REFERENCES changes(number)', '') WHERE name = 'note_sync'`,
+			`UPDATE sqlite_schema SET sql = replace(sql, 'REFERENCES notes(number) ON DELETE CASCADE', '') WHERE name = 'note_properties'`,
 			`PRAGMA schema_version=1000`, // Makes every connection read the schema again.
 			`PRAGMA writable_schema=reset`,
 		} {
@@ -114,6 +115,19 @@ func TestCheckFindsDamage(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A new note can get the number of one that is gone, and would then have its values too.
+func TestRepairRemovesValuesWithoutANote(t *testing.T) {
+	notebook := newNotebook(t)
+	createAs(t, notebook, Owner(), Content{Title: "Note", Properties: propertiesOf(t, `{"mood":"good"}`)}, false)
+	dropReferences(t, notebook)
+	executeSQL(t, notebook, `INSERT INTO note_properties VALUES (999, 'mood', 0, 'bad', 0)`)
+	must(t, 0, notebook.Repair(t.Context(), Owner()))
+	if all, strays := countIn(t, notebook, `note_properties WHERE name = 'mood'`), countIn(t, notebook, `note_properties WHERE note = 999`); all != 1 || strays != 0 {
+		t.Errorf("%d rows are left, %d of them without a note", all, strays)
+	}
+	requireHealthy(t, notebook)
 }
 
 // contentOf returns every note and revision as text, without what is derived from them.

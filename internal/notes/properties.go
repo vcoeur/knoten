@@ -161,9 +161,9 @@ type propertyValue struct {
 	isLink   bool // The value is one [[link]] and nothing else, and key is that of its target.
 }
 
-// values returns what a filter can find, by name and position. The type comes first and then the other names in their sorted order, until
-// there are MaxPropertyValues: so every device leaves out the same ones, and never the type. A name or a value that is too long is left
-// out too.
+// values returns what a filter can find, by name and position. The type comes first, then the source and then the other names in their sorted
+// order, until there are MaxPropertyValues or MaxPropertyValuesSize: so every device leaves out the same ones, and never the type of a note or
+// the source of a literature note. A name or a value that is too long is left out too.
 func (p Properties) values() []propertyValue {
 	if p.canonical == "" {
 		return nil
@@ -172,11 +172,21 @@ func (p Properties) values() []propertyValue {
 	if decodeAny(p.canonical, &stored) != nil {
 		return nil // They are damaged, as in links.
 	}
-	names := slices.Sorted(maps.Keys(stored))
-	if position := slices.Index(names, propertyType); position > 0 {
-		names = slices.Insert(slices.Delete(names, position, position+1), 0, propertyType)
+	// A list in one of the first two could fill all the room before the other one.
+	first := []string{propertyType, propertySource}
+	place := func(name string) int {
+		position := slices.Index(first, name)
+		if position < 0 {
+			return 2 * len(first)
+		}
+		if _, isList := stored[name].([]any); isList {
+			position += len(first)
+		}
+		return position
 	}
+	names := slices.SortedFunc(maps.Keys(stored), func(a, b string) int { return cmp.Or(place(a)-place(b), strings.Compare(a, b)) })
 	var found []propertyValue
+	size := 0
 	for _, name := range names {
 		list, isList := stored[name].([]any)
 		if !isList {
@@ -190,7 +200,7 @@ func (p Properties) values() []propertyValue {
 			if key == "" {
 				continue
 			}
-			if len(found) == MaxPropertyValues {
+			if size += len(name) + len(key); len(found) == MaxPropertyValues || size > MaxPropertyValuesSize {
 				break
 			}
 			found = append(found, propertyValue{name, position, key, isLink})
