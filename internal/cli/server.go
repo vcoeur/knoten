@@ -88,7 +88,7 @@ func (v *vault) serve(ctx context.Context, options server.Options) (result, erro
 		running.Run(stopped)
 		return result{}, fmt.Errorf("the address cannot be written: %w", err)
 	}
-	if err := v.runServer(ctx, running); err != nil {
+	if err := v.runServer(ctx, running, false); err != nil {
 		return result{}, err
 	}
 	return result{data: map[string]bool{"stopped": true}, text: "Stopped\n"}, nil

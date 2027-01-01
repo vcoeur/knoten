@@ -21,11 +21,18 @@ knoten open
 This does all of it in one step: it starts the server, logs you in and shows your notes in a browser window. If a server already runs for the database, also one from `knoten serve`, it uses that one and ends at once. It prints no link.
 
 - **The window.** If Chrome, Chromium, Edge or Brave is installed, the notes get a window of their own, without tabs and without an address bar. Otherwise your usual browser shows them in a tab.
-- **Closing the window does not stop the server**, so the next `knoten open` is quick, and agents go on working. Ctrl+C stops it in the terminal where it was started. Without a terminal, end its process: `knoten open` shows its number when it finds the server running. Closing the terminal ends the server too, and requests that run may not get the 10 seconds that Ctrl+C gives them. The window stays open.
+- **Closing the last window or tab with your notes stops the server**, if `knoten open` started it. It waits about 5 seconds for another window, syncs a last time for at most 20 seconds, if the database is connected to a server, and ends. If that server cannot be reached, it ends all the same, and sends the rest at the next start. While knoten is closed, nothing syncs.
+    - If you load a page again, or open your notes again meanwhile, the server goes on, or a new one starts.
+    - A window that is only minimised keeps the server running, and so does a computer that sleeps.
+    - Leaving your notes for another web site in the same tab counts as closing them.
+    - **Only a window that says goodbye when it closes can stop the server.** The server can go on after the last window is gone: if the browser crashes or is ended from outside, if you log out before you close the window, and now and then because the browser does not send the goodbye. Then open your notes again, wait 5 minutes and close the window, or end the process of the server.
+    - A window whose login has ended does not count, nor does a tab that the browser has put to sleep for more than 5 minutes. The server can stop while they are open. Text that is not saved stays in the browser. Use `knoten open` to go on.
+- **Ctrl+C stops it too**, in the terminal where it was started. Without a terminal, you can end its process: `knoten open` shows its number when it finds the server running. Closing the terminal ends the server as well, and requests that run may not get the 10 seconds that Ctrl+C gives them. The window stays open.
+- **Agents that use the address of `knoten open` lose it when you close the last window.** For them, use `knoten serve`, which never stops by itself. Agents that use the command `knoten` do not need a server.
 - **It is only for this computer.** `--listen` takes only an address of this computer, such as `127.0.0.1:7980` for a second database. It refuses a server that was started with `--public-url https://…`: open that address in a browser and use the password. It needs a screen: over SSH, use `knoten serve`.
 - **Do not use it on a computer that people you do not trust also use.** The login link is an argument of the browser, which other users can usually read on Linux and macOS, and use before your browser does. There, use `knoten serve`, and paste its link into a browser that already runs.
 - **Each `knoten open` makes a new login link**, which works once and for 10 minutes, and gives it to the browser. A link or a pairing code that was not used yet stops working, as when the server starts. If no browser can be found, it makes no link and starts no server.
-- **`knoten open` and `knoten serve` started at the same moment: either can become the server.** If `open` is first, `serve` fails with `in_use` until that `open` is stopped.
+- **`knoten open` and `knoten serve` started at the same moment: either can become the server.** If `open` is first, `serve` fails with `in_use` until that `open` has stopped.
 - A server writes its address to `<name>.address`, beside the database, and `knoten open` reads it there. The file stays when the server has ended, and holds nothing secret.
 
 ## Agents
@@ -34,6 +41,8 @@ This does all of it in one step: it starts the server, logs you in and shows you
 knoten token create helper --access read --expires 2027-01-31
 curl --header "Authorization: Bearer knoten_..." http://127.0.0.1:7979/api/v1/search?q=oak
 ```
+
+This needs a `knoten serve` that runs. The server of `knoten open` stops when you close its last window.
 
 - `read` allows reading, `append` also new notes, texts at the end of a note, and files, and `write` also changing and deleting. The history of a note names the agent.
 - A token is shown once. If it is lost, or if someone else may have seen it, use `knoten token revoke helper` and make another one with another name. A request that is already at work with a revoked token still finishes, and an upload can take an hour. One that waits for others of its token, or whose text is still arriving, is refused. To end those too, stop the server.
@@ -60,7 +69,7 @@ knoten sync
 
 **A `knoten serve` or `knoten open` that runs on the device syncs by itself:**
 
-- It syncs at the start, a few seconds after a change of a note on the device, and at the latest a minute after the last sync, because only a sync tells what changed on the server.
+- It syncs at the start, a few seconds after a change of a note on the device, and at the latest a minute after the last sync, because only a sync tells what changed on the server. `knoten open` also syncs before it stops by itself.
 - While many files are on their way, they take turns with the notes. So a change, also one that hides a note, waits for about a minute at most, or until a file that has begun is through. **One very large file on a slow line can still hold changes back**, for up to an hour.
 - After an error, or if the server had no room for a note, it waits a minute, then longer each time, up to an hour, or as long as the server asks. If the server cannot be reached, it waits 5 minutes at most.
 - "Sync now" in the web pages of the device makes it sync at once, or once more after a sync that runs. It ends the pause only if the server could not be reached. Every other pause stays: the server may have asked for it, or needs the time.

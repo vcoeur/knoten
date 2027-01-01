@@ -59,6 +59,7 @@ describe.each([
     expect(await recorded("SyncState", api.connection())).toMatchObject({ state: "not_connected", connection: null });
     const unconnected = { state: "not_connected", syncing: false };
     expect(await recorded("SyncState", api.syncNow())).toMatchObject(unconnected);
+    expect(await recorded("Presence", api.pageIsHere("a page"))).toEqual({ here: true });
 
     const file = await recorded("Attachment", api.upload(new File(["Green\n"], "leaf.txt", { type: "text/plain" })));
     await recorded("Attachment", api.attachment(file.hash));

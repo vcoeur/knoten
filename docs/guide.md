@@ -21,7 +21,7 @@ knoten open
 
 The first command makes the database and its key, and says where they are. **Copy the key file to another device now.** Nobody can read the notes without it, you included: see [Encryption and the key](#encryption-and-the-key).
 
-The second one shows your notes in a browser window, and you are logged in already. The terminal stays busy as long as knoten runs, so use a second one for the commands below. Closing the window does not stop knoten. Ctrl+C in the terminal does. [The server](server.md#on-your-computer) says more about `knoten open`.
+The second one shows your notes in a browser window, and you are logged in already. The terminal stays busy as long as knoten runs, so use a second one for the commands below. When you close the last window with your notes, knoten syncs a last time, if it is connected to a server, and stops. Ctrl+C in the terminal stops it too. [The server](server.md#on-your-computer) says more about `knoten open`.
 
 To bring notes with you, `knoten import` reads a folder of Markdown files: see [Markdown files](commands.md#markdown-files).
 
@@ -183,7 +183,7 @@ If both already have notes, both get all of them. `knoten duplicates` then lists
 
 ### Every day
 
-While `knoten open` or `knoten serve` runs on a device, it syncs by itself: a few seconds after a change on the device, and at least once a minute. Without them, use
+While `knoten open` or `knoten serve` runs on a device, it syncs by itself: a few seconds after a change on the device, and at least once a minute. `knoten open` also syncs when you close its last window. While knoten is closed, nothing syncs. Without them, use
 
 ```bash
 knoten sync

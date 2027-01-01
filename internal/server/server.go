@@ -54,6 +54,11 @@ type Options struct {
 	SyncState func(context.Context) (exchange.SyncState, error)
 	// SyncNow asks for a sync at once and does not wait for it. It is set together with SyncState, which then tells of it.
 	SyncNow func()
+	// LastWork makes Run end by itself after the last page was closed: if no other one comes within PageGrace, it is called, and then
+	// Run ends. It must return when its context ends, which means that a page has come. Without it, the server goes on. It can be set
+	// until Run.
+	LastWork  func(context.Context)
+	PageGrace time.Duration
 }
 
 // Server is a server that already listens. Run makes it answer.
@@ -85,10 +90,11 @@ type Server struct {
 	transfers          turns.Turns    // Requests of all devices that move revisions. Each one can hold much memory for long.
 	usesOfTokens       recordedUses
 	usesOfDevices      recordedUses
+	pages              *openPages
 
 	untrustedProxy, missingPublicURL sync.Once // Warnings.
 
-	entrance  sync.Mutex
+	entrance  sync.RWMutex // Of isClosed. Whoever holds it for reading keeps the server open.
 	isClosed  bool
 	running   sync.WaitGroup // Requests.
 	recording sync.WaitGroup // Uses of tokens.
@@ -159,6 +165,7 @@ func start(ctx context.Context, options Options, limits limits) (started *Server
 		checkingPassword: turns.New(1), checkingNotes: turns.New(1), largeNotes: turns.NewQueue(1), searches: turns.NewQueue(ownSearches),
 		agentCalls: turns.NewByAgent(agentRequests), agentFiles: turns.NewByAgent(agentRequests),
 		deviceCalls: turns.NewByAgent(deviceRequests), deviceFiles: turns.NewByAgent(deviceRequests), transfers: turns.New(revisionTransfers),
+		pages: newOpenPages(),
 	}
 	if s.mux, err = s.newMux(routes); err != nil {
 		return nil, err
@@ -208,7 +215,8 @@ func (s *Server) Address() string {
 	return address.String()
 }
 
-// Run answers requests until ctx is cancelled. It returns once no request runs any more, so the database can then be closed.
+// Run answers requests until ctx is cancelled, or with LastWork also until the last page was closed. It returns once no request runs
+// any more, so the database can then be closed.
 func (s *Server) Run(ctx context.Context) error {
 	defer s.reservation.Close()
 	requests, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
@@ -226,10 +234,13 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(s.listener) }()
+	ended, stopAwaiting := s.awaitLastPage(ctx)
+	defer stopAwaiting()
 	var err error
 	select {
 	case err = <-failed:
 	case <-ctx.Done():
+	case <-ended:
 	}
 	patience, stopWaiting := context.WithTimeout(requests, s.limits.stop)
 	defer stopWaiting()
@@ -245,10 +256,29 @@ func (s *Server) Run(ctx context.Context) error {
 	return nil
 }
 
-// enter tells whether a request may start. After close, none does.
+// awaitLastPage closes ended when the server has ended by itself. Nothing of it runs any more after stop.
+func (s *Server) awaitLastPage(ctx context.Context) (ended <-chan struct{}, stop func()) {
+	if s.LastWork == nil {
+		return nil, func() {}
+	}
+	awaiting, cancel := context.WithCancel(ctx)
+	hasEnded, isDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(isDone)
+		if s.pages.awaitEnd(awaiting, s.PageGrace, s.LastWork, s.endUnlessAwaited) {
+			close(hasEnded)
+		}
+	}()
+	return hasEnded, func() {
+		cancel()
+		<-isDone
+	}
+}
+
+// enter tells whether a request may start. After the end, none does.
 func (s *Server) enter() bool {
-	s.entrance.Lock()
-	defer s.entrance.Unlock()
+	s.entrance.RLock()
+	defer s.entrance.RUnlock()
 	if s.isClosed {
 		return false
 	}

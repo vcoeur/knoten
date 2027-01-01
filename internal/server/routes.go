@@ -104,6 +104,8 @@ var routes = []route{
 	{method: get, path: "/api/v1/status", who: owner, run: reply(showStatus)},
 	{method: get, path: "/api/v1/connection", who: owner, run: reply(inTurn(showConnection))},
 	withBody(post, "/api/v1/connection/sync", owner, small, syncNow),
+	withBody(post, "/api/v1/pages/here", owner, small, pageIsHere),
+	withBody(post, "/api/v1/pages/gone", owner, small, pageIsGone),
 	{method: get, path: "/api/v1/check", who: owner, isLong: true, run: reply(checkNotes)},
 
 	{method: get, path: "/api/v1/sync", who: device, run: reply(describeSync)},
@@ -117,7 +119,7 @@ var routes = []route{
 
 // page returns the route of a page. The page itself holds nothing secret: its script asks for the notes, and for the login.
 func page(path string) route {
-	return route{method: get, path: path, who: anyone, isPage: true, run: showPages}
+	return route{method: get, path: path, who: anyone, isPage: true, run: openPage}
 }
 
 // reply sends what a call returns as JSON.

@@ -18,7 +18,7 @@ The programs for macOS and Windows are not signed. For a server there is also an
 
 ```bash
 knoten init     # Makes the database and its key. Copy the key to another device
-knoten open     # Shows the notes in a browser window. Ctrl+C ends it
+knoten open     # Shows the notes in a browser window. Closing the window ends it
 ```
 
 **Without the key, nobody can read the notes, you included.** In a second terminal:

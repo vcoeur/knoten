@@ -250,8 +250,17 @@ func TestLinks(t *testing.T) {
 		_, _, err := a.UseLink(ctx, code)
 		requireError(t, what, err, ErrDenied)
 	}
+	waits := func(want bool) {
+		t.Helper()
+		if isThere, err := a.HasLink(ctx, owner); err != nil || isThere != want {
+			t.Errorf("a link waits: %v, %v, want %v", isThere, err, want)
+		}
+	}
 	denied("no code", "")
+	newPairingCode(t, a)
+	waits(false)
 	old, code := newLink(), newLink()
+	waits(true)
 	denied("a replaced link", old)
 	var group sync.WaitGroup
 	var mutex sync.Mutex
@@ -271,8 +280,10 @@ func TestLinks(t *testing.T) {
 	if accepted != 1 {
 		t.Errorf("the link worked %d times", accepted)
 	}
+	waits(false)
 	code = newLink()
 	a.wait(LinkLifetime)
+	waits(false)
 	denied("a link after ten minutes", code)
 	code = newLink()
 	if err := a.RemoveLinks(ctx, owner); err != nil {
@@ -377,11 +388,12 @@ func TestOnlyTheOwnerManagesAccess(t *testing.T) {
 		_, revokeErr := a.RevokeToken(ctx, viewer, "new")
 		_, sessionsErr := a.Sessions(ctx, viewer)
 		_, _, linkErr := a.ReplaceLink(ctx, viewer)
+		_, hasLinkErr := a.HasLink(ctx, viewer)
 		_, removeErr := a.RemovePassword(ctx, viewer)
 		_, _, codeErr := a.ReplacePairingCode(ctx, viewer, "https://notes.example.org")
 		_, devicesErr := a.Devices(ctx, viewer)
 		_, removeDeviceErr := a.RemoveDevice(ctx, viewer, "x")
-		for position, err := range []error{codeErr, devicesErr, removeDeviceErr, createErr, listErr, revokeErr, sessionsErr, linkErr, removeErr, a.SetPassword(ctx, viewer, goodPassword),
+		for position, err := range []error{hasLinkErr, codeErr, devicesErr, removeDeviceErr, createErr, listErr, revokeErr, sessionsErr, linkErr, removeErr, a.SetPassword(ctx, viewer, goodPassword),
 			a.EndSession(ctx, viewer, "x"), a.EndSessions(ctx, viewer), a.RemoveLinks(ctx, viewer)} {
 			if err == nil || !errors.Is(err, notes.ErrForbidden) && !errors.Is(err, notes.ErrNoViewer) {
 				t.Errorf("call %d: got %v", position, err)

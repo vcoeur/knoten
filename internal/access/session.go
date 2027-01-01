@@ -136,6 +136,17 @@ func (a *Access) ReplaceLink(ctx context.Context, viewer notes.Viewer) (code str
 	return code, expires, err
 }
 
+// HasLink tells whether a login link waits that can still be used.
+func (a *Access) HasLink(ctx context.Context, viewer notes.Viewer) (isThere bool, err error) {
+	if err := viewer.RequireOwner(); err != nil {
+		return false, err
+	}
+	err = a.store.Read(ctx, func(transaction *sql.Tx) error {
+		return transaction.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM access_login_links WHERE expires_at > ?)`, a.milliseconds()).Scan(&isThere)
+	})
+	return isThere, err
+}
+
 // RemoveLinks makes every login link and pairing code useless.
 func (a *Access) RemoveLinks(ctx context.Context, viewer notes.Viewer) error {
 	if err := viewer.RequireOwner(); err != nil {
