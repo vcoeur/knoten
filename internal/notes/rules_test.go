@@ -216,7 +216,9 @@ func TestNameLimit(t *testing.T) {
 			t.Errorf("%s: the error does not name the limit: %v", name, err)
 		}
 	}
-	target := createAs(t, notebook, Owner(), Content{Title: longest, Aliases: []string{longest[1:]}, Kind: longest}, false)
+	target, err := notebook.Import(t.Context(), Owner(), Imported{ID: "00000000-0000-4000-8000-000000000001", Created: time.UnixMilli(1),
+		Updated: time.UnixMilli(1), Content: Content{Title: longest, Aliases: []string{longest[1:]}, Kind: longest}}) // Such a kind can only be an old one.
+	must(t, target, err)
 	body := fmt.Sprintf("[[%s]] [[%s|text]] [[%s]] #%s #%s #%s", longest, tooLong, growing, longest, tooLong, growing)
 	note := createNote(t, notebook, "Links", body)
 	links, err := notebook.Links(t.Context(), Owner(), note.ID)

@@ -26,7 +26,7 @@ type Problem struct {
 // be finished. Only the owner may do it.
 //
 // It checks the database file, then that every revision matches its hash and has its parents, that each note is
-// equal to its latest revision, that attachments match their hash, and that search, links, tags and the numbers for sync
+// equal to its latest revision, that the schema is there, that attachments match their hash, and that search, links, tags and the numbers for sync
 // match the notes.
 //
 // An attachment that a note refers to and that is not stored is no problem: it can still come from another device, and a text can
@@ -76,6 +76,9 @@ func (c checker) notes() error {
 	if err != nil {
 		return err
 	}
+	if !slices.Contains(ids, SchemaID) {
+		c.report(SchemaID, false, "the note with the schema is missing")
+	}
 	for _, id := range ids {
 		if err := c.note(id); err != nil {
 			c.report(id, false, "the note cannot be read: %v", err)
@@ -85,7 +88,7 @@ func (c checker) notes() error {
 }
 
 func (c checker) note(id string) error {
-	note, number, err := c.load(id)
+	note, number, err := c.loadAny(id)
 	if err != nil {
 		return err
 	}

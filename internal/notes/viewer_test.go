@@ -25,6 +25,7 @@ type example struct {
 	visibleFile               string
 	hidden, hiddenInTrash     Note
 	hiddenFile                string
+	source                    Note // Its only literature note is hidden.
 }
 
 const hiddenContent = "content of a file that only a hidden note has"
@@ -69,7 +70,7 @@ var steps = []step{
 		return n.List(ctx, v, Filter{Tag: "secret"}, Page{})
 	}},
 	{"List", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
-		return n.List(ctx, v, Filter{Kind: "person"}, Page{})
+		return n.List(ctx, v, Filter{Kind: KindEntity}, Page{})
 	}},
 	{"ListByCreation", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.ListByCreation(ctx, v, Filter{}, Page{Limit: 2})
@@ -320,6 +321,71 @@ var steps = []step{
 		return n.Links(ctx, v, e.linking.ID)
 	}},
 
+	// The rules of the schema.
+	{"Schema", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		schema, revisionID, err := n.Schema(ctx, v)
+		return []any{schema, revisionID}, err
+	}},
+	{"CheckSchema", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { // Does a note have this type?
+		schema, _, err := schemaWithout(ctx, n, v, "thing")
+		if err != nil {
+			return nil, err
+		}
+		return n.CheckSchema(ctx, v, schema)
+	}},
+	{"SaveSchema", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		schema, revisionID, err := schemaWithout(ctx, n, v, "thing")
+		if err != nil {
+			return nil, err
+		}
+		return n.SaveSchema(ctx, v, revisionID, schema)
+	}},
+	{"MisfitImports", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.MisfitImports(ctx, v, []Imported{{ID: "00000000-0000-4000-8000-000000000002", Content: linkingTo(KindLiterature, "source", "Secret source")}})
+	}},
+	{"Today", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		note, isNew, err := n.Today(ctx, v, hiddenDay)
+		return []any{note, isNew}, err
+	}},
+	{"Today", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		note, isNew, err := n.Today(ctx, v, hiddenDay)
+		return []any{note, isNew}, err
+	}},
+	{"Create", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { // Is there such a source?
+		return n.Create(ctx, v, linkingTo(KindLiterature, "source", "Secret source"), false)
+	}},
+	{"Create", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { // Or a note of another kind?
+		return n.Create(ctx, v, linkingTo(KindLiterature, "source", "Secret thing"), false)
+	}},
+	{"Create", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { // Or of another type?
+		return n.Create(ctx, v, linkingTo(KindEntity, "authors", "Secret thing"), false)
+	}},
+	{"Edit", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		note, err := n.Get(ctx, v, e.linking.ID)
+		if err != nil {
+			return nil, err
+		}
+		content := linkingTo(KindEntity, "authors", "Secret source")
+		return n.Edit(ctx, v, note.ID, note.RevisionID, Change{Kind: &content.Kind, Properties: &content.Properties})
+	}},
+	{"Edit", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { // Has the source literature notes?
+		return n.Edit(ctx, v, e.source.ID, e.source.RevisionID, Change{Kind: pointer(KindInbox)})
+	}},
+	{"Revert", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		note, err := n.Get(ctx, v, e.source.ID)
+		if err != nil {
+			return nil, err
+		}
+		return n.Revert(ctx, v, note.ID, note.RevisionID, e.source.RevisionID)
+	}},
+	{"Delete", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		note, err := n.Get(ctx, v, e.source.ID)
+		if err != nil {
+			return nil, err
+		}
+		return n.Delete(ctx, v, note.ID, note.RevisionID)
+	}},
+
 	// Last, because for the owner they can make what has the id of the hidden note or of its revision. Is this id taken?
 	{"Edit", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		note, err := n.Get(ctx, v, e.linking.ID)
@@ -334,11 +400,32 @@ var steps = []step{
 	}},
 }
 
+var hiddenDay = time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+
+// linkingTo is a note with one link in a property. An entity of the type topic needs nothing else.
+func linkingTo(kind, property, title string) Content {
+	properties, err := Properties{}.With(map[string]json.RawMessage{property: jsonText("[[" + title + "]]")}, nil)
+	if err == nil && kind == KindEntity {
+		properties, err = properties.With(map[string]json.RawMessage{propertyType: jsonText("topic")}, nil)
+	}
+	if err != nil {
+		panic(err)
+	}
+	return Content{Title: "To " + title, Kind: kind, Properties: properties}
+}
+
+func schemaWithout(ctx context.Context, n *Notebook, v Viewer, typeName string) (Schema, string, error) {
+	schema, revisionID, err := n.Schema(ctx, v)
+	delete(schema.Types, typeName)
+	return schema, revisionID, err
+}
+
 // Functions and methods that need no viewer, because they give access to no notes by themselves.
 var withoutNotes = map[string]bool{
 	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "CheckObject": true, "ParseProperties": true, "Shorten": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.String": true, "Properties.LinkTargets": true, "Properties.MarshalJSON": true,
 	"Properties.UnmarshalJSON": true, "Note.InTrash": true, "ConflictError.Error": true, "ConflictError.Unwrap": true,
-	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true,
+	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true, "BrokenRulesError.Error": true, "BrokenRulesError.Unwrap": true, "BrokenRule.String": true,
+	"FixedProperties": true, "Schema.Property": true, "Schema.Suggested": true,
 }
 
 func TestEveryExportedCallIsCovered(t *testing.T) {
@@ -407,6 +494,7 @@ func twoNotebooks(t *testing.T) (without, with *Notebook, e example) {
 	for number := range 4 {
 		createNote(t, without, fmt.Sprint("Filler ", number), strings.Repeat("alpha ", number)+strings.Repeat("gamma ", number*number*3))
 	}
+	e.source = createAs(t, without, Owner(), Content{Title: "Open source", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
 	e.trashed = deleteNote(t, without, createNote(t, without, "Trashed", "alpha").ID)
 
 	copied := filepath.Join(folder, "with.db")
@@ -417,9 +505,14 @@ func twoNotebooks(t *testing.T) (without, with *Notebook, e example) {
 	with.now = clock
 	e.hiddenFile = addFile(with, "secret.pdf", hiddenContent)
 	addFile(with, "unused.txt", "content that no note refers to")
-	e.hidden = createAs(t, with, Owner(), Content{Title: "Secret plan", Kind: "person", Aliases: []string{"Shared alias"}, Properties: properties,
+	ofPerson, err := properties.With(map[string]json.RawMessage{propertyType: jsonText("person")}, nil)
+	e.hidden = createAs(t, with, Owner(), Content{Title: "Secret plan", Kind: KindEntity, Aliases: []string{"Shared alias"}, Properties: must(t, ofPerson, err),
 		Body: "alpha beta secret #secret #common [[Open plan]] [[Nowhere]] attachment:" + e.hiddenFile}, true)
 	createAs(t, with, Owner(), Content{Title: "Hidden twin"}, true)
+	createAs(t, with, Owner(), Content{Title: "Secret source", Kind: KindSource, Properties: e.source.Properties}, true)
+	createAs(t, with, Owner(), Content{Title: "Secret thing", Kind: KindEntity, Properties: propertiesOf(t, `{"type":"thing"}`)}, true)
+	createAs(t, with, Owner(), Content{Title: hiddenDay.Format(time.DateOnly), Body: "secret"}, true)
+	createAs(t, with, Owner(), linkingTo(KindLiterature, "source", "Open source"), true)
 	createAs(t, with, Owner(), Content{Title: "Trashed"}, true)
 	createConflictNote(t, with, e.visible.ID, Content{Title: "Open plan (conflict, 2026-12-26, laptop)", Body: "alpha #common"}, true)
 	for number := range 12 { // Enough to change what is a rare word and a long note.
@@ -481,7 +574,7 @@ func TestOwnersSeeHiddenNotes(t *testing.T) {
 		}
 	}
 	// TestAgentTakesTheTitleOfAHiddenNote covers EqualTitles: the owner cannot make two notes with one title here.
-	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture",
+	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture", "Schema",
 		"SyncState", "TakeChanges", "Wanted", "SetProblem", "SetSendProblem", "Receive", "Confirm", "CompareAll", "WantedFiles"}
 	for _, asked := range steps {
 		if !differs[asked.method] && !slices.Contains(same, asked.method) {
@@ -510,7 +603,7 @@ func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
 	needs := map[string]role{"Consult": owner, "Consulted": owner, "Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
-		"OpenConflicts": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
+		"OpenConflicts": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "MisfitImports": owner, "SaveSchema": owner, "Today": agentAppending, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
 		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner,
 		"SharedFile": owner, "MissingFiles": owner, "WantedFiles": owner, "FilesToSend": owner, "ReceiveFile": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {

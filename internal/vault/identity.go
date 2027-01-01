@@ -27,7 +27,7 @@ func (i *importer) identify() error {
 		return cmp.Or(cmp.Compare(strings.Count(a.path, "/"), strings.Count(b.path, "/")), strings.Compare(a.path, b.path))
 	})
 	for _, file := range i.files {
-		file.note.Content.Kind = cmp.Or(file.note.Content.Kind, notes.KindNote)
+		file.note.Content.Kind = cmp.Or(file.note.Content.Kind, notes.KindInbox)
 		i.chooseDates(file)
 		i.chooseID(file)
 		i.ids[file.note.ID] = true
@@ -39,12 +39,38 @@ func (i *importer) identify() error {
 		if err := i.cleanAliases(file); err != nil {
 			return fmt.Errorf("%s: %w", file.path, err)
 		}
-		i.report.Kinds[file.note.Content.Kind]++
 		if !file.note.inTrash {
 			for _, alias := range file.note.Content.Aliases {
 				i.aliases[foldTitle(alias)] = file
 			}
 		}
+	}
+	return nil
+}
+
+// fit puts the notes that break a rule of the schema in the inbox, where the owner can sort them. Nothing else in them changes.
+func (i *importer) fit() error {
+	planned := []notes.Imported{}
+	for _, file := range i.files {
+		note := file.note.Imported
+		note.ID = file.storedID()
+		planned = append(planned, note)
+	}
+	misfits, err := i.notebook.MisfitImports(i.ctx, notes.Owner(), planned)
+	if err != nil {
+		return err
+	}
+	for _, file := range i.files {
+		kind := &file.note.Content.Kind
+		if problems := misfits[file.storedID()]; problems != nil {
+			reasons := []string{}
+			for _, problem := range problems[:min(len(problems), 5)] { // Enough to know what to correct first.
+				reasons = append(reasons, problem.String())
+			}
+			i.change(file, FindingInbox, fmt.Sprintf("its kind %q became %q: %s", notes.Shorten(*kind), notes.KindInbox, strings.Join(reasons, "; ")))
+			*kind = notes.KindInbox
+		}
+		i.report.Kinds[*kind]++
 	}
 	return nil
 }

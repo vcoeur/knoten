@@ -64,22 +64,31 @@ describe.each([
     const file = await recorded("Attachment", api.upload(new File(["Green\n"], "leaf.txt", { type: "text/plain" })));
     await recorded("Attachment", api.attachment(file.hash));
     expect(await api.attachment("0".repeat(64))).toBe(null);
-    const leaf = await recorded("SavedNote", api.create({ title: "Leaf", kind: "topic", body: file.link }));
+    const leaf = await recorded(
+      "SavedNote",
+      api.create({ title: "Leaf", kind: "entity", properties: [["type", '"topic"']], body: file.link }),
+    );
     const { id, revision } = await api.create({
       title: "Tree",
-      kind: "topic",
+      kind: "entity",
       body: "See [[Leaf|leaves]] and [[Root#top]]. #wood",
       aliases: ["Trees"],
-      properties: [["height", "1.50"]],
+      properties: [
+        ["height", "1.50"],
+        ["type", '"topic"'],
+      ],
     });
     await recorded("SavedNote", api.capture("Look at the oak", newNoteId()));
 
     const tree = await recorded("NoteDocument", api.read(id));
-    expect(tree.content.properties).toEqual([["height", "1.50"]]);
-    await recorded("Page<NoteSummary>", api.list({ kind: "topic", limit: 1 }));
+    expect(tree.content.properties).toEqual([
+      ["height", "1.50"],
+      ["type", '"topic"'],
+    ]);
+    await recorded("Page<NoteSummary>", api.list({ kind: "entity", limit: 1 }));
     await api.change(leaf.id, leaf.revision, { body: `${file.link}\n` }); // The last changed is not the last added.
     const titles = ({ data }: { data: { title: string }[] }) => data.map(({ title }) => title);
-    const created = await recorded("Page<NoteSummary>", api.list({ order: "created", kind: "topic", limit: 10 }));
+    const created = await recorded("Page<NoteSummary>", api.list({ order: "created", kind: "entity", limit: 10 }));
     expect(titles(created)).toEqual(["Tree", "Leaf"]);
     expect((await recorded("Page<NoteSummary>", api.consulted(0, 10))).total).toBe(0);
     expect(await recorded("Consulted", api.consult(id))).toEqual({ consulted: true });
@@ -95,8 +104,12 @@ describe.each([
     expect((await recorded("ResolvedTitle", api.resolve("trees")))?.id).toBe(id);
     expect(await recorded("ResolvedTitle", api.resolve("no such [[title"))).toBe(null);
 
-    const changed = await recorded("SavedNote", api.change(id, revision, { kind: "note" }));
-    await expect(api.change(id, revision, { kind: "topic" })).rejects.toMatchObject({ kind: "conflict" });
+    const changed = await recorded("SavedNote", api.change(id, revision, { kind: "inbox" }));
+    await expect(api.change(id, revision, { kind: "entity" })).rejects.toMatchObject({ kind: "conflict" });
+    answers.push(["ErrorDocument", lastAnswer]);
+    await expect(api.create({ title: "Page", kind: "note" })).rejects.toMatchObject({
+      document: { problems: [{ property: "type", reason: "missing", value: "" }] },
+    });
     answers.push(["ErrorDocument", lastAnswer]);
     await expect(api.create({ title: "tree" })).rejects.toMatchObject({ document: { taken_by: id } });
     answers.push(["ErrorDocument", lastAnswer]);
@@ -177,14 +190,14 @@ describe.each([
     const [mine, theirs] = [await api.read(id), await api.read(id)].map(
       (loaded, position) => new NoteEditing(id, loaded, api, noStore, `tab${position}`),
     );
-    theirs.edit({ body: "theirs", kind: "topic" });
+    theirs.edit({ body: "theirs", kind: "note", properties: [["type", '"idea"']] });
     expect(await theirs.save()).toBe(true);
     mine.edit({ body: "mine" });
     expect(await mine.save()).toBe(false);
     expect(mine.view.decision).toMatchObject({ kind: "conflict", theirs: { content: { body: "theirs" } } });
     expect((await api.read(id)).content.body).toBe("theirs");
     expect(await mine.keepMine()).toBe(true);
-    expect((await api.read(id)).content).toMatchObject({ body: "mine", kind: "topic" });
+    expect((await api.read(id)).content).toMatchObject({ body: "mine", kind: "note" });
   });
 
   it("knows a note that is gone", async () => {

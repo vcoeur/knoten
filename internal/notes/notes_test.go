@@ -28,7 +28,7 @@ func TestBodyIsKeptByteForByte(t *testing.T) {
 		"decomposed e\u0301 and composed é", "\u2028\ufffd\U0010ffff", strings.Repeat("long ", 100_000), "<b>'\"%_\\", "---\nkey: value\n---\n",
 	} {
 		note := createNote(t, notebook, fmt.Sprint("Note ", number), body)
-		note = edit(t, notebook, note.ID, Change{Kind: pointer("topic")})
+		note = edit(t, notebook, note.ID, Change{Kind: pointer(KindEntity), Properties: &aTopic})
 		read, err := notebook.Get(t.Context(), Owner(), note.ID)
 		if must(t, read, err).Body != body {
 			t.Errorf("%.40q was changed to %.40q", body, read.Body)
@@ -50,7 +50,7 @@ func TestLifeOfANote(t *testing.T) {
 	properties, err := ParseProperties([]byte(`{"year": 2026}`))
 	must(t, properties, err)
 	first := createAs(t, notebook, Owner(), Content{Title: " First ", Body: "text", Properties: properties, Aliases: []string{"1st", "FIRST", "1ST"}}, false)
-	want := Note{Summary: Summary{ID: first.ID, Title: "First", Kind: KindNote, Created: clock, Updated: clock},
+	want := Note{Summary: Summary{ID: first.ID, Title: "First", Kind: KindInbox, Created: clock, Updated: clock},
 		RevisionID: first.RevisionID, Body: "text", Aliases: []string{"1st"}, Properties: properties}
 	if !reflect.DeepEqual(first, want) {
 		t.Errorf("got %+v, want %+v", first, want)
@@ -241,7 +241,7 @@ func TestSearch(t *testing.T) {
 	notebook := newNotebook(t)
 	now := time.Now()
 	notebook.now = func() time.Time { now = now.Add(time.Second); return now }
-	createAs(t, notebook, Owner(), Content{Title: "Lettres", Kind: "source", Body: strings.Repeat("coeur ", 50)}, false)
+	createAs(t, notebook, Owner(), Content{Title: "Lettres", Kind: KindEntity, Properties: aTopic, Body: strings.Repeat("coeur ", 50)}, false)
 	createAs(t, notebook, Owner(), Content{Title: "Le Cœur", Body: "Une étude. #Art\n\nUn garçon."}, false)
 	createAs(t, notebook, Owner(), Content{Title: "Autre", Aliases: []string{"cœur battant"}, Body: "étude du garçon #art"}, false)
 	for query, want := range map[string][]string{
@@ -261,7 +261,7 @@ func TestSearch(t *testing.T) {
 			t.Errorf("%q: got %q, want %q", query, got, want)
 		}
 	}
-	for filter, want := range map[Filter]int{{Kind: "source"}: 1, {Tag: "#ART"}: 2, {Tag: "art", Kind: "note"}: 2, {Tag: "ar"}: 0} {
+	for filter, want := range map[Filter]int{{Kind: KindEntity}: 1, {Tag: "#ART"}: 2, {Tag: "art", Kind: KindInbox}: 2, {Tag: "ar"}: 0} {
 		found, err := notebook.Search(t.Context(), Owner(), "coeur", filter, Page{})
 		listed, listErr := notebook.List(t.Context(), Owner(), filter, Page{})
 		if must(t, found, errors.Join(err, listErr)).Total != want || listed.Total != want {
@@ -765,7 +765,7 @@ func TestLinksOfANoteWithMany(t *testing.T) {
 
 func TestFindingNotesByName(t *testing.T) {
 	notebook := newNotebook(t)
-	insight := createAs(t, notebook, Owner(), Content{Title: "Core insight", Kind: "topic"}, false)
+	insight := createAs(t, notebook, Owner(), Content{Title: "Core insight", Kind: KindEntity, Properties: aTopic}, false)
 	createNote(t, notebook, "Été à Nîmes", "")
 	createNote(t, notebook, "Unrelated", "")
 	for wanted, want := range map[string][]string{
@@ -781,7 +781,7 @@ func TestFindingNotesByName(t *testing.T) {
 	if found, err := notebook.CloseTitles(t.Context(), Owner(), "numbered 3"); len(must(t, found, err)) != 5 || found[0].Title != "Numbered 3" {
 		t.Errorf("got %q", titles(found))
 	}
-	if kinds, err := notebook.Kinds(t.Context(), Owner(), WholeList); !slices.Equal(must(t, kinds, err).Items, []KindCount{{"note", 9}, {"topic", 1}}) {
+	if kinds, err := notebook.Kinds(t.Context(), Owner(), WholeList); !slices.Equal(must(t, kinds, err).Items, []KindCount{{KindEntity, 1}, {KindInbox, 9}}) {
 		t.Errorf("got %+v", kinds)
 	}
 

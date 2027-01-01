@@ -64,7 +64,7 @@ func TestAccessOfAgents(t *testing.T) {
 func TestCommandsHideNotesFromAgents(t *testing.T) {
 	h := newVault(t)
 	h.create("Tree", "--body", "[[Secret one]]")
-	secret := h.create("Secret one", "--hidden", "--kind", "person", "--body", "wood #concealed [[Tree]] [[Nowhere]]")
+	secret := h.create("Secret one", "--hidden", "--kind", "entity", "--set-property", "type=person", "--body", "wood #concealed [[Tree]] [[Nowhere]]")
 	buried := h.create("Secret two", "--hidden")
 	h.succeed("delete", buried)
 	h.create("Twin", "--hidden")
@@ -77,7 +77,7 @@ func TestCommandsHideNotesFromAgents(t *testing.T) {
 	}
 	for _, arguments := range [][]string{{"list"}, {"search", "wood"}, {"backlinks", "Tree"}, {"graph", "Tree"}, {"unresolved"}, {"tags"}, {"kinds"}, {"duplicates"}, {"trash"}, {"status"}} {
 		got := agent.run(append(arguments, "--json")...)
-		for _, trace := range []string{secret, buried, "concealed", "Nowhere", "Secret two", `"person"`} {
+		for _, trace := range []string{secret, buried, "concealed", "Nowhere", "Secret two", `"entity"`} {
 			if strings.Contains(got.output, trace) {
 				t.Errorf("%s shows %q: %s", got.command, trace, got.output)
 			}

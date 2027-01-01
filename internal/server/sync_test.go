@@ -324,6 +324,7 @@ func (r *running) conflict(d *syncDevice, id, ofServer, ofDevice string) (kept n
 	return found.Items[0].Conflict
 }
 
+// revisionsOf has the schema too, which is a note for sync.
 func revisionsOf(t *testing.T, notebook *notes.Notebook) map[string]string {
 	t.Helper()
 	list, err := notebook.Changes(t.Context(), notes.Owner(), notes.Position{}, notes.Position{}, notes.MaxPageSize)
@@ -504,7 +505,7 @@ func TestEachNoteHasItsOwnResult(t *testing.T) {
 			t.Errorf("%q: got %s", kind, inJSON(result))
 		}
 	}
-	if saved := len(revisionsOf(t, r.Notes)); saved != 2 {
+	if saved := len(revisionsOf(t, r.Notes)); saved != 3 {
 		t.Errorf("%d notes are saved", saved)
 	}
 }
@@ -565,7 +566,7 @@ func TestAServerRestoredFromABackup(t *testing.T) {
 	tablet.sync()
 	laptop.sync()
 	restored.requireSame(laptop, tablet)
-	if got, err := restored.Notes.Get(t.Context(), notes.Owner(), note.ID); check(t, got, err).Body != "2" || len(revisionsOf(t, restored.Notes)) != 4 {
+	if got, err := restored.Notes.Get(t.Context(), notes.Owner(), note.ID); check(t, got, err).Body != "2" || len(revisionsOf(t, restored.Notes)) != 5 {
 		t.Errorf("the restored server has %+v", got)
 	}
 }
@@ -615,7 +616,7 @@ func TestADeviceRemovedInTheMiddle(t *testing.T) {
 	if check(t, result, err).Error == nil || *result.Error != "missing_parent" {
 		t.Errorf("got %+v", result)
 	}
-	if saved := revisionsOf(t, r.Notes); len(saved) != 0 {
+	if saved := revisionsOf(t, r.Notes); len(saved) != 1 {
 		t.Errorf("the server has %v", saved)
 	}
 }
@@ -645,7 +646,7 @@ func TestWhatEndsWhileABodyArrives(t *testing.T) {
 			t.Errorf("%s: status %d: %s", name, got.status, got.body)
 		}
 	}
-	if tokens, err := r.Access.Tokens(t.Context(), notes.Owner()); len(check(t, tokens, err)) != 1 || len(revisionsOf(t, r.Notes)) != 0 {
+	if tokens, err := r.Access.Tokens(t.Context(), notes.Owner()); len(check(t, tokens, err)) != 1 || len(revisionsOf(t, r.Notes)) != 1 {
 		t.Errorf("the server has the tokens %+v", tokens)
 	}
 }
@@ -665,7 +666,7 @@ func TestOnlyDevicesSync(t *testing.T) {
 			}
 		}
 	}
-	if len(revisionsOf(t, r.Notes)) != 0 {
+	if len(revisionsOf(t, r.Notes)) != 1 {
 		t.Error("a note was saved")
 	}
 	r.requireNoAttachments()
@@ -813,7 +814,7 @@ func TestTheLargestNotesPass(t *testing.T) {
 		parsed, err := notes.ParseProperties([]byte(properties))
 		check(t, parsed, err)
 		title := fmt.Sprint(long, number)
-		saved, err := laptop.Create(t.Context(), agent, notes.Content{Title: title, Kind: strings.Repeat("k", notes.MaxNameSize), Body: strings.Repeat("\x01", notes.MaxBodySize>>(8*number)), Properties: parsed}, false)
+		saved, err := laptop.Create(t.Context(), agent, notes.Content{Title: title, Body: strings.Repeat("\x01", notes.MaxBodySize>>(8*number)), Properties: parsed}, false)
 		check(t, saved, err)
 		r.ask("POST", "/api/v2/notes", `{"title":"Small","properties":`+properties+`}`, helper).require(http.StatusOK)
 		found, err := r.Notes.Resolve(t.Context(), notes.Owner(), "Small")

@@ -136,8 +136,18 @@ func (v Viewer) RequireOwner() error { return v.require(owner) }
 
 func (v Viewer) isOwner() bool { return v.role == owner }
 
-// sees returns the SQL condition that a row of notes or revisions, under this alias, may be shown to the viewer.
+// sees returns the SQL condition that a row of notes, under this alias, may be shown to the viewer. The note with the schema is shown to
+// nobody, not even to the owner: only the calls for the schema, sync, Check and Repair use it.
 func (v Viewer) sees(alias string) string {
+	isNoSchema := alias + `.number IS NOT (SELECT number FROM notes WHERE id = '` + SchemaID + `')` // The number is in every index.
+	if v.isOwner() {
+		return isNoSchema
+	}
+	return alias + ".hidden = 0 AND " + isNoSchema
+}
+
+// seesRevision is sees for a row of revisions. It says nothing about the note of the revision.
+func (v Viewer) seesRevision(alias string) string {
 	if v.isOwner() {
 		return "true"
 	}

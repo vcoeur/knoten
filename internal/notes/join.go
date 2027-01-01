@@ -156,7 +156,7 @@ func (n *Notebook) planMerge(ctx context.Context, viewer Viewer, noteID, head, d
 		if err := s.readReceived(&plan.received); err != nil || plan.received.canReplace() {
 			return err
 		}
-		if mine, _, err = s.load(noteID); err != nil {
+		if mine, _, err = s.loadAny(noteID); err != nil {
 			return err
 		}
 		newest, err := s.newestShared(plan.received)
@@ -164,7 +164,7 @@ func (n *Notebook) planMerge(ctx context.Context, viewer Viewer, noteID, head, d
 			return err
 		}
 		for _, id := range newest {
-			start, err := s.loadRevision(id)
+			start, err := s.loadAnyRevision(id)
 			if err != nil {
 				return err
 			}
@@ -233,7 +233,7 @@ func (s *session) finishMerge(plan mergePlan) error {
 
 func (s *session) saveMerge(current currentRevision, plan mergePlan) error {
 	noteID := plan.received.noteID
-	number, err := s.locate(noteID)
+	_, number, err := s.loadAny(noteID)
 	if err != nil {
 		return err
 	}

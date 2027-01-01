@@ -85,7 +85,7 @@ func TestTwoDatabasesSync(t *testing.T) {
 	laptop.requireFailure("already_connected", "connect", s.pairingCode(), "--yes")
 	status := laptop.json("sync", "status")
 	status.require("has_synced", "false")
-	status.require("notes_to_send", "1")
+	status.require("notes_to_send", "2") // With the schema, which the server turns out to have.
 	status.require("connection.address", s.start.text("url"))
 	done := laptop.json("sync")
 	done.require("notes_sent", "1")
@@ -269,7 +269,7 @@ func TestConnectWithAnotherVersion(t *testing.T) {
 		"After the update, start `knoten serve` or `knoten open` again if it runs"; message != want {
 		t.Errorf("got %s", message)
 	}
-	laptop.json("sync", "status").require("notes_to_send", "1")
+	laptop.json("sync", "status").require("notes_to_send", "2") // With the schema.
 	laptop.json("disconnect").require("connection.address", older.URL)
 
 	s := newVault(t).serve()

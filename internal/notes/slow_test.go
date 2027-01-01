@@ -363,20 +363,20 @@ func TestPagesOfLists(t *testing.T) {
 	createNote(t, notebook, "c", "[[Hub]] [[y]] [[Y]] [[x]] #two")
 	createNote(t, notebook, "B", "[[y]] [[hub]] [[z]] [[y#part]] #one #two")
 	createNote(t, notebook, "a", "[[Z]] [[Hub]] [[a]] #three")
-	createAs(t, notebook, Owner(), Content{Title: "a hidden one", Body: "[[y]] [[x]] [[Hub]] #one", Kind: "secret"}, true)
+	createAs(t, notebook, Owner(), Content{Title: "a hidden one", Body: "[[y]] [[x]] [[Hub]] #one", Kind: KindEntity, Properties: aTopic}, true)
 	deleteNote(t, notebook, createNote(t, notebook, "deleted", "[[y]] [[Hub]] #four").ID)
 	for viewer, want := range map[Viewer]map[string][]string{
 		Owner(): {
 			"unresolved": {"x in a hidden one", "x in c", "y in a hidden one", "y in B", "Y in c", "Z in a", "z in B"},
 			"backlinks":  {"a", "a hidden one", "B", "c"},
 			"tags":       {"one 2", "three 1", "two 2"},
-			"kinds":      {"note 4", "secret 1"},
+			"kinds":      {"entity 1", "inbox 4"},
 		},
 		Agent("robot", ReadAccess): {
 			"unresolved": {"x in c", "y in B", "Y in c", "Z in a", "z in B"},
 			"backlinks":  {"a", "B", "c"},
 			"tags":       {"one 1", "three 1", "two 2"},
-			"kinds":      {"note 4"},
+			"kinds":      {"inbox 4"},
 		},
 	} {
 		read := map[string]func(Page) ([]string, int, error){
@@ -438,7 +438,7 @@ func TestFilesOfEarlierRevisionsDoNotSlowASave(t *testing.T) {
 	note := createAs(t, notebook, agent, Content{Title: "Files", Body: body.String()}, false)
 	executeSQL(t, notebook, `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?)
 		INSERT INTO revisions (id, note_id, parent_withheld, created_at, note_created_at, author, unsent, hash, hidden, deleted, title, kind, aliases, properties, body)
-		SELECT 'extra' || x, note_id, 0, 1, 1, author, 0, hash, 0, 0, title, kind, '[]', '{}', '' FROM revisions, c`, revisions)
+		SELECT 'extra' || x, note_id, 0, 1, 1, author, 0, hash, 0, 0, title, kind, '[]', '{}', '' FROM revisions, c WHERE note_id <> '`+SchemaID+`'`, revisions)
 	executeSQL(t, notebook, `INSERT INTO revision_attachments SELECT r.sequence, a.hash FROM revisions r, attachments a WHERE r.id LIKE 'extra%'`)
 	quickest := time.Hour
 	err := notebook.write(t.Context(), agent, agentAppending, func(s *session) error {

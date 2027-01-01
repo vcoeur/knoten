@@ -131,10 +131,14 @@ func TestListByCreation(t *testing.T) {
 	notebook.now = func() time.Time { return clock }
 	create := func(title, kind string, hidden bool) Note {
 		clock = clock.Add(time.Second)
-		return createAs(t, notebook, Owner(), Content{Title: title, Kind: kind, Body: "#wood"}, hidden)
+		content := Content{Title: title, Kind: kind, Body: "#wood"}
+		if kind == KindEntity {
+			content.Properties = aTopic
+		}
+		return createAs(t, notebook, Owner(), content, hidden)
 	}
 	first := create("First", "", false)
-	create("Second", "topic", false)
+	create("Second", KindEntity, false)
 	create("Hidden", "", true)
 	deleteNote(t, notebook, create("Deleted", "", false).ID)
 	last := create("Last", "", false)
@@ -157,7 +161,7 @@ func TestListByCreation(t *testing.T) {
 	require(Agent("robot", ReadAccess), Filter{}, Page{}, 6, "Equal 2", "Equal 1", "Equal 0", "Last", "Second", "First")
 	require(Owner(), Filter{}, Page{Offset: 3, Limit: 2}, 7, "Last", "Hidden")
 	require(Owner(), Filter{Tag: "wood"}, Page{}, 4, "Last", "Hidden", "Second", "First")
-	require(Owner(), Filter{Kind: "topic"}, Page{}, 1, "Second")
+	require(Owner(), Filter{Kind: KindEntity}, Page{}, 1, "Second")
 }
 
 // SQLite would need memory for all long titles if it had to sort them.

@@ -234,6 +234,7 @@ var findingTitles = []struct{ kind, title string }{
 	{markdown.FindingRefused, "Cannot be stored, so not imported"},
 	{markdown.FindingNoFile, "Not a file, so not imported"},
 	{markdown.FindingDifferent, "There already with another content, so not imported"},
+	{markdown.FindingInbox, "Do not fit the schema, so they are in the inbox"},
 	{markdown.FindingLinkTaken, "Links of your notes that lead to an imported note now"},
 	{markdown.FindingAttachmentMissing, "Attachments that are not there"},
 	{markdown.FindingProperties, "Properties that could not all be kept"},

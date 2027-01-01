@@ -82,9 +82,9 @@ var ErrorKinds = []ErrorKind{
 	{"waiting_full", 0, http.StatusConflict, "too many revisions of other notes wait on the server for the rest of their notes: finish those, or try again later", []error{notes.ErrWaitingFull}},
 	{"bad_changes", 2, http.StatusBadGateway, "a device got an answer that cannot come from a knoten server that works", []error{notes.ErrBadChanges}},
 	{KindDiskFull, 2, http.StatusInsufficientStorage, "the disk of the server has too little free space", nil},
-	{KindInvalid, 1, http.StatusBadRequest, "a title, a kind, a text, properties or a file name cannot be used",
+	{KindInvalid, 1, http.StatusBadRequest, "a title, a kind, a text, properties or a file name cannot be used, or the note does not fit the schema: see problems",
 		[]error{notes.ErrBadTitle, notes.ErrBadKind, notes.ErrBadText, notes.ErrBadProperties, notes.ErrBadAttachment, notes.ErrBadID,
-			notes.ErrIncomplete, notes.ErrNothingToCapture, access.ErrBadPassword, access.ErrBadToken, access.ErrBadDeviceName, access.ErrBadPairingCode, access.ErrBadAddress}},
+			notes.ErrIncomplete, notes.ErrNothingToCapture, notes.ErrBreaksRules, notes.ErrNoTodayType, access.ErrBadPassword, access.ErrBadToken, access.ErrBadDeviceName, access.ErrBadPairingCode, access.ErrBadAddress}},
 	{KindForbidden, 1, http.StatusForbidden, "this agent may not do that", []error{notes.ErrForbidden, notes.ErrNoViewer}},
 	{KindConfirmation, 1, http.StatusBadRequest, "the command must be confirmed, for example with --yes", nil},
 	{"restore_interrupted", 2, http.StatusServiceUnavailable, "a restore was stopped halfway: the message says how to go on", []error{store.ErrRestoreInterrupted}},
@@ -145,6 +145,10 @@ func ErrorDocument(err error, kind ErrorKind, message string) map[string]any {
 	if errors.As(err, &taken) {
 		document["taken_by"] = taken.HolderID
 	}
+	var broken *notes.BrokenRulesError
+	if errors.As(err, &broken) {
+		document["problems"] = BrokenRules(broken.Problems)
+	}
 	var known Failure
 	if errors.As(err, &known) {
 		for name, value := range known.FailureDetails() {
@@ -153,4 +157,20 @@ func ErrorDocument(err error, kind ErrorKind, message string) map[string]any {
 	}
 	document["error"], document["message"] = kind.Name, message
 	return document
+}
+
+// BrokenRule is one thing in a note, or in a schema, that the rules do not allow.
+type BrokenRule struct {
+	Property string `json:"property"`
+	Reason   string `json:"reason"`
+	Value    string `json:"value"` // As written. Empty if something is missing.
+}
+
+// BrokenRules describes what is wrong with a note.
+func BrokenRules(problems []notes.BrokenRule) []BrokenRule {
+	described := []BrokenRule{}
+	for _, problem := range problems {
+		described = append(described, BrokenRule{problem.Property, problem.Reason, problem.Value})
+	}
+	return described
 }

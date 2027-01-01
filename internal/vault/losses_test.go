@@ -391,7 +391,7 @@ func TestValuesOfAnotherSortAreKept(t *testing.T) {
 	notebook, folder := newNotebook(t), t.TempDir()
 	writeFiles(t, folder, map[string]string{"Odd.md": "---\nid: [1]\nkind: Two words\ntitle: [a]\ncreated: {b: 1}\n---\n"})
 	report := importTwice(t, notebook, folder, ImportOptions{})
-	if note := noteTitled(t, notebook, "Odd"); note.Kind != "note" || note.Properties != properties(t, `{"id":[1],"kind":"Two words","title":["a"],"created":{"b":1}}`) || !hasFinding(report.Changes, "Odd.md", FindingDate) {
+	if note := noteTitled(t, notebook, "Odd"); note.Kind != notes.KindInbox || note.Properties != properties(t, `{"id":[1],"kind":"Two words","title":["a"],"created":{"b":1}}`) || !hasFinding(report.Changes, "Odd.md", FindingDate) {
 		t.Errorf("%s, %+v", note.Properties, report.Changes)
 	}
 }

@@ -43,7 +43,7 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 |---|---|---|
 | 400 | `usage` | The request is wrong: an address, a parameter, a header or a missing field |
 | 400 | `bad_revision` | A revision from a device breaks a rule or does not fit its hash. Sending it again does not help |
-| 400 | `invalid` | A title, a kind, a text, properties, a file name, an id, a token or the name of a device cannot be used |
+| 400 | `invalid` | A title, a text, properties, a file name, an id, a token or the name of a device cannot be used, or a note breaks a rule of [the schema](internals.md#the-schema): `problems` then has up to 100 of them, each with its `property`, a `reason` and the `value` |
 | 401 | `unauthorized` | A login or a token is needed, or the one given is not accepted |
 | 403 | `forbidden` | The token does not allow that, or the request comes from another web site |
 | 404 | `not_found` | There is no such note, revision, attachment, session, token, device or call |
@@ -219,7 +219,7 @@ Needs: **read**
 The notes. `order` is `updated`, the latest change first, or `created`, the note that was made last first. It is `updated` if left out. `kind` and `tag` choose some of them. `limit` (50, at most 200) and `offset` choose the page. With `title` alone, it finds the one note with this title or alias. If there is none, the error has `close_titles`, and `in_trash` if there is one in the trash.
 
 ```http
-GET /api/v2/notes?kind=topic&limit=1
+GET /api/v2/notes?kind=entity&tag=wood&limit=1
 ```
 
 ```json
@@ -228,7 +228,7 @@ GET /api/v2/notes?kind=topic&limit=1
     {
       "id": "01a2b0dd-88cd-720a-887e-0e38af9330d6",
       "title": "Tree",
-      "kind": "topic",
+      "kind": "entity",
       "hidden": false,
       "created": "2026-12-26T05:40:38.221Z",
       "updated": "2026-12-26T05:40:38.227Z",
@@ -245,6 +245,8 @@ Needs: **append**
 
 Makes a note. Only `title` is needed. The others are `kind`, `body`, `aliases`, `properties` and, for the owner, `hidden`. The answer leaves the body out.
 
+A note without a `kind` goes to the inbox, which has no rules. A note of another kind must follow [the schema](internals.md#the-schema), or the error is `invalid` with `problems`.
+
 ```http
 POST /api/v2/notes
 Content-Type: application/json
@@ -256,7 +258,7 @@ Content-Type: application/json
 {
   "id": "01a2b0dd-85f2-7f7b-8ff1-72268425f15e",
   "title": "Bark",
-  "kind": "note",
+  "kind": "inbox",
   "hidden": false,
   "created": "2026-12-26T05:40:37.490Z",
   "updated": "2026-12-26T05:40:37.490Z",
@@ -281,7 +283,7 @@ GET /api/v2/resolve?title=trees
   "note": {
     "id": "01a2b0dd-88cd-720a-887e-0e38af9330d6",
     "title": "Tree",
-    "kind": "topic",
+    "kind": "entity",
     "hidden": false,
     "created": "2026-12-26T05:40:38.221Z",
     "updated": "2026-12-26T05:40:38.227Z",
@@ -304,7 +306,7 @@ GET /api/v2/notes/$NOTE
 {
   "id": "01a2b0dd-8b52-7b98-9fa2-5ddfee8c82b4",
   "title": "Tree",
-  "kind": "topic",
+  "kind": "entity",
   "hidden": false,
   "created": "2026-12-26T05:40:38.866Z",
   "updated": "2026-12-26T05:40:38.873Z",
@@ -314,7 +316,9 @@ GET /api/v2/notes/$NOTE
   "aliases": [
     "Trees"
   ],
-  "properties": {}
+  "properties": {
+    "type": "topic"
+  }
 }
 ```
 
@@ -344,7 +348,7 @@ Content-Type: application/json
 {
   "id": "01a2b0dd-8be5-7ca7-a95e-e31c779c61c6",
   "title": "Oak",
-  "kind": "topic",
+  "kind": "entity",
   "hidden": false,
   "created": "2026-12-26T05:40:39.013Z",
   "updated": "2026-12-26T05:40:39.077Z",
@@ -371,7 +375,7 @@ Content-Type: application/json
 {
   "id": "01a2b0dd-752b-7170-99a0-a660e6d807a5",
   "title": "Tree",
-  "kind": "topic",
+  "kind": "entity",
   "hidden": false,
   "created": "2026-12-26T05:40:33.195Z",
   "updated": "2026-12-26T05:40:33.274Z",
@@ -395,7 +399,7 @@ DELETE /api/v2/notes/$NOTE?from=$REVISION
 {
   "id": "01a2b0dd-8c7d-7360-b18c-2c56bf87bb9d",
   "title": "Tree",
-  "kind": "topic",
+  "kind": "entity",
   "hidden": false,
   "created": "2026-12-26T05:40:39.165Z",
   "updated": "2026-12-26T05:40:39.224Z",
@@ -422,7 +426,7 @@ Content-Type: application/json
 {
   "id": "01a2b0dd-8d24-7b19-9dff-444cea55c948",
   "title": "Old tree",
-  "kind": "part",
+  "kind": "entity",
   "hidden": false,
   "created": "2026-12-26T05:40:39.332Z",
   "updated": "2026-12-26T05:40:39.366Z",
@@ -449,7 +453,7 @@ Content-Type: application/json
 {
   "id": "01a2b0dd-809a-799e-9bca-f38cf84482a8",
   "title": "Tree",
-  "kind": "topic",
+  "kind": "entity",
   "hidden": false,
   "created": "2026-12-26T05:40:36.122Z",
   "updated": "2026-12-26T05:40:36.179Z",
@@ -473,7 +477,7 @@ POST /api/v2/notes/$NOTE/hide
 {
   "id": "01a2b0dd-8648-7313-83d3-3652ad771f5a",
   "title": "Tree",
-  "kind": "topic",
+  "kind": "entity",
   "hidden": true,
   "created": "2026-12-26T05:40:37.576Z",
   "updated": "2026-12-26T05:40:37.634Z",
@@ -497,7 +501,7 @@ POST /api/v2/notes/$NOTE/unhide
 {
   "id": "01a2b0dd-7d48-71ab-abc7-ffacbf45f007",
   "title": "Tree",
-  "kind": "topic",
+  "kind": "entity",
   "hidden": false,
   "created": "2026-12-26T05:40:35.272Z",
   "updated": "2026-12-26T05:40:35.285Z",
@@ -551,7 +555,7 @@ GET /api/v2/consulted
     {
       "id": "01a2b0dd-88cd-720a-887e-0e38af9330d6",
       "title": "Tree",
-      "kind": "topic",
+      "kind": "entity",
       "hidden": false,
       "created": "2026-12-26T05:40:38.221Z",
       "updated": "2026-12-26T05:40:38.227Z",
@@ -580,7 +584,7 @@ GET /api/v2/search?q=leaves
     {
       "id": "01a2b0dd-8128-759d-8002-a67b5f32e519",
       "title": "Tree",
-      "kind": "topic",
+      "kind": "entity",
       "hidden": false,
       "created": "2026-12-26T05:40:36.264Z",
       "updated": "2026-12-26T05:40:36.269Z",
@@ -638,7 +642,7 @@ GET /api/v2/notes/$NOTE/graph?depth=1&direction=out
     {
       "id": "01a2b0dd-86d7-7d59-a5da-4e4dcdcf01a0",
       "title": "Tree",
-      "kind": "topic",
+      "kind": "entity",
       "hidden": false,
       "created": "2026-12-26T05:40:37.719Z",
       "updated": "2026-12-26T05:40:37.725Z",
@@ -648,7 +652,7 @@ GET /api/v2/notes/$NOTE/graph?depth=1&direction=out
     {
       "id": "01a2b0dd-86e1-7f91-9142-70edf5f069f4",
       "title": "Leaf",
-      "kind": "part",
+      "kind": "entity",
       "hidden": false,
       "created": "2026-12-26T05:40:37.729Z",
       "updated": "2026-12-26T05:40:37.729Z",
@@ -678,7 +682,7 @@ GET /api/v2/tags
 ```
 
 ```json
-{"data": [{"tag": "inbox", "notes": 1}, {"tag": "wood", "notes": 1}], "total": 2}
+{"data": [{"tag": "wood", "notes": 1}], "total": 1}
 ```
 
 ### `GET /api/v2/kinds`
@@ -695,19 +699,15 @@ GET /api/v2/kinds
 {
   "data": [
     {
-      "kind": "fleeting",
-      "notes": 1
+      "kind": "entity",
+      "notes": 4
     },
     {
-      "kind": "part",
-      "notes": 3
-    },
-    {
-      "kind": "topic",
+      "kind": "inbox",
       "notes": 1
     }
   ],
-  "total": 3
+  "total": 2
 }
 ```
 
@@ -729,7 +729,7 @@ GET /api/v2/unresolved
       "from": {
         "id": "01a2b0dd-7e8d-7359-ad05-e3e7456db011",
         "title": "Tree",
-        "kind": "topic",
+        "kind": "entity",
         "hidden": false,
         "created": "2026-12-26T05:40:35.597Z",
         "updated": "2026-12-26T05:40:35.602Z",
@@ -759,7 +759,7 @@ GET /api/v2/duplicates
         {
           "id": "01a2b0dd-7ae9-76e9-9ac4-9d0696b4dea0",
           "title": "Twin",
-          "kind": "part",
+          "kind": "entity",
           "hidden": true,
           "created": "2026-12-26T05:40:34.665Z",
           "updated": "2026-12-26T05:40:34.665Z",
@@ -768,7 +768,7 @@ GET /api/v2/duplicates
         {
           "id": "01a2b0dd-7aef-73a7-b3f0-9da5e5021a3f",
           "title": "Twin",
-          "kind": "part",
+          "kind": "entity",
           "hidden": false,
           "created": "2026-12-26T05:40:34.671Z",
           "updated": "2026-12-26T05:40:34.671Z",
@@ -797,7 +797,7 @@ GET /api/v2/trash
     {
       "id": "01a2b0dd-8db2-7b3e-bb8b-6c3ba06f1433",
       "title": "Old",
-      "kind": "part",
+      "kind": "entity",
       "hidden": false,
       "created": "2026-12-26T05:40:39.474Z",
       "updated": "2026-12-26T05:40:39.479Z",
@@ -826,7 +826,7 @@ GET /api/v2/conflicts?note=$NOTE
       "conflict": {
         "id": "01a2b0dd-91c4-7d02-9a1e-2f5b7c3d8e60",
         "title": "Tree (conflict, 2026-12-26, tablet)",
-        "kind": "topic",
+        "kind": "entity",
         "hidden": false,
         "created": "2026-12-26T05:40:40.516Z",
         "updated": "2026-12-26T05:40:40.516Z",
@@ -835,7 +835,7 @@ GET /api/v2/conflicts?note=$NOTE
       "first": {
         "id": "01a2b0dd-7b6f-77f1-8472-ac6df55e9b42",
         "title": "Tree",
-        "kind": "topic",
+        "kind": "entity",
         "hidden": false,
         "created": "2026-12-26T05:40:34.799Z",
         "updated": "2026-12-26T05:40:40.516Z",
@@ -897,12 +897,14 @@ GET /api/v2/revisions/$EARLIER
   "title": "Tree",
   "hidden": false,
   "deleted": false,
-  "kind": "topic",
+  "kind": "entity",
   "body": "See [[Leaf]].",
   "aliases": [
     "Trees"
   ],
-  "properties": {}
+  "properties": {
+    "type": "topic"
+  }
 }
 ```
 
@@ -924,7 +926,7 @@ GET /api/v2/inbox
     {
       "id": "01a2b0dd-762b-7cc4-9026-c89663c17139",
       "title": "2026-12-26 0640 inbox look-at-the-oak",
-      "kind": "fleeting",
+      "kind": "inbox",
       "hidden": false,
       "created": "2026-12-26T05:40:33.451Z",
       "updated": "2026-12-26T05:40:33.451Z",
@@ -954,7 +956,7 @@ Content-Type: application/json
 {
   "id": "01a2b0dd-8990-705f-a009-c99be7d7950f",
   "title": "2026-12-26 0640 inbox example-org-trees",
-  "kind": "fleeting",
+  "kind": "inbox",
   "hidden": false,
   "created": "2026-12-26T05:40:38.416Z",
   "updated": "2026-12-26T05:40:38.416Z",
@@ -1503,7 +1505,7 @@ Authorization: Bearer $DEVICE_TOKEN
 
 Needs: **device**
 
-The notes that changed after a position, each once, with its current revision. Notes in the trash and hidden ones are there too. `after` and `proof` are needed, and `limit` (200, at most 200) is the size of the page. `last` is `after` for the next page, and `newest` is the next `proof`.
+The notes that changed after a position, each once, with its current revision. Notes in the trash and hidden ones are there too, and so is [the schema](internals.md#the-schema), which is a note for sync. `after` and `proof` are needed, and `limit` (200, at most 200) is the size of the page. `last` is `after` for the next page, and `newest` is the next `proof`.
 
 ```http
 GET /api/v2/sync/changes?after=0&proof=0&limit=2
@@ -1516,7 +1518,7 @@ Authorization: Bearer $DEVICE_TOKEN
     {
       "id": "01a2b5d8-f2b9-7fe2-9bbe-9d1d1f7d9ece",
       "revision": "B2RHY5YCLLHRZIKP7SYXJHKVPT",
-      "number": 2
+      "number": 1
     },
     {
       "id": "01a2b5d8-f2c4-7fb0-b97c-156a26881729",
@@ -1525,7 +1527,7 @@ Authorization: Bearer $DEVICE_TOKEN
     }
   ],
   "last": "3-af84c2ab269c92ae",
-  "newest": "8-cbac9ba630ae3238",
+  "newest": "9-cbac9ba630ae3238",
   "more": true
 }
 ```
@@ -1566,9 +1568,9 @@ Authorization: Bearer $DEVICE_TOKEN
           "note_created_ms": 1798347223737,
           "author": "owner",
           "title": "Tree",
-          "kind": "topic",
+          "kind": "entity",
           "body": "See [[Leaf|leaves]] and [[Root]]. #wood",
-          "properties": "{}",
+          "properties": "{\"type\":\"topic\"}",
           "hidden": false,
           "deleted": false,
           "aliases": [
@@ -1578,7 +1580,7 @@ Authorization: Bearer $DEVICE_TOKEN
         }
       ],
       "more": false,
-      "newest": "8-cbac9ba630ae3238",
+      "newest": "9-cbac9ba630ae3238",
       "error": null,
       "message": null
     }
@@ -1614,9 +1616,9 @@ Authorization: Bearer $DEVICE_TOKEN
       "note_created_ms": $CREATED,
       "author": "owner",
       "title": "Tree",
-      "kind": "topic",
+      "kind": "entity",
       "body": "An oak.",
-      "properties": "{}",
+      "properties": "{\"type\":\"topic\"}",
       "hidden": false,
       "deleted": false,
       "aliases": ["Trees"],
@@ -1633,7 +1635,7 @@ Authorization: Bearer $DEVICE_TOKEN
     {
       "id": "01a2b5d8-f2b9-7fe2-9bbe-9d1d1f7d9ece",
       "accepted": true,
-      "newest": "9-13fda4611f6ea01a",
+      "newest": "10-13fda4611f6ea01a",
       "error": null,
       "message": null
     }

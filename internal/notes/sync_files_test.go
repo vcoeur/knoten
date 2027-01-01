@@ -100,7 +100,7 @@ func TestManyRevisionsDoNotSlowTheListOfFiles(t *testing.T) {
 	createNote(t, notebook, "Note", "")
 	executeSQL(t, notebook, `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?)
 		INSERT INTO revisions (id, note_id, parent_withheld, created_at, note_created_at, author, unsent, hash, hidden, deleted, title, kind, aliases, properties, body)
-		SELECT 'extra' || x, note_id, 0, 1, 1, author, 0, hash, 0, 0, title, kind, '[]', '{}', '' FROM revisions, c`, revisions)
+		SELECT 'extra' || x, note_id, 0, 1, 1, author, 0, hash, 0, 0, title, kind, '[]', '{}', '' FROM revisions, c WHERE note_id <> '`+SchemaID+`'`, revisions)
 	executeSQL(t, notebook, `INSERT INTO revision_attachments SELECT sequence, printf('%064x', sequence) FROM revisions`)
 	executeSQL(t, notebook, `INSERT INTO attachments (hash, size, uploaded_at, name, media_type) SELECT hash, 0, 0, 'a', 'a/b' FROM revision_attachments`)
 	started, after := time.Now(), ""

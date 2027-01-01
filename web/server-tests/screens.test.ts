@@ -10,7 +10,8 @@ let page: Page;
 let problems: string[];
 
 const read = (title: string) => JSON.parse(knoten.run(["read", title, "--json"]));
-const create = (title: string, body: string) => knoten.run(["create", title, "--body-file", "-"], body);
+const sorted = ["--kind", "note", "--set-property", "type=idea"]; // So the inbox stays empty.
+const create = (title: string, body: string) => knoten.run(["create", title, ...sorted, "--body-file", "-"], body);
 const hostile = "<img src=x onerror=alert(1)>";
 
 beforeAll(async () => {
@@ -136,7 +137,7 @@ it("keeps a thought, and offers one that a closed tab left behind", async () => 
   await expect.poll(() => text().innerText()).toContain(`Not kept ${hostile}`);
   await page.getByRole("button", { name: "Keep" }).click();
   await page.getByText("It is in the inbox.").waitFor();
-  expect(JSON.parse(knoten.run(["list", "--kind", "fleeting", "--json"])).total).toBe(2);
+  expect(JSON.parse(knoten.run(["list", "--kind", "inbox", "--json"])).total).toBe(2);
   await page.goto("/");
   await page.getByRole("searchbox", { name: "Search the notes" }).waitFor();
   expect(await page.getByRole("link", { name: "a text for the inbox" }).count()).toBe(0);

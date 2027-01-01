@@ -123,7 +123,7 @@ func (p *program) createCommand() *cobra.Command {
 	})
 	flags := command.Flags()
 	body.addTo(flags)
-	flags.StringVar(&content.Kind, "kind", "", "the `KIND`, such as note, source, person, topic or journal")
+	flags.StringVar(&content.Kind, "kind", "", "the `KIND`: source, literature, note, entity or inbox. A new note without one goes to the inbox")
 	flags.StringArrayVar(&content.Aliases, "alias", nil, "another `TITLE` that links can use. Can be repeated")
 	properties.addTo(flags)
 	flags.BoolVar(&isHidden, "hidden", false, "hide the note from agents")

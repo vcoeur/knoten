@@ -62,7 +62,7 @@ func TestOnlyOneRoundAtATime(t *testing.T) {
 	if _, err := other.Disconnect(); !errors.Is(err, ErrRoundRunning) {
 		t.Errorf("a disconnect during a round: %v", err)
 	}
-	if status, err := other.Status(t.Context()); err != nil || status.NotesToSend != 1 || status.Connection == nil {
+	if status, err := other.Status(t.Context()); err != nil || status.NotesToSend != 2 || status.Connection == nil { // With the schema.
 		t.Errorf("the status during a round: %+v, %v", status, err)
 	}
 	if got := check(s.notes.List(t.Context(), notes.Owner(), notes.Filter{}, notes.Page{}))(t); got.Total != 0 {

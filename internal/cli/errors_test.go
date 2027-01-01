@@ -58,6 +58,10 @@ func TestEveryKindOfError(t *testing.T) {
 		fails(h, kind, arguments...)
 	}
 	fails(h, "invalid", "create", "--batch", h.path("bad.json"))
+	misfit := fails(h, "invalid", "create", "A", "--kind", "source", "--set-property", "type=web", "--set-property", "url=example.org")
+	misfit.require("problems.0.property", "url")
+	misfit.require("problems.0.reason", "not_a_url")
+	misfit.require("problems.0.value", "example.org")
 	fails(h.with(agentVariable+"=helper"), "forbidden", "purge", "Old", "--yes")
 	fails(h, "confirmation_needed", "purge", trashed)
 	makeSyncErrors(h, func(kind string, arguments ...string) document { t.Helper(); return fails(h, kind, arguments...) })

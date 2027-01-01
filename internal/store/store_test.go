@@ -458,7 +458,7 @@ func TestMigrationAcceptsOnlyOldBrokenReferences(t *testing.T) {
 	}
 }
 
-// Notes from before sync get numbers in the order of their latest changes, and nothing counts as sent.
+// Notes from before sync get numbers in the order of their latest changes, and nothing counts as sent. The last one is the schema.
 func TestMigrationNumbersTheNotes(t *testing.T) {
 	database := createBeforeSync(t, filepath.Join(t.TempDir(), "notes.db"), Key{}).database
 	run := func(statement string) {
@@ -483,13 +483,13 @@ func TestMigrationNumbersTheNotes(t *testing.T) {
 		database.QueryRowContext(t.Context(), `SELECT group_concat(note ORDER BY change_number), count(DISTINCT mark), count(confirmed_id)
 			FROM note_sync JOIN changes ON number = change_number`).Scan(&order, &marks, &confirmed),
 		database.QueryRowContext(t.Context(), `SELECT count(*) FROM revisions WHERE body = 'body'`).Scan(&revisions))
-	if err != nil || order != "2,3,1" || marks != 3 || confirmed != 0 || revisions != 4 {
+	if err != nil || order != "2,3,1,4" || marks != 4 || confirmed != 0 || revisions != 4 {
 		t.Errorf("order %s, %d marks, %d confirmed, %d revisions (%v)", order, marks, confirmed, revisions, err)
 	}
 	run(`INSERT INTO changes (mark) VALUES ('next')`)
 	var next int
-	if err := database.QueryRowContext(t.Context(), `SELECT max(number) FROM changes`).Scan(&next); err != nil || next != 4 {
-		t.Errorf("the next number is %d (%v), want 4", next, err)
+	if err := database.QueryRowContext(t.Context(), `SELECT max(number) FROM changes`).Scan(&next); err != nil || next != 5 {
+		t.Errorf("the next number is %d (%v), want 5", next, err)
 	}
 }
 

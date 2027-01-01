@@ -351,7 +351,7 @@ func TestATokenRevokedBeforeItsTurnSavesNothing(t *testing.T) {
 		check(t, token, err)
 		done()
 		(<-answered).require(http.StatusUnauthorized, `"error":"unauthorized"`)
-		if saved := revisionsOf(t, r.Notes); len(saved) != 1 || saved[note.ID] != note.RevisionID {
+		if saved := revisionsOf(t, r.Notes); len(saved) != 2 || saved[note.ID] != note.RevisionID {
 			t.Errorf("%s: the server has %v", name, saved)
 		}
 		done, err = r.largeNotes.Take(t.Context(), "other", time.Second)
@@ -766,7 +766,7 @@ func TestALateTextForTheInbox(t *testing.T) {
 	for _, taken := range []string{id, hidden.ID, "01a2b0dd-8990-705f-a009-c99be7d79500", "x", ""} {
 		r.ask("POST", "/api/v2/inbox", inJSON(map[string]string{"text": "x", "id": taken}), agent).require(http.StatusForbidden)
 	}
-	r.asOwner("POST", "/api/v2/inbox", inJSON(map[string]string{"text": "x", "id": hidden.ID})).require(http.StatusBadRequest, `"error":"invalid"`)
+	r.asOwner("POST", "/api/v2/inbox", inJSON(map[string]string{"text": "y", "id": hidden.ID})).require(http.StatusBadRequest, `"error":"invalid"`)
 	r.asOwner("GET", "/api/v2/notes/"+hidden.ID, "").require(http.StatusOK, `"body":"x"`, `"hidden":true`)
 }
 

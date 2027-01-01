@@ -29,8 +29,8 @@ func TestAnExportImportedGivesTheSameNotes(t *testing.T) {
 		createFull(t, source, notes.Content{Title: fmt.Sprintf("Special %d ", number) + fmt.Sprintf("%.40q", strings.NewReplacer("|", "", "#", "").Replace(text)), Body: text, Properties: properties(t, `{"p":`+jsonText(text)+`}`)}, false)
 	}
 	for number := range 150 {
-		content := notes.Content{Title: randomTitle(t, source, random), Body: randomText(random, 20), Kind: []string{"", "source", "my-kind"}[number%3],
-			Properties: properties(t, randomObject(random, 2))}
+		content := notes.Content{Title: randomTitle(t, source, random), Body: randomText(random, 20), Kind: []string{"", notes.KindEntity, notes.KindNote}[number%3],
+			Properties: withType(t, properties(t, randomObject(random, 2)), []string{"", "topic", "idea"}[number%3])}
 		for range random.IntN(3) {
 			content.Aliases = append(content.Aliases, randomTitle(t, source, random))
 		}
@@ -132,7 +132,7 @@ func TestAFolderAndAnExportOfItGiveTheSameNotes(t *testing.T) {
 	book := noteTitled(t, notebook, "Key2026= A Book")
 	want := `{"year":2026,"edition":"2026","version":1.10,"zip":"01234","active":false,"empty":null,"authors":["[[@ Ada Example]]","Someone, Else"],"nested":{"a":[1,2]},` +
 		`"quote":"She said \"yes\": \\o/ # really","url":"https://example.org/#top","created":"2026-01-01T00:00:00Z","updated":"2026-01-02T00:00:00Z"}`
-	if book.Kind != "book" || book.Properties != properties(t, want) || !book.Created.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !book.Updated.Equal(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)) {
+	if book.Kind != notes.KindInbox || !strings.Contains(messageOf(report.Changes, "Key2026= A Book.md", FindingInbox), `"book"`) || book.Properties != properties(t, want) || !book.Created.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !book.Updated.Equal(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("%+v", book)
 	}
 	if !maps.Equal(contents(t, folder), files) {
@@ -218,8 +218,56 @@ func TestPropertiesOfOtherPrograms(t *testing.T) {
 	report := importTwice(t, notebook, folder, ImportOptions{})
 	note := noteTitled(t, notebook, "Oak")
 	want := properties(t, `{"family":"permanent","title":"Another","permissions":"NONE","attachment":"a.pdf","created":"2026-01-01T00:00:00Z"}`)
-	if note.Properties != want || note.Kind != "permanent" || note.Hidden || !note.Created.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !report.IsComplete() {
+	if note.Properties != want || note.Kind != notes.KindInbox || !hasFinding(report.Changes, "Oak.md", FindingInbox) || note.Hidden || !note.Created.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !report.IsComplete() {
 		t.Errorf("%+v, %+v", note, report)
+	}
+}
+
+// withType adds a type, so that the note fits the schema.
+func withType(t *testing.T, given notes.Properties, typeName string) notes.Properties {
+	t.Helper()
+	if typeName == "" {
+		return given
+	}
+	changed, err := given.With(map[string]json.RawMessage{"type": json.RawMessage(jsonText(typeName))}, nil)
+	return must(t, changed, err)
+}
+
+// A note that fits keeps its kind, whatever the order of the files. One that does not is in the inbox, with the reason in the report.
+func TestNotesThatDoNotFitGoToTheInbox(t *testing.T) {
+	notebook, folder := newNotebook(t), t.TempDir()
+	writeFiles(t, folder, map[string]string{
+		"A quote.md":  "---\nkind: literature\nsource: \"[[Cosmos]]\"\n---\nIt says so.",
+		"Cosmos.md":   "---\nkind: source\ntype: book\nauthors: \"[[Kim|K.]]\"\n---\n",
+		"Kim.md":      "---\nkind: entity\ntype: person\n---\n",
+		"A remark.md": "---\nkind: literature\nsource: \"[[Page]]\"\n---\nIt says more.",
+		"Page.md":     "---\nkind: source\ntype: web\nurl: example.org\n---\n",
+		"Schema.md":   "---\nkind: schema\ntoday: idea\n---\n",
+		"Loose.md":    "Without a kind.",
+	})
+	planned := importFolder(t, notebook, folder, ImportOptions{DryRun: true})
+	report := importTwice(t, notebook, folder, ImportOptions{})
+	if !report.IsComplete() || !slices.Equal(planned.Changes, report.Changes) || !maps.Equal(planned.Kinds, report.Kinds) {
+		t.Errorf("the dry run says\n%+v, and the import\n%+v", planned, report)
+	}
+	for title, want := range map[string]struct{ kind, reason string }{"A quote": {notes.KindLiterature, ""}, "Cosmos": {notes.KindSource, ""}, "Kim": {notes.KindEntity, ""},
+		"A remark": {notes.KindInbox, `"[[Page]]"`}, "Page": {notes.KindInbox, `"example.org"`}, "Schema": {notes.KindInbox, `"schema"`}, "Loose": {notes.KindInbox, ""}} {
+		message := messageOf(report.Changes, title+".md", FindingInbox)
+		if note := noteTitled(t, notebook, title); note.Kind != want.kind || (message == "") != (want.reason == "") || !strings.Contains(message, want.reason) {
+			t.Errorf("%s has the kind %s, and the report says %q", title, note.Kind, message)
+		}
+	}
+	if schema, _, err := notebook.Schema(t.Context(), notes.Owner()); must(t, schema, err).Today != "journal" {
+		t.Error("an import changed the schema")
+	}
+
+	// The schema stays out of an export.
+	exported := t.TempDir()
+	export(t, notebook, exported, ExportOptions{IncludeHidden: true})
+	for name, content := range contents(t, exported) {
+		if strings.Contains(content, notes.SchemaID) {
+			t.Errorf("%s has the schema", name)
+		}
 	}
 }
 
@@ -286,11 +334,11 @@ func TestImportOfAnyFolder(t *testing.T) {
 		}
 	}
 	other := get("Another name")
-	if other.Title != "Other" || other.Kind != "recipe" || other.Properties != properties(t, `{"created":"2020-05-06","tags":["a"]}`) ||
+	if other.Title != "Other" || other.Kind != notes.KindInbox || other.Properties != properties(t, `{"created":"2020-05-06","tags":["a"]}`) ||
 		!slices.Equal(other.Aliases, []string{"Another name", "Third"}) || !other.Created.Equal(time.Date(2020, 5, 6, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("%+v", other)
 	}
-	if plain := get("Plain"); !plain.Updated.Equal(old) || !plain.Created.Equal(old) || plain.Kind != "note" {
+	if plain := get("Plain"); !plain.Updated.Equal(old) || !plain.Created.Equal(old) || plain.Kind != notes.KindInbox {
 		t.Errorf("%+v", plain.Summary)
 	}
 	if get("Taken").ID != taken.ID {
@@ -316,6 +364,7 @@ func TestImportOfAnyFolder(t *testing.T) {
 		{report.Changes, "Plain.md", FindingLinkLost},
 		{report.Changes, "sub/Other.md", FindingLinkToAttachment},
 		{report.Changes, "sub/Other.md", FindingLinkKept},
+		{report.Changes, "sub/Other.md", FindingInbox},
 	} {
 		if !hasFinding(want.findings, want.file, want.kind) {
 			t.Errorf("no finding %s for %s", want.kind, want.file)
@@ -418,12 +467,10 @@ func TestImportRefusals(t *testing.T) {
 	if planned.Notes.Added != report.Notes.Added || !slices.Equal(planned.NotImported, report.NotImported) || !slices.Equal(planned.Changes, report.Changes) || planned.Links != report.Links || planned.IsComplete() {
 		t.Errorf("the dry run says\n%+v, and the import\n%+v", planned, report)
 	}
-	for _, name := range []string{"Kind.md", "Year.md"} {
-		if !hasFinding(report.NotImported, name, FindingRefused) {
-			t.Errorf("%s was not refused", name)
-		}
+	if !hasFinding(report.Changes, "Kind.md", FindingInbox) || !hasFinding(report.NotImported, "Year.md", FindingRefused) {
+		t.Errorf("%+v", report)
 	}
-	if report.Notes.Added != 2 || report.Notes.NotImported != 4 || !hasFinding(report.NotImported, "Links.md", FindingRefused) || !hasFinding(report.NotImported, "Big.md", FindingRefused) {
+	if report.Notes.Added != 3 || report.Notes.NotImported != 3 || !hasFinding(report.NotImported, "Links.md", FindingRefused) || !hasFinding(report.NotImported, "Big.md", FindingRefused) {
 		t.Errorf("%+v", report)
 	}
 	if _, err := Import(t.Context(), notebook, notes.Owner(), filepath.Join(folder, "none"), ImportOptions{}); !errors.Is(err, ErrNotFolder) || !IsUserError(err) {

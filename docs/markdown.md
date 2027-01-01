@@ -88,7 +88,7 @@ An attachment follows the usual rule: agents can read it if a note that they can
 | | Export | Other |
 |---|---|---|
 | Title | the property `title` | file name |
-| Kind | the property `kind` | `kind` if it is one word, else `note` |
+| Kind | the property `kind` | `kind` if it is one word, else `inbox` |
 | Id | the property `id` | `id` if it is a UUID, else made from the path |
 | Dates | `created` and `updated` | the same, else the date of the file |
 | Aliases | the property `aliases` | the property `aliases` |
@@ -98,6 +98,7 @@ A file counts as one of an export if its properties have `knoten` with a number,
 ### What can change
 
 - **Titles.** One that has `#`, `|` or `[[`, or that another note has, gets a new one. The old one becomes an alias if links can name it.
+- **Kinds.** A note that does not fit [the schema](internals.md#the-schema) goes to the inbox, with its kind and the reason in the report. Its properties stay as they are. A source, a person or a type that comes in the same import counts as there. Neither an export nor an import has the schema itself: a backup or sync takes it along.
 - **Links to attachments.** `![[file]]`, and links with the path of a file in the folder, become links to `attachment:<hash>`. This is the only change to a text. Links in `code spans` and in blocks between code fences stay. Those in indented code, in code inside a quote and in HTML comments are changed too. Each change is in the report. An export is not changed at all.
 - **Links between notes** stay as they are written. A link means the note with exactly this title, then one that differs in case, then the one in the same folder. If several are left, or if the link leads to another note after the import, it is reported. A link with a path or with `.md` at its end leads nowhere afterwards, and is reported too, also `[[../Note]]`. `[text](Note.md)` to a file that is not there is not reported.
 - **Links in properties** also stay as they are written. Each `[[link]]` is counted and reported like one in the text, but only the first 5,000 of a note. One to a file that is not a note, such as `[[paper.pdf]]`, leads nowhere afterwards, which is reported too. It does not bring the file along.

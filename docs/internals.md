@@ -59,7 +59,8 @@ The code is in `internal/notes/`. It holds every rule about notes. The command l
 
 - A **title**. Creating or renaming a note is refused if another note that is not in the trash has the title. Case does not count, accents do. A title cannot contain a line break, `[[`, `]]`, `|` or `#`, or end with `\` or with a `]` that nothing opens, because a link could not name it.
 - A **body** in Markdown, kept byte for byte. It must be valid UTF-8, and it can have up to 10 MB (10,485,760 bytes).
-- A **kind**: `note`, `source`, `person`, `topic`, `journal`, or any word of lowercase letters, digits and hyphens.
+- A **kind**: `source`, `literature`, `note`, `entity` or `inbox`. A new note without one goes to the inbox. Notes from before version 2 can have any other word of lowercase letters, digits and hyphens, and keep it until somebody changes it.
+- A **type**, in the property `type`. [The schema](#the-schema) says which types each kind has.
 - **Properties**, a JSON object. Keys are sorted, and numbers keep the digits they were written with. A key given twice is refused. [The JSON text of properties](#the-json-text-of-properties) describes how it is stored.
 - **Aliases**, other titles that links can use.
 - A **hidden** switch: agents never see a hidden note.
@@ -78,6 +79,46 @@ A note or an attachment over a limit is refused with an error that names the lim
 A link target or a tag of more than 1,000 bytes stays in the text, but it is not recorded as a link or a tag. No note can have such a title.
 
 Links in properties have a limit that refuses nothing: the first 5,000 are recorded, in the order below, and further ones only stay in the text. knoten 1.0 does not know these links. If they counted for the 20,000, a device and a server of different versions would not accept the same notes.
+
+### The schema
+
+The schema says which types and properties there are, and what a note of each type needs. The owner can change it, and agents can read it. The code is in `schema.go`, and the rules for notes are in `fit.go`.
+
+**The schema is stored as a note**, so that its history, sync, merging, `Check`, `Repair` and backups work as for any other note. It has the fixed id `00000000-0000-4000-8000-736368656d61` and the kind `schema`. Each definition is one property of this note:
+
+| Property of the note | Value |
+|---|---|
+| `type <name>` | `kind`, `meant_for`, and the lists `requires` and `suggests` with names of properties |
+| `property <name>` | `form`, which is `text`, `number`, `date`, `url`, `link` or `file`, then `several`, and for links `to` with a `kind` and `types` |
+| `today` | The type of the note that `Today` makes |
+
+So changes of different definitions on two devices are merged, and two changes of the same one give a conflict note, as for any property. Such a merge can leave a definition that names a type or a property which is gone. Nothing fails because of that. A definition that this version cannot read stays as it is when something else is saved.
+
+**Its first revision is the same in every database, byte for byte.** A migration inserts it, with a fixed id, date and hash. So two databases that changed their schema before their first sync have a common start, which a merge needs. It can never change after a release: a later version changes the schema with a revision, or not at all.
+
+**No list, search, link, count or export shows this note**, and no call can read, change, hide or delete it by its id: `Viewer.sees` leaves it out, for the owner too. Only `Schema`, `CheckSchema` and `SaveSchema` reach it, and what works on whole databases: sync, `Check` and `Repair`. A conflict note of it is an ordinary note, which the owner sees among the conflicts. A device or a server refuses a revision of this note that is hidden, deleted or of another kind.
+
+`type`, `source`, `date` and `files` are not in the schema, because knoten uses them itself. `source` leads to a note of the kind `source`, `date` is a date, and `files` holds files.
+
+`SaveSchema` refuses a schema with an unknown form, kind, type or property in it, and one that takes a type away from its kind while a note of this kind has it. It changes no note.
+
+#### The rules for a note
+
+- **A note in the inbox has no rules.**
+- A source, a note and an entity need a `type` of their kind. A literature note needs a `source`, and can have a type.
+- Every property that the type requires must have a value. `null`, an empty text and an empty list are none.
+- A value has the form of its property. A list is only allowed with `several`. A property that is not in the schema can hold anything.
+- A date is a text such as `2023`, `2023-05` or `2023-05-14`. A URL starts with `http://` or `https://`. A link is one `[[link]]` and nothing else, and a file is `attachment:` with a hash.
+- A link leads to a note of the kind and the types in `to`. If there is no such note yet, that is fine, except for the `source` of a literature note.
+- A source with literature notes cannot be deleted or get another kind.
+
+**A save is refused only if it adds a problem.** So a new rule locks no old note, and a note with a kind from before version 2 can still be edited. The error lists the problems, each with the property, a reason as a code, and the value.
+
+**The rules are checked when a person or an agent saves a note, never by sync.** Two devices can each make a change that is right by itself, such as removing a type and using it. If one side refused the result, they would stay different for good. A restore from the trash is not checked either.
+
+**An agent gets the same answer for a link to a hidden note as for one that leads nowhere.** It can delete a source whose literature notes are all hidden: a refusal would tell that they exist.
+
+A check has 5 seconds, because it holds the lock for writing, and is then given up with `ErrTooSlow`.
 
 ### Links and tags
 

@@ -549,7 +549,7 @@ func (n *Notebook) deriveOutdated(ctx context.Context) (failures []error, err er
 			if err := s.queryRow(next, last, s.version).Scan(&number, &id, &size); err != nil {
 				return err
 			}
-			note, _, _ = s.load(id) // If it is damaged, deriveAgain finds that too.
+			note, _, _ = s.loadAny(id) // If it is damaged, deriveAgain finds that too.
 			return nil
 		})
 		if errors.Is(err, sql.ErrNoRows) {
@@ -604,7 +604,7 @@ func (s *session) try(action func() error) (failure, err error) {
 }
 
 func (s *session) deriveAgain(id string) error {
-	note, number, err := s.load(id)
+	note, number, err := s.loadAny(id)
 	if err != nil {
 		return err
 	}

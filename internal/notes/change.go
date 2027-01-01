@@ -29,7 +29,7 @@ type Change struct {
 	RevisionID *string
 }
 
-// Create adds a note. Only the owner may create a hidden one.
+// Create adds a note. Only the owner may create a hidden one. A note that does not fit the schema is refused with a *BrokenRulesError.
 //
 // An agent is not told that a hidden note already has the title: its note is created. The owner then sees two notes
 // with one title, which EqualTitles lists, and for the owner links lead to the hidden one.
@@ -43,7 +43,11 @@ func (n *Notebook) Create(ctx context.Context, viewer Viewer, content Content, h
 	})
 }
 
+// createNow adds a note that a person or an agent has just made, so the rules hold for it.
 func (s *session) createNow(id string, content Content, hidden bool) (Note, error) {
+	if err := s.requireFit(id, content, nil); err != nil {
+		return Note{}, err
+	}
 	return s.create(revision{noteID: id, created: s.now, noteCreated: s.now, author: s.viewer.author(),
 		state: state{Content: content, hidden: hidden}})
 }
@@ -68,6 +72,9 @@ func (n *Notebook) create(ctx context.Context, viewer Viewer, needed role, conte
 }
 
 func (s *session) create(first revision) (Note, error) {
+	if first.Kind == kindSchema {
+		return Note{}, fmt.Errorf("%w: %q is only for the note with the schema", ErrBadKind, kindSchema)
+	}
 	if !first.deleted {
 		if err := s.checkTitleFree(first.Title, first.noteID); err != nil {
 			return Note{}, err
@@ -103,6 +110,8 @@ const clockDifference = 5 * time.Minute
 // is "import". It returns ErrBadImport if the id or the dates cannot be used, and ErrTitleTaken like Create. Only
 // the owner may do it.
 //
+// The schema does not matter here, because notes that link to each other come one after the other. MisfitImports checks them together.
+//
 // A deleted note is never live, so it neither needs nor takes a free title. Like every note in the trash, it has the date of its
 // deletion as that of its last change, so Updated is checked but not kept.
 func (n *Notebook) Import(ctx context.Context, viewer Viewer, imported Imported) (Note, error) {
@@ -111,16 +120,20 @@ func (n *Notebook) Import(ctx context.Context, viewer Viewer, imported Imported)
 		if err != nil {
 			return Note{}, err
 		}
-		var isTaken bool
-		if err := s.queryRow(`SELECT EXISTS (SELECT 1 FROM notes WHERE id = ?)`, imported.ID).Scan(&isTaken); err != nil {
+		if isTaken, err := s.hasNote(imported.ID); err != nil {
 			return Note{}, err
-		}
-		if isTaken {
+		} else if isTaken {
 			return Note{}, fmt.Errorf("%w: there is already a note with the id %s", ErrBadImport, imported.ID)
 		}
 		return s.create(revision{noteID: imported.ID, created: last.UnixMilli(), noteCreated: imported.Created.UnixMilli(),
 			author: authorImport, state: state{Content: content, hidden: imported.Hidden, deleted: !imported.Deleted.IsZero()}})
 	})
+}
+
+// hasNote tells whether any note has this id, also one that the viewer may not know of.
+func (s *session) hasNote(id string) (isThere bool, err error) {
+	err = s.queryRow(`SELECT EXISTS (SELECT 1 FROM notes WHERE id = ?)`, id).Scan(&isThere)
+	return isThere, err
 }
 
 // CheckImport returns the error that Import would return because of the note itself, and saves nothing. It does not look at the
@@ -165,7 +178,8 @@ func (i Imported) lastDate(now time.Time) (time.Time, error) {
 }
 
 // Edit changes a note. startedFrom is the revision that the editor was shown. If the note has another one by now,
-// nothing is changed and the error is a *ConflictError. An edit that changes nothing adds no revision, unless it names one.
+// nothing is changed and the error is a *ConflictError. An edit that changes nothing adds no revision, unless it names one. An edit that
+// makes the note break a rule, which it did not break before, is refused with a *BrokenRulesError.
 //
 // If an edit with a RevisionID arrives twice, the second one returns the note as the first one left it, or a *ConflictError if the
 // note differs from what it asks for by then. The id of any other revision is refused with ErrBadID.
@@ -218,7 +232,8 @@ func (n *Notebook) Append(ctx context.Context, viewer Viewer, id, text string) (
 	})
 }
 
-// Delete moves a note to the trash. Its title is then free for another note.
+// Delete moves a note to the trash. Its title is then free for another note. A source that has literature notes is refused with a
+// *BrokenRulesError.
 func (n *Notebook) Delete(ctx context.Context, viewer Viewer, id, startedFrom string) (Note, error) {
 	return n.update(ctx, viewer, agentWriting, id, func(s *session, current Note) (state, error) {
 		if err := requireLive(current, startedFrom); err != nil {
@@ -367,7 +382,7 @@ func (n *Notebook) revise(ctx context.Context, viewer Viewer, needed role, id st
 }
 
 // after applies the rules to a state that will replace the current one of a note. If the content stays the same, no rule
-// or limit can refuse it: moving a note to the trash must always work.
+// or limit of the content can refuse it: moving a note to the trash must always work.
 func (s state) after(current Note) (state, error) {
 	if s.Content.equal(current.content()) {
 		return s, nil
@@ -383,6 +398,16 @@ func (s state) after(current Note) (state, error) {
 func (s *session) replace(current Note, next state, revisionID *string) (Note, error) {
 	previous := current.state()
 	becomesLive := previous.deleted && !next.deleted
+	if previous.Kind == KindSource && !previous.deleted && (next.deleted || next.Kind != KindSource) {
+		if err := s.requireNoLiterature(current.ID); err != nil {
+			return Note{}, err
+		}
+	}
+	if current.ID != SchemaID {
+		if err := s.requireFit(current.ID, next.Content, &previous.Content); err != nil {
+			return Note{}, err
+		}
+	}
 	if titleKey(next.Title) != titleKey(previous.Title) || becomesLive {
 		if err := s.checkTitleFree(next.Title, current.ID); err != nil {
 			return Note{}, err
@@ -443,7 +468,7 @@ func (s *session) save(added revision, aliasesSince map[string]int64) (Note, err
 // indexSaved updates what is derived from a note that was just stored. aliasesSince tells since when it has its aliases. It can only
 // be nil if one revision was added that continues from the one before.
 func (s *session) indexSaved(id string, isNew bool, aliasesSince map[string]int64) (Note, error) {
-	saved, number, err := s.load(id)
+	saved, number, err := s.loadAny(id)
 	if err != nil {
 		return Note{}, err
 	}

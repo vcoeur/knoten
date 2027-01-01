@@ -25,22 +25,22 @@ func fixed(arguments ...string) func(*home) []string {
 }
 
 var commandCases = []commandCase{
-	{"status", fixed(), "encrypted", map[string]string{"encrypted": "true", "notes": "4", "trash": "1", "inbox": "0", "agent": "<nil>", "access": "owner"}},
+	{"status", fixed(), "encrypted", map[string]string{"encrypted": "true", "notes": "4", "trash": "1", "inbox": "3", "agent": "<nil>", "access": "owner"}},
 	{"version", fixed(), "knoten", map[string]string{}},
 	{"licenses", fixed(), "The licenses of knoten", map[string]string{"licenses": "The licenses of knoten\n"}},
 	{"schema", fixed(), "rename NOTE TITLE", map[string]string{"flags.0.name": "--access"}},
-	{"read", fixed("Trees"), "properties  {\"height\":1.50}", map[string]string{"title": "Tree", "kind": "topic", "body": "See [[Leaf|leaves]] and [[Nowhere]] #wood", "aliases.0": "Trees",
+	{"read", fixed("Trees"), "properties  {\"height\":1.50,\"type\":\"topic\"}", map[string]string{"title": "Tree", "kind": "entity", "body": "See [[Leaf|leaves]] and [[Nowhere]] #wood", "aliases.0": "Trees",
 		"properties.height": "1.50", "deleted": "<nil>", "hidden": "false"}},
 	{"list", fixed("--tag", "#wood", "--limit", "1"), "1 of 2", map[string]string{"data.0.title": "Leaf", "total": "2"}},
-	{"search", fixed("lea", "--kind", "topic"), "See [[Leaf|leaves]]", map[string]string{"data.0.title": "Tree", "data.0.excerpt": "See [[Leaf|leaves]] and [[Nowhere]] #wood", "total": "1"}},
+	{"search", fixed("lea", "--kind", "entity"), "See [[Leaf|leaves]]", map[string]string{"data.0.title": "Tree", "data.0.excerpt": "See [[Leaf|leaves]] and [[Nowhere]] #wood", "total": "1"}},
 	{"links", fixed("Tree"), "leads nowhere", map[string]string{"data.0.note.title": "Leaf", "data.0.text": "leaves", "data.1.target": "Nowhere", "data.1.note": "<nil>", "total": "2"}},
 	{"backlinks", fixed("Leaf"), "Tree", map[string]string{"data.0.title": "Tree", "total": "1"}},
 	{"graph", fixed("Tree"), "Tree  →  Leaf", map[string]string{"nodes.0.title": "Tree", "nodes.0.distance": "0", "nodes.1.title": "Leaf", "nodes.1.distance": "1"}},
 	{"unresolved", fixed(), "[[Nowhere]]", map[string]string{"data.0.target": "Nowhere", "data.0.from.title": "Tree", "total": "1"}},
 	{"tags", fixed(), "2  #wood", map[string]string{"data.0.tag": "wood", "data.0.notes": "2", "total": "1"}},
-	{"kinds", fixed(), "1  topic", map[string]string{"data.1.kind": "topic", "data.1.notes": "1", "total": "2"}},
+	{"kinds", fixed(), "1  entity", map[string]string{"data.0.kind": "entity", "data.0.notes": "1", "data.1.kind": "inbox", "total": "2"}},
 	{"duplicates", fixed(), "Twin", map[string]string{"data.0.notes.0.title": "Twin", "data.0.notes.0.hidden": "true", "data.0.notes.1.title": "Twin", "total": "1"}},
-	{"create", fixed("New", "--body", "text", "--alias", "a", "--alias", "b", "--set-property", "k=v", "--kind", "person"), `Created "New"`, map[string]string{"title": "New", "kind": "person"}},
+	{"create", fixed("New", "--body", "text", "--alias", "a", "--alias", "b", "--set-property", "type=person", "--kind", "entity"), `Created "New"`, map[string]string{"title": "New", "kind": "entity"}},
 	{"edit", func(h *home) []string {
 		return []string{"Tree", "--from", h.revision("Tree"), "--body", "See [[Leaf]] #wood", "--set-property-json", "width=[2]", "--unset-property", "height"}
 	}, `Saved "Tree"`, map[string]string{"title": "Tree"}},
@@ -54,7 +54,7 @@ var commandCases = []commandCase{
 	{"unhide", fixed("Leaf"), "Agents can see", map[string]string{"hidden": "false", "changed": "true"}},
 	{"history", fixed("Tree"), "owner", map[string]string{"data.0.author": "owner", "data.1.parent": "<nil>", "total": "2"}},
 	{"history show", func(h *home) []string { return []string{h.json("history", "Tree").text("data.1.revision")} }, "See [[Leaf|leaves]]",
-		map[string]string{"title": "Tree", "kind": "topic", "body": "See [[Leaf|leaves]] and [[Nowhere]] #wood", "author": "owner"}},
+		map[string]string{"title": "Tree", "kind": "entity", "body": "See [[Leaf|leaves]] and [[Nowhere]] #wood", "author": "owner"}},
 	{"revert", func(h *home) []string { return []string{"Tree", h.json("history", "Tree").text("data.1.revision")} }, `Reverted "Tree"`, map[string]string{"title": "Tree"}},
 	{"upload", func(h *home) []string { return []string{h.write("a [b].png", "content of a file")} }, "![a \\[b\\].png](attachment:", map[string]string{"name": "a [b].png",
 		"media_type": "image/png", "size": "17"}},
@@ -62,8 +62,8 @@ var commandCases = []commandCase{
 		return []string{"attachment:" + h.json("upload", h.path("a [b].png")).text("hash")}
 	}, "Saved 17 bytes", map[string]string{"name": "a [b].png", "size": "17"}},
 	{"attachments clean", fixed("--yes"), "0 unused files", map[string]string{"removed": "0"}},
-	{"inbox add", fixed("A quick thought"), "a-quick-thought", map[string]string{"kind": "fleeting"}},
-	{"inbox list", fixed(), "a-quick-thought", map[string]string{"data.0.kind": "fleeting", "total": "1"}},
+	{"inbox add", fixed("A quick thought"), "a-quick-thought", map[string]string{"kind": "inbox"}},
+	{"inbox list", fixed(), "a-quick-thought", map[string]string{"data.0.kind": "inbox", "total": "4"}},
 	{"backup", fixed("copy.db"), "Copied and checked", map[string]string{}},
 	{"backup restore", fixed("copy.db", "--yes"), "To undo this", map[string]string{"encrypted": "true", "key_changed": "false"}},
 	{"check", fixed(), "No problem", map[string]string{"ok": "true", "total": "0"}},
@@ -91,7 +91,7 @@ var commandCases = []commandCase{
 
 func commandVault(t *testing.T) *home {
 	h := newVault(t)
-	h.create("Tree", "--kind", "topic", "--alias", "Trees", "--set-property-json", "height=1.50", "--body", "See [[Leaf|leaves]] and [[Nowhere]] #wood")
+	h.create("Tree", "--kind", "entity", "--set-property", "type=topic", "--alias", "Trees", "--set-property-json", "height=1.50", "--body", "See [[Leaf|leaves]] and [[Nowhere]] #wood")
 	h.create("Leaf", "--body", "Green. #wood")
 	h.create("Twin", "--hidden")
 	h.with(agentVariable + "=helper").create("Twin")

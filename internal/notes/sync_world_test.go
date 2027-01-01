@@ -424,6 +424,7 @@ type syncModel struct {
 	// on and off. So each line must be there once at the end, as its device left it.
 	orderly  bool
 	switched map[string]string // By the word of the line.
+	defined  map[string]string // What the type of each device is meant for, by its name. Only that device changes it.
 	files    []string          // The content of attachments that notes refer to and that have not arrived anywhere.
 	written  int
 	isInside bool // Something is happening between two calls of a round.
@@ -445,7 +446,7 @@ const (
 
 func newSyncModel(t *testing.T, seed uint64, kind int) *syncModel {
 	m := &syncModel{syncWorld: newSyncWorld(t, 3), words: map[string]bool{}, orderly: kind == orderlyWorld, mayShow: kind == showingWorld,
-		hidden: map[string]bool{}, did: map[string]int{}, switched: map[string]string{}}
+		hidden: map[string]bool{}, did: map[string]int{}, switched: map[string]string{}, defined: map[string]string{}}
 	m.random = rand.New(rand.NewPCG(seed, 0))
 	return m
 }
@@ -519,7 +520,7 @@ func TestRandomChangesOnDevices(t *testing.T) {
 	for _, event := range []string{"merges", "conflict notes", "hidden with their origin", "joined without a common revision", "full comparisons", "stops",
 		"stops inside a call", "repeated calls", "restores", "restores in a round", "copied devices", "wide notes", "equal titles", "wrong clocks", "missing files",
 		"writes in a round", "rounds in a round", "backups in a round", "several newest shared revisions", "lines switched",
-		"revisions with an id", "inbox entries with an id"} {
+		"revisions with an id", "inbox entries with an id", "schema changes", "conflicts in the schema", "refused by the schema", "notes sorted"} {
 		if did[event] == 0 {
 			t.Errorf("it never came to this: %s", event)
 		}
@@ -537,6 +538,7 @@ func (m *syncModel) count() {
 		"hidden with their origin":         `revisions WHERE author = 'sync' AND second_parent_id IS NULL`,
 		"joined without a common revision": `(SELECT note_id FROM revisions WHERE parent_id IS NULL GROUP BY note_id HAVING count(*) > 1)`,
 		"several newest shared revisions":  severalStarts,
+		"conflicts in the schema":          `revisions WHERE author = 'conflict:` + SchemaID + `'`,
 		"notes":                            `notes`,
 		"revisions":                        `revisions`,
 	} {
@@ -621,6 +623,8 @@ func (m *syncModel) write(place *syncPlace) {
 		isAgent = !isAgent
 	}
 	switch {
+	case !isAgent && m.chance(8) && !(m.orderly && place == m.server): // A restored server loses what only it had.
+		m.changeSchema(place)
 	case m.orderly:
 		m.writeInOrder(place, isAgent)
 	case isAgent:
@@ -848,6 +852,72 @@ func (m *syncModel) changedBody(body string) string {
 	}
 }
 
+// changeSchema lets each device define its own type in an orderly world. Elsewhere, the changes contradict each other.
+func (m *syncModel) changeSchema(place *syncPlace) {
+	ctx := m.t.Context()
+	schema, revisionID, err := place.Schema(ctx, Owner())
+	must(m.t, 0, err)
+	word, position := m.word(), slices.Index(m.places(), place)
+	name := fmt.Sprint("type ", m.random.IntN(3))
+	switch choice := m.random.IntN(8); {
+	case m.orderly:
+		name = fmt.Sprint("type of ", position)
+		schema.Types[name] = TypeRule{Kind: KindNote, MeantFor: word}
+		m.defined[name] = word
+	case choice == 0:
+		delete(schema.Types, name)
+	case choice == 1:
+		delete(schema.Properties, fmt.Sprint("list", m.random.IntN(2)))
+	case choice == 2:
+		form := forms[m.random.IntN(len(forms))]
+		schema.Properties[fmt.Sprint("list", m.random.IntN(2))] = PropertyRule{Form: form, Several: true}
+	case choice == 3:
+		if _, exists := schema.Types[name]; exists {
+			schema.Today = name
+		}
+	default:
+		schema.Types[name] = TypeRule{Kind: []string{KindNote, KindEntity}[m.random.IntN(2)], MeantFor: word, Suggests: []string{"url"}}
+	}
+	_, err = place.SaveSchema(ctx, Owner(), revisionID, schema)
+	m.did["schema changes"]++
+	if m.orderly { // The word is in no text of a note.
+		must(m.t, 0, err)
+		return
+	}
+	saved, _, readErr := place.Schema(ctx, Owner())
+	if must(m.t, saved, readErr); saved.Types[name].MeantFor != word {
+		word = ""
+	}
+	m.wroteByRules(word, err)
+}
+
+// wroteByRules is wrote for a change that the schema can refuse.
+func (m *syncModel) wroteByRules(text string, err error) {
+	m.t.Helper()
+	if errors.Is(err, ErrBreaksRules) {
+		m.did["refused by the schema"]++
+		return
+	}
+	m.wrote(text, err)
+}
+
+// sort gives a note a kind and what that needs. The source is often not there, or no source.
+func (m *syncModel) sort(note Note) Change {
+	m.did["notes sorted"]++
+	kinds := []struct{ kind, typeName string }{{KindInbox, ""}, {KindNote, "idea"}, {KindNote, "type 0"}, {KindEntity, "topic"}, {KindEntity, "type 1"},
+		{KindSource, "web"}, {KindSource, "web"}, {KindLiterature, ""}, {KindLiterature, ""}}
+	chosen := kinds[m.random.IntN(len(kinds))]
+	values := map[string]json.RawMessage{propertyType: jsonText(chosen.typeName)}
+	switch chosen.kind {
+	case KindSource:
+		values["url"] = jsonText("https://example.org/" + fmt.Sprint(m.random.IntN(3)))
+	case KindLiterature:
+		values[propertySource] = jsonText("[[" + m.title() + "]]")
+	}
+	properties, err := note.Properties.With(values, nil)
+	return Change{Kind: &chosen.kind, Properties: pointer(must(m.t, properties, err))}
+}
+
 func (m *syncModel) change(place *syncPlace) {
 	ctx := m.t.Context()
 	if m.chance(8) {
@@ -868,7 +938,7 @@ func (m *syncModel) change(place *syncPlace) {
 		change.Title = pointer(m.title())
 	case 1:
 		_, err := place.Delete(ctx, Owner(), note.ID, note.RevisionID)
-		m.wrote("", err)
+		m.wroteByRules("", err)
 		return
 	case 2:
 		if m.chance(2) {
@@ -884,10 +954,10 @@ func (m *syncModel) change(place *syncPlace) {
 		properties, err := note.Properties.With(map[string]json.RawMessage{fmt.Sprint("list", m.random.IntN(2)): value}, nil)
 		change.Properties = pointer(must(m.t, properties, err))
 		_, err = place.Edit(ctx, Owner(), note.ID, note.RevisionID, change)
-		m.wrote(string(value), err)
+		m.wroteByRules(string(value), err)
 		return
 	case 5:
-		change.Kind = pointer([]string{KindNote, KindTopic, KindPerson}[m.random.IntN(3)])
+		change = m.sort(note)
 	case 6:
 		m.did["missing files"]++
 		m.files = append(m.files, m.word())
@@ -904,20 +974,21 @@ func (m *syncModel) change(place *syncPlace) {
 	if change.Body != nil {
 		text = *change.Body
 	}
-	m.wrote(text, err)
+	m.wroteByRules(text, err)
 }
 
 // importEverywhere brings the same old note to two devices, sometimes with another text or another date.
 func (m *syncModel) importEverywhere() {
 	id := fmt.Sprintf("00000000-0000-4000-8000-%012d", m.step)
 	title, body := "Old "+m.title(), m.word()+"\n"
+	kind := []string{"", "permanent", "person"}[m.random.IntN(3)] // As before version 2.
 	for _, position := range m.random.Perm(3)[:2] {
 		if m.chance(4) {
 			body += m.word() + "\n"
 		}
 		created := m.time.Add(-time.Duration(1000+m.random.IntN(2)) * time.Hour)
 		_, err := m.devices[position].Import(m.t.Context(), Owner(), Imported{ID: id, Created: created, Updated: created.Add(time.Hour),
-			Content: Content{Title: title, Body: body}})
+			Content: Content{Title: title, Kind: kind, Body: body}})
 		m.wrote(body, err)
 	}
 }
@@ -1068,6 +1139,25 @@ func (m *syncModel) requireLinesInOrder() {
 	for word := range m.words {
 		if !isThere[word] {
 			m.t.Errorf("the line %s is in no note any more", word)
+		}
+	}
+	// Like a line, a definition can be in a conflict note, when two shared revisions give different results.
+	var schemas []Schema
+	err = m.server.read(m.t.Context(), Owner(), func(s *session) error {
+		_, err := queryAll(s, func(row scanner) (stored string, err error) {
+			if err = row.Scan(&stored); err != nil {
+				return "", err
+			}
+			properties, err := ParseProperties([]byte(stored))
+			schemas = append(schemas, readSchema(properties))
+			return stored, err
+		}, `SELECT properties FROM notes WHERE kind = ?`, kindSchema)
+		return err
+	})
+	must(m.t, 0, err)
+	for name, word := range m.defined {
+		if !slices.ContainsFunc(schemas, func(schema Schema) bool { return schema.Types[name].MeantFor == word }) {
+			m.t.Errorf("no version of the schema says that the %s is meant for %s, as its device said last", name, word)
 		}
 	}
 	for word, state := range m.switched {

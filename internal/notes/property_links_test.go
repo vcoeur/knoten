@@ -120,8 +120,8 @@ func TestLinksInPropertiesNeverMakeANoteInvalid(t *testing.T) {
 		values[number] = fmt.Sprintf("[[p%d]]", number)
 	}
 	values[0], values[1] = "[["+strings.Repeat("l", MaxNameSize+1)+"]]", "[[#only a heading]]" // These are not recorded, so they leave room for others.
-	list, err := json.Marshal(map[string][]string{"list": values})
-	content := Content{Title: "Full", Aliases: []string{"Alias"}, Body: strings.Repeat("[[a]] ", MaxEntries-1), Properties: propertiesOf(t, string(must(t, list, err)))}
+	list, err := json.Marshal(map[string]any{"list": values, "type": "idea"})
+	content := Content{Title: "Full", Kind: KindNote, Aliases: []string{"Alias"}, Body: strings.Repeat("[[a]] ", MaxEntries-1), Properties: propertiesOf(t, string(must(t, list, err)))}
 
 	w := newSyncWorld(t, 2)
 	laptop, phone := w.devices[0].Notebook, w.devices[1].Notebook
@@ -137,11 +137,11 @@ func TestLinksInPropertiesNeverMakeANoteInvalid(t *testing.T) {
 	// Both sides change it, so its versions are merged, and the merged note has to fit too.
 	more, err := content.Properties.With(map[string]json.RawMessage{"more": json.RawMessage(`"[[Tree]]"`)}, nil)
 	edit(t, laptop, note.ID, Change{Properties: pointer(must(t, more, err))})
-	edit(t, phone, note.ID, Change{Kind: pointer(KindTopic)})
+	edit(t, phone, note.ID, Change{Kind: pointer(KindInbox)})
 	w.settle()
 	for _, place := range w.places() {
 		got := getNote(t, place, note.ID)
-		if got.Properties != more || got.Kind != KindTopic || !slices.Equal(got.Aliases, content.Aliases) {
+		if got.Properties != more || got.Kind != KindInbox || !slices.Equal(got.Aliases, content.Aliases) {
 			t.Errorf("%s has the kind %s and the aliases %q", place.name, got.Kind, got.Aliases)
 		}
 		requireHealthy(t, place.Notebook)
@@ -191,7 +191,7 @@ func TestLinksOfPropertiesInAnOlderDatabase(t *testing.T) {
 	deleteNote(t, old, createAs(t, old, Owner(), Content{Title: "Trashed", Properties: propertiesOf(t, `{"pdf": "[[Paper]]"}`)}, false).ID)
 	before, newest := databaseText(t, old), newestIn(t, old)
 	err := old.store.Write(t.Context(), func(transaction *sql.Tx) error {
-		_, err := transaction.ExecContext(t.Context(), `DELETE FROM note_links WHERE target = 'Paper'; UPDATE derived_versions SET version = '1' || substr(version, 2);
+		_, err := transaction.ExecContext(t.Context(), removeSchema+`DELETE FROM note_links WHERE target = 'Paper'; UPDATE derived_versions SET version = '1' || substr(version, 2);
 			DROP TABLE consulted_notes; DROP INDEX notes_live_created; PRAGMA user_version=5`)
 		return err
 	})
@@ -203,8 +203,8 @@ func TestLinksOfPropertiesInAnOlderDatabase(t *testing.T) {
 	if got := databaseText(t, notebook); got != before {
 		t.Errorf("it differs: %s", firstDifference(got, before))
 	}
-	if got := newestIn(t, notebook); got != newest {
-		t.Error("the update counts as a change, so everything would be sent again")
+	if got := newestIn(t, notebook); got.Number != newest.Number+1 { // The schema is new.
+		t.Error("the update counts as a change of a note, so everything would be sent again")
 	}
 	found, err := notebook.Backlinks(t.Context(), Owner(), paper.ID, WholeList)
 	if got := titles(must(t, found, err).Notes); !slices.Equal(got, []string{"Source"}) {

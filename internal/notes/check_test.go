@@ -35,6 +35,7 @@ func dropReferences(t *testing.T, notebook *Notebook) {
 	}
 }
 
+// The first revision of the note is the second one in the database, after that of the schema.
 func TestCheckFindsDamage(t *testing.T) {
 	const oldRow = `UPDATE notes SET (revision_id, title, body, updated_at) = (SELECT id, title, body, created_at FROM revisions
 		WHERE note_id = notes.id ORDER BY sequence LIMIT 1 OFFSET 1) WHERE id = ?`
@@ -46,20 +47,20 @@ func TestCheckFindsDamage(t *testing.T) {
 		"altered body":               {`UPDATE notes SET body = body || 'x' WHERE id = ?`, "differs from its latest revision", false},
 		"altered hidden flag":        {`UPDATE notes SET hidden = 1 WHERE id = ?`, "differs from its latest revision", false},
 		"altered date":               {`UPDATE notes SET created_at = created_at - 1 WHERE id = ?`, "another date for the creation", false},
-		"altered date of a parent":   {`UPDATE revisions SET note_created_at = note_created_at - 1 WHERE sequence = 2 AND note_id = ?`, "another date for the creation", false},
+		"altered date of a parent":   {`UPDATE revisions SET note_created_at = note_created_at - 1 WHERE sequence = 3 AND note_id = ?`, "another date for the creation", false},
 		"altered change date":        {`UPDATE notes SET updated_at = updated_at + 1 WHERE id = ?`, "dates", false},
-		"altered author":             {`UPDATE revisions SET author = 'import' WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
-		"impossible author":          {`UPDATE revisions SET author = 'agent:' WHERE sequence = 2 AND note_id = ?`, "no valid author", false},
-		"false gap":                  {`UPDATE revisions SET parent_id = NULL, parent_withheld = 1 WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
+		"altered author":             {`UPDATE revisions SET author = 'import' WHERE sequence = 3 AND note_id = ?`, "does not match its hash", false},
+		"impossible author":          {`UPDATE revisions SET author = 'agent:' WHERE sequence = 3 AND note_id = ?`, "no valid author", false},
+		"false gap":                  {`UPDATE revisions SET parent_id = NULL, parent_withheld = 1 WHERE sequence = 3 AND note_id = ?`, "does not match its hash", false},
 		"missing version":            {`DELETE FROM derived_versions WHERE note = (SELECT number FROM notes WHERE id = ?)`, "not marked", true},
 		"other version":              {`UPDATE derived_versions SET version = 'x' WHERE note = (SELECT number FROM notes WHERE id = ?)`, "not marked", true},
-		"altered revision":           {`UPDATE revisions SET body = body || 'x' WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
-		"altered hash":               {`UPDATE revisions SET hash = x'00' WHERE sequence = 1 AND note_id = ?`, "does not match its hash", false},
-		"altered parent":             {`UPDATE revisions SET parent_id = NULL WHERE sequence = 2 AND note_id = ?`, "2 first revisions", false},
+		"altered revision":           {`UPDATE revisions SET body = body || 'x' WHERE sequence = 3 AND note_id = ?`, "does not match its hash", false},
+		"altered hash":               {`UPDATE revisions SET hash = x'00' WHERE sequence = 2 AND note_id = ?`, "does not match its hash", false},
+		"altered parent":             {`UPDATE revisions SET parent_id = NULL WHERE sequence = 3 AND note_id = ?`, "2 first revisions", false},
 		"restored old row":           {oldRow, "old version", false},
-		"missing middle revision":    {`DELETE FROM revisions WHERE sequence = 2 AND note_id = ?`, "is missing: it is the parent", false},
-		"missing first revision":     {`DELETE FROM revisions WHERE sequence = 1 AND note_id = ?`, "is missing: it is the parent", false},
-		"missing latest revision":    {`DELETE FROM revisions WHERE sequence = 3 AND note_id = ?`, "is missing: it is the latest", false},
+		"missing middle revision":    {`DELETE FROM revisions WHERE sequence = 3 AND note_id = ?`, "is missing: it is the parent", false},
+		"missing first revision":     {`DELETE FROM revisions WHERE sequence = 2 AND note_id = ?`, "is missing: it is the parent", false},
+		"missing latest revision":    {`DELETE FROM revisions WHERE sequence = 4 AND note_id = ?`, "is missing: it is the latest", false},
 		"no revision left":           {`DELETE FROM revisions WHERE note_id = ?`, "0 first revisions", false},
 		"missing note":               {`DELETE FROM notes WHERE id = ?`, "the note is missing", false},
 		"unreadable aliases":         {`UPDATE notes SET aliases = '[' WHERE id = ?`, "cannot be read", false},
@@ -73,7 +74,7 @@ func TestCheckFindsDamage(t *testing.T) {
 		"impossible number for sync": {`UPDATE note_sync SET change_number = 999 WHERE note = (SELECT number FROM notes WHERE id = ?)`, "has no number", true},
 		"confirmed elsewhere": {`UPDATE note_sync SET confirmed_id = (SELECT revision_id FROM notes WHERE title = 'Neighbour')
 			WHERE note = (SELECT number FROM notes WHERE id = ?)`, "the server confirmed", true},
-		"missing attachment record": {`DELETE FROM revision_attachments WHERE revision = (SELECT 1 FROM notes WHERE id = ?)`, "list of attachments", true},
+		"missing attachment record": {`DELETE FROM revision_attachments WHERE revision = (SELECT 2 FROM notes WHERE id = ?)`, "list of attachments", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			notebook := newNotebook(t)

@@ -1,0 +1,386 @@
+package notes
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// startSchemaHash can never change after a release: the databases that exist have this first revision, and new ones must have it too.
+const startSchemaHash = "e74c202f18d0ad73df0de1cded031f511a3d2cfdbf6a997f891ab167904af32c"
+
+// removeSchema makes a database look like one from before version 2.
+const removeSchema = `DELETE FROM search_owner WHERE rowid = (SELECT number FROM notes WHERE id = '` + SchemaID + `');
+	DELETE FROM search_agents WHERE rowid = (SELECT number FROM notes WHERE id = '` + SchemaID + `');
+	DELETE FROM notes WHERE id = '` + SchemaID + `';`
+
+func TestStartSchemaIsTheSameEverywhere(t *testing.T) {
+	notebook := newNotebook(t)
+	var first revision
+	err := notebook.read(t.Context(), Owner(), func(s *session) (err error) {
+		note, err := s.loadSchemaNote()
+		if err != nil {
+			return err
+		}
+		first, err = s.loadAnyRevision(note.RevisionID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(first.hash()); got != startSchemaHash || got != hex.EncodeToString(first.storedHash) {
+		t.Errorf("the start schema has the hash %s, and stored is %x", got, first.storedHash)
+	}
+	if again, err := ParseProperties([]byte(first.Properties.String())); err != nil || again != first.Properties {
+		t.Errorf("the start schema is not in the usual form: %v, %v", err, again)
+	}
+	requireHealthy(t, notebook)
+}
+
+func readSchemaOf(t *testing.T, notebook *Notebook) (Schema, string) {
+	t.Helper()
+	schema, revisionID, err := notebook.Schema(t.Context(), Owner())
+	return must(t, schema, err), revisionID
+}
+
+// changeSchema saves a change that has to be accepted.
+func changeSchema(t *testing.T, notebook *Notebook, change func(*Schema)) Schema {
+	t.Helper()
+	schema, revisionID := readSchemaOf(t, notebook)
+	change(&schema)
+	_, err := notebook.SaveSchema(t.Context(), Owner(), revisionID, schema)
+	must(t, 0, err)
+	saved, _ := readSchemaOf(t, notebook)
+	return saved
+}
+
+// reasonsOf writes the problems of an error in the form "property reason value".
+func reasonsOf(err error) (reasons []string) {
+	broken, isBroken := err.(*BrokenRulesError)
+	if !isBroken {
+		return nil
+	}
+	for _, problem := range broken.Problems {
+		reasons = append(reasons, strings.TrimSpace(problem.Property+" "+problem.Reason+" "+problem.Value))
+	}
+	return reasons
+}
+
+func requireReasons(t *testing.T, action string, err error, want ...string) {
+	t.Helper()
+	if got := reasonsOf(err); !slices.Equal(got, want) {
+		t.Errorf("%s: got %q (%v), want %q", action, got, err, want)
+	}
+}
+
+func TestStartSchemaFitsItsOwnRules(t *testing.T) {
+	schema, _ := readSchemaOf(t, newNotebook(t))
+	if problems := schema.problems(); len(problems) > 0 {
+		t.Errorf("got %+v", problems)
+	}
+	for name, kind := range map[string]string{"web": KindSource, "article": KindSource, "book": KindSource, "media": KindSource, "document": KindSource,
+		"journal": KindNote, "idea": KindNote, "draft": KindNote, "person": KindEntity, "organization": KindEntity, "topic": KindEntity, "thing": KindEntity} {
+		if rule := schema.Types[name]; rule.Kind != kind || rule.MeantFor == "" {
+			t.Errorf("%s is %+v", name, rule)
+		}
+	}
+	if len(schema.Types) != 12 || len(schema.Properties) != 6 || schema.Today != "journal" {
+		t.Errorf("got %+v", schema)
+	}
+	if got := schema.Suggested(KindLiterature, ""); !slices.Equal(got, []string{"location"}) {
+		t.Errorf("a literature note suggests %q", got)
+	}
+}
+
+func TestSaveSchema(t *testing.T) {
+	notebook := newNotebook(t)
+	person := createAs(t, notebook, Owner(), Content{Title: "Kim", Kind: KindEntity, Properties: propertiesOf(t, `{"type":"person"}`)}, false)
+	schema, first := readSchemaOf(t, notebook)
+	save := func(startedFrom string, change func(*Schema)) (string, error) {
+		changed, _ := readSchemaOf(t, notebook)
+		change(&changed)
+		problems, err := notebook.CheckSchema(t.Context(), Owner(), changed)
+		must(t, 0, err)
+		revisionID, err := notebook.SaveSchema(t.Context(), Owner(), startedFrom, changed)
+		if (len(problems) > 0) != (len(reasonsOf(err)) > 0) {
+			t.Errorf("the test finds %+v, and the save says %v", problems, err)
+		}
+		return revisionID, err
+	}
+	if same, err := save(first, func(*Schema) {}); must(t, same, err) != first {
+		t.Error("a save without a difference makes a revision")
+	}
+	second, err := save(first, func(s *Schema) {
+		s.Properties["episode"] = PropertyRule{Form: FormNumber}
+		s.Types["podcast"] = TypeRule{Kind: KindSource, MeantFor: "One episode", Requires: []string{"url"}, Suggests: []string{"episode"}}
+	})
+	must(t, second, err)
+	saved, revisionID := readSchemaOf(t, notebook)
+	schema.Properties["episode"], schema.Types["podcast"] = saved.Properties["episode"], saved.Types["podcast"]
+	if revisionID != second || !reflect.DeepEqual(saved, schema) || saved.Types["podcast"].MeantFor != "One episode" {
+		t.Errorf("got %+v, want %+v", saved, schema)
+	}
+	_, err = save(first, func(s *Schema) { s.Today = "idea" })
+	requireError(t, "a change of an older schema", err, ErrConflict)
+
+	for name, test := range map[string]struct {
+		change func(*Schema)
+		want   []string
+	}{
+		"fixed property":      {func(s *Schema) { s.Properties["date"] = PropertyRule{Form: FormText} }, []string{"property date reserved date"}},
+		"name of a property":  {func(s *Schema) { s.Properties[" x"] = PropertyRule{Form: FormText} }, []string{"property  x bad_name  x"}},
+		"form":                {func(s *Schema) { s.Properties["x"] = PropertyRule{Form: "color"} }, []string{"property x unknown_form color"}},
+		"destination":         {func(s *Schema) { s.Properties["x"] = PropertyRule{Form: FormText, To: &Destination{Kind: KindEntity}} }, []string{"property x destination_without_links text"}},
+		"kind of destination": {func(s *Schema) { s.Properties["x"] = PropertyRule{Form: FormLink, To: &Destination{Kind: KindInbox}} }, []string{"property x unknown_kind inbox"}},
+		"type of destination": {func(s *Schema) {
+			s.Properties["x"] = PropertyRule{Form: FormLink, To: &Destination{Kind: KindEntity, Types: []string{"book", "nobody"}}}
+		}, []string{"property x type_of_other_kind book", "property x unknown_type nobody"}},
+		"name of a type": {func(s *Schema) { s.Types[""] = TypeRule{Kind: KindNote} }, []string{"type  bad_name"}},
+		"kind of a type": {func(s *Schema) { s.Types["x"] = TypeRule{Kind: kindSchema} }, []string{"type x unknown_kind schema"}},
+		"properties of a type": {func(s *Schema) {
+			s.Types["x"] = TypeRule{Kind: KindNote, Requires: []string{"type", "nothing", "url"}, Suggests: []string{"url", "date"}}
+		}, []string{"type x reserved type", "type x unknown_property nothing", "type x repeated url"}},
+		"type of today":         {func(s *Schema) { s.Today = "book" }, []string{"today type_of_other_kind book"}},
+		"unknown type of today": {func(s *Schema) { s.Today = "x" }, []string{"today unknown_type x"}},
+		"property in use":       {func(s *Schema) { delete(s.Properties, "episode") }, []string{"type podcast unknown_property episode"}},
+		"type in use":           {func(s *Schema) { delete(s.Types, "person") }, []string{"property authors unknown_type person", "type person in_use person"}},
+		"other kind for a type": {func(s *Schema) {
+			s.Types["person"] = TypeRule{Kind: KindNote}
+		}, []string{"property authors type_of_other_kind person", "type person in_use person"}},
+	} {
+		_, err := save(second, test.change)
+		requireReasons(t, name, err, test.want...)
+	}
+	if _, now := readSchemaOf(t, notebook); now != second {
+		t.Error("a refused schema was saved")
+	}
+
+	// Only a live note keeps its type.
+	deleteNote(t, notebook, person.ID)
+	changeSchema(t, notebook, func(s *Schema) {
+		delete(s.Types, "person")
+		s.Properties["authors"] = PropertyRule{Form: FormText}
+	})
+	history := countIn(t, notebook, "revisions WHERE note_id = ?", SchemaID)
+	if history != 3 {
+		t.Errorf("the schema has %d revisions, want 3", history)
+	}
+	requireHealthy(t, notebook)
+}
+
+// A later version can add what this one does not know. A change of something else must keep it, byte for byte.
+func TestSchemaKeepsWhatItDoesNotUnderstand(t *testing.T) {
+	notebook := newNotebook(t)
+	note := schemaNoteOf(t, notebook)
+	strange, err := note.Properties.With(map[string]json.RawMessage{"rule x": json.RawMessage(`[1.50]`), "type book": json.RawMessage(`{"color":"red","kind":"source"}`),
+		"property mood": json.RawMessage(`{"form":"color"}`), "type broken": json.RawMessage(`"x"`), "property date": json.RawMessage(`{"form":"number"}`)}, nil)
+	replaceSchema(t, notebook, must(t, strange, err))
+	schema := changeSchema(t, notebook, func(s *Schema) { s.Types["trip"] = TypeRule{Kind: KindNote} })
+	if schema.Types["book"].Kind != KindSource || schema.Properties["mood"].Form != "color" || schema.Types["broken"].Kind != "" {
+		t.Errorf("got %+v", schema)
+	}
+	if rule, isKnown := schema.Property("date"); !isKnown || rule.Form != FormDate {
+		t.Errorf("a date has the rule %+v", rule)
+	}
+	want, err := strange.With(map[string]json.RawMessage{"type trip": json.RawMessage(`{"kind":"note"}`)}, nil)
+	if got := schemaNoteOf(t, notebook).Properties; got != must(t, want, err) {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+	createAs(t, notebook, Owner(), Content{Title: "Sad", Kind: KindEntity, Properties: propertiesOf(t, `{"type":"topic","mood":[1]}`)}, false)
+}
+
+func schemaNoteOf(t *testing.T, notebook *Notebook) (note Note) {
+	t.Helper()
+	err := notebook.read(t.Context(), Owner(), func(s *session) (err error) {
+		note, err = s.loadSchemaNote()
+		return err
+	})
+	return must(t, note, err)
+}
+
+// replaceSchema saves what SaveSchema would refuse, as sync can.
+func replaceSchema(t *testing.T, notebook *Notebook, properties Properties) {
+	t.Helper()
+	err := notebook.write(t.Context(), Owner(), owner, func(s *session) error {
+		current, err := s.loadSchemaNote()
+		if err != nil {
+			return err
+		}
+		next := current.state()
+		next.Properties = properties
+		_, err = s.replace(current, next, nil)
+		return err
+	})
+	must(t, 0, err)
+}
+
+// Two devices can remove and use the same thing. What that leaves must stop neither the notes nor the next change of the schema.
+func TestSchemaWithGaps(t *testing.T) {
+	notebook := newNotebook(t)
+	without, err := schemaNoteOf(t, notebook).Properties.With(nil, []string{"property authors", "type journal", "type person"})
+	replaceSchema(t, notebook, must(t, without, err))
+	_, err = notebook.Create(t.Context(), Owner(), Content{Title: "Cosmos", Kind: KindSource, Properties: propertiesOf(t, `{"type":"book"}`)}, false)
+	requireReasons(t, "a property without a form is still required", err, "authors missing")
+	createAs(t, notebook, Owner(), Content{Title: "Cosmos", Kind: KindSource, Properties: propertiesOf(t, `{"type":"book","authors":5}`)}, false)
+	_, _, err = notebook.Today(t.Context(), Owner(), hiddenDay)
+	requireError(t, "today", err, ErrNoTodayType)
+	if schema := changeSchema(t, notebook, func(s *Schema) { s.Types["trip"] = TypeRule{Kind: KindNote} }); schema.Today != "" {
+		t.Errorf("today is still %q", schema.Today)
+	}
+}
+
+func TestSchemaIsShownNowhereElse(t *testing.T) {
+	notebook := newNotebook(t)
+	createNote(t, notebook, "Links", "[[Schema]] printed")
+	for _, viewer := range []Viewer{Owner(), Agent("robot", WriteAccess)} {
+		_, err := notebook.Get(t.Context(), viewer, SchemaID)
+		requireError(t, "read", err, ErrNotFound)
+		_, revisionID, err := notebook.Schema(t.Context(), viewer)
+		must(t, 0, err)
+		_, err = notebook.Edit(t.Context(), viewer, SchemaID, revisionID, Change{Body: pointer("x")})
+		requireError(t, "edit", err, ErrNotFound)
+		_, err = notebook.Append(t.Context(), viewer, SchemaID, "x")
+		requireError(t, "append", err, ErrNotFound)
+		_, err = notebook.Delete(t.Context(), viewer, SchemaID, revisionID)
+		requireError(t, "delete", err, ErrNotFound)
+		_, err = notebook.Revisions(t.Context(), viewer, SchemaID, Page{})
+		requireError(t, "history", err, ErrNotFound)
+		_, err = notebook.Revision(t.Context(), viewer, revisionID)
+		requireError(t, "revision", err, ErrNotFound)
+		_, err = notebook.Graph(t.Context(), viewer, SchemaID, 1, BothDirections)
+		requireError(t, "graph", err, ErrNotFound)
+		_, err = notebook.Resolve(t.Context(), viewer, "schema")
+		requireError(t, "title", err, ErrNotFound)
+		if got := search(t, notebook, viewer, "printed"); !slices.Equal(got, []string{"Links"}) {
+			t.Errorf("a search finds %q", got)
+		}
+		listed, err := notebook.List(t.Context(), viewer, Filter{}, Page{})
+		kinds, kindsErr := notebook.Kinds(t.Context(), viewer, WholeList)
+		unresolved, linksErr := notebook.UnresolvedLinks(t.Context(), viewer, WholeList)
+		if must(t, listed, err).Total != 1 || !slices.Equal(must(t, kinds, kindsErr).Items, []KindCount{{KindInbox, 1}}) || must(t, unresolved, linksErr).Total != 1 {
+			t.Errorf("%d notes, %+v, %+v", listed.Total, kinds, unresolved)
+		}
+	}
+	_, revisionID := readSchemaOf(t, notebook)
+	_, err := notebook.Edit(t.Context(), Owner(), SchemaID, revisionID, Change{Hidden: pointer(true)})
+	requireError(t, "hide", err, ErrNotFound)
+	requireError(t, "purge", notebook.Purge(t.Context(), Owner(), SchemaID, revisionID), ErrNotFound)
+	createNote(t, notebook, "Schema", "The title is free.")
+
+	executeSQL(t, notebook, removeSchema)
+	problems, err := notebook.Check(t.Context(), Owner())
+	if must(t, problems, err); len(problems) != 1 || problems[0].NoteID != SchemaID {
+		t.Errorf("without the schema: %+v", problems)
+	}
+}
+
+// Both sides change the schema before they ever met. The common start makes that an ordinary merge.
+func TestSchemaMergesByEntry(t *testing.T) {
+	w := newSyncWorld(t, 2)
+	a, b := w.devices[0], w.devices[1]
+	changeSchema(t, a.Notebook, func(s *Schema) {
+		s.Types["podcast"] = TypeRule{Kind: KindSource, Requires: []string{"url"}}
+		delete(s.Properties, "rating")
+	})
+	changeSchema(t, b.Notebook, func(s *Schema) {
+		s.Types["trip"] = TypeRule{Kind: KindNote}
+		s.Types["book"] = TypeRule{Kind: KindSource, Requires: []string{"authors", "date"}}
+		s.Today = "idea"
+	})
+	w.settle()
+	for _, place := range w.places() {
+		schema, _ := readSchemaOf(t, place.Notebook)
+		_, hasRating := schema.Properties["rating"]
+		if schema.Types["podcast"].Kind != KindSource || schema.Types["trip"].Kind != KindNote || len(schema.Types["book"].Requires) != 2 || schema.Today != "idea" || hasRating {
+			t.Errorf("%s has %+v", place.name, schema)
+		}
+		conflicts, err := place.OpenConflicts(t.Context(), Owner(), SchemaID, Page{})
+		if must(t, conflicts, err).Total != 0 {
+			t.Errorf("%s has a conflict", place.name)
+		}
+	}
+
+	// One entry changed twice: the version of the server stays, and the other one is not lost.
+	changeSchema(t, a.Notebook, func(s *Schema) { s.Types["trip"] = TypeRule{Kind: KindNote, MeantFor: "From A"} })
+	changeSchema(t, b.Notebook, func(s *Schema) { s.Types["trip"] = TypeRule{Kind: KindNote, MeantFor: "From B"} })
+	w.settle()
+	for _, place := range w.places() {
+		schema, _ := readSchemaOf(t, place.Notebook)
+		separate := requireOneConflict(t, place, SchemaID)
+		if schema.Types["trip"].MeantFor != "From A" || readSchema(separate.Properties).Types["trip"].MeantFor != "From B" {
+			t.Errorf("%s has %q, and the conflict note %s", place.name, schema.Types["trip"].MeantFor, separate.Properties)
+		}
+	}
+	deleteNote(t, a.Notebook, requireOneConflict(t, a, SchemaID).ID)
+	w.settle()
+}
+
+func TestSchemaFromOutsideMustStayASchema(t *testing.T) {
+	w := newSyncWorld(t, 1)
+	_, revisionID := readSchemaOf(t, w.server.Notebook)
+	for name, change := range map[string]func(*SharedRevision){
+		"hidden": func(r *SharedRevision) { r.Hidden = true }, "deleted": func(r *SharedRevision) { r.Deleted = true },
+		"another kind": func(r *SharedRevision) { r.Content.Kind = KindNote },
+	} {
+		made := SharedRevision{ID: hostileID, NoteID: SchemaID, ParentID: revisionID, Created: w.time, NoteCreated: time.UnixMilli(1798761600000), Author: "owner",
+			Content: Content{Title: "Schema", Kind: kindSchema}}
+		if _, err := rehashed(made).check(); err != nil {
+			t.Fatal(err)
+		}
+		change(&made)
+		_, err := rehashed(made).check()
+		requireError(t, name, err, ErrBadRevision)
+	}
+}
+
+func TestToday(t *testing.T) {
+	notebook := newNotebook(t)
+	note, isNew, err := notebook.Today(t.Context(), Agent("robot", AppendAccess), hiddenDay)
+	if must(t, note, err); !isNew || note.Title != "2027-01-02" || note.Kind != KindNote || note.Properties != propertiesOf(t, `{"date":"2027-01-02","type":"journal"}`) {
+		t.Errorf("got %+v, new: %v", note, isNew)
+	}
+	again, isNew, err := notebook.Today(t.Context(), Owner(), hiddenDay)
+	if must(t, again, err); isNew || again.RevisionID != note.RevisionID {
+		t.Errorf("the second time: %+v, new: %v", again, isNew)
+	}
+	next := hiddenDay.AddDate(0, 0, 1)
+	changeSchema(t, notebook, func(s *Schema) {
+		s.Types["day"] = TypeRule{Kind: KindNote, Requires: []string{"date"}}
+		s.Today = "day"
+	})
+	other, _, err := notebook.Today(t.Context(), Owner(), next)
+	if typeName, _ := must(t, other, err).Properties.text("type"); typeName != "day" {
+		t.Errorf("got %+v", other)
+	}
+	deleteNote(t, notebook, other.ID)
+	if schema := changeSchema(t, notebook, func(s *Schema) { delete(s.Types, "day") }); schema.Today != "" {
+		t.Errorf("today is still %q", schema.Today)
+	}
+	_, _, err = notebook.Today(t.Context(), Owner(), next)
+	requireError(t, "without a type", err, ErrNoTodayType)
+	if found, _, err := notebook.Today(t.Context(), Owner(), hiddenDay); must(t, found, err).ID != note.ID {
+		t.Errorf("a note that is there needs no type: got %+v", found)
+	}
+	requireHealthy(t, notebook)
+}
+
+// Everybody waits while the schema is saved.
+func TestSavingASchemaIsQuick(t *testing.T) {
+	const count, most = 5000, 500 * time.Millisecond
+	notebook := newNotebook(t)
+	executeSQL(t, notebook, `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?)
+		INSERT INTO notes (id, revision_id, hidden, created_at, updated_at, title, title_key, kind, aliases, properties, body)
+		SELECT 'n' || x, (SELECT revision_id FROM notes), 0, 1, 1, 't' || x, 't' || x, 'entity', '[]', '{"type":"person"}', printf('%5000s', '') FROM c`, count)
+	started := time.Now()
+	changeSchema(t, notebook, func(s *Schema) { delete(s.Types, "thing") })
+	elapsed := time.Since(started)
+	t.Logf("%v", elapsed)
+	if elapsed > most {
+		t.Error(fmt.Sprintf("it took %v with %d notes, want at most %v", elapsed, count, most))
+	}
+}

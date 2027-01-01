@@ -327,7 +327,7 @@ func TestEditor(t *testing.T) {
 
 func TestBatches(t *testing.T) {
 	h := newVault(t)
-	got := h.runWithInput(`[{"title":"A","body":"a\r\n","aliases":["AA"],"kind":"topic","properties":{"n":1.50}}, {"title":"a"}, {"title":"B","titel":1}, {"title":"C","title":"D"},
+	got := h.runWithInput(`[{"title":"A","body":"a\r\n","aliases":["AA"],"kind":"entity","properties":{"type":"topic","n":1.50}}, {"title":"a"}, {"title":"B","titel":1}, {"title":"C","title":"D"},
 		{"title":"\ud800"}, 5, {"title":"E","hidden":true}]`, "create", "--batch", "-", "--json")
 	found := got.document()
 	found.require("total", "7")
@@ -368,7 +368,7 @@ func TestBatches(t *testing.T) {
 	note.require("body", "a\r\n")
 	note.require("properties.m.0", "1")
 	note.require("aliases.0", "A")
-	if properties := note.get("properties").(map[string]any); len(properties) != 1 {
+	if properties := note.get("properties").(map[string]any); len(properties) != 2 {
 		t.Errorf("got the properties %v", properties)
 	}
 	if text := h.run("edit", "--batch", h.write("batch.json", `[]`)); text.code != 0 || text.output != "0 saved, 0 failed\n" {
@@ -434,12 +434,12 @@ func TestInbox(t *testing.T) {
 		if title := note.text("title"); !strings.HasSuffix(title, test.title) && !strings.HasSuffix(title, test.title+" 2") {
 			t.Errorf("%q: got the title %q", test.arguments, title)
 		}
-		if body := note.text("body"); !strings.HasPrefix(body, "#inbox\n\n"+test.body) {
+		if body := note.text("body"); !strings.HasPrefix(body, test.body) {
 			t.Errorf("%q: got %q", test.arguments, body)
 		}
 	}
 	h.json("inbox", "list").require("total", "6")
-	h.json("tags").require("total", "1")
+	h.json("tags").require("total", "0")
 }
 
 func TestBackupAndRestore(t *testing.T) {

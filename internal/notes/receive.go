@@ -70,6 +70,9 @@ func (r SharedRevision) check() (checkedRevision, error) {
 	if r.NoteCreated.UTC().Year() < 1 || r.Created.Before(r.NoteCreated) || r.Created.UTC().Year() > 9999 {
 		return refuse("it is from %v and its note from %v, which cannot be", r.Created, r.NoteCreated)
 	}
+	if r.NoteID == SchemaID && (r.Hidden || r.Deleted || r.Content.Kind != kindSchema) {
+		return refuse("the note with the schema can be neither hidden nor deleted, nor get another kind")
+	}
 	content, err := r.Content.clean()
 	if err != nil {
 		return refuse("%w", err)

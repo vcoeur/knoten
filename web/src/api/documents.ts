@@ -223,4 +223,6 @@ export interface ErrorDocument {
   id?: string;
   current_revision?: string;
   taken_by?: string;
+  /** What is wrong with a note. `reason` is a code, and `value` is empty if something is missing. */
+  problems?: { property: string; reason: string; value: string }[];
 }

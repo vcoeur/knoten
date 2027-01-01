@@ -105,6 +105,8 @@ const (
 	FindingLinkAmbiguous     = "link_ambiguous"
 	FindingAttachmentMissing = "attachment_missing"
 	FindingAttachmentName    = "attachment_name_changed"
+	// FindingInbox is a note that does not fit the schema, so it is in the inbox.
+	FindingInbox = "put_in_inbox"
 	// FindingHiddenToBeSafe is a note that was hidden because a line in its file says so, in another way than an export does.
 	FindingHiddenToBeSafe = "hidden_to_be_safe"
 	// What to look at.
@@ -160,7 +162,7 @@ func Import(ctx context.Context, notebook *notes.Notebook, viewer notes.Viewer, 
 	defer root.Close()
 	run := newImporter(ctx, notebook, root, place, options)
 	run.report.Folder = folder
-	steps := []func() error{run.scan, run.readFiles, run.readNotes, run.identify, run.compare, run.reportUnused}
+	steps := []func() error{run.scan, run.readFiles, run.readNotes, run.identify, run.fit, run.compare, run.reportUnused}
 	if options.DryRun {
 		steps = append(steps, run.checkNotes, run.countLinks)
 	} else {

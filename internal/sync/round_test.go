@@ -361,7 +361,7 @@ func TestTheStatusNeedsNoServer(t *testing.T) {
 	alone := newDatabase(t, "alone")
 	createIn(t, alone.book, "Tree", "An oak.")
 	status := check(alone.Status(t.Context()))(t)
-	if status.Connection != nil || status.HasSynced || status.NotesToSend != 1 || status.NotesToHide != 0 {
+	if status.Connection != nil || status.HasSynced || status.NotesToSend != 2 || status.NotesToHide != 0 { // With the schema.
 		t.Errorf("without a server: %+v", status)
 	}
 

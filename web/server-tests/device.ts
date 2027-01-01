@@ -44,7 +44,7 @@ export class TestDevice {
 
   /** Returns the id and the title of the conflict note. */
   async sendConflict(firstId: string, version: Version): Promise<{ id: string; title: string }> {
-    const { kind = "note", properties = "{}", hidden = false, aliases = [], body } = version;
+    const { kind = "inbox", properties = "{}", hidden = false, aliases = [], body } = version;
     const title = `${version.title} (conflict, 2026-12-26, ${this.name})`;
     const [id, revision, now, author] = [newNoteId(), newRevisionId(), Date.now(), `conflict:${firstId}`];
     const dates = [String(now), String(now)];

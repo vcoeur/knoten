@@ -348,7 +348,7 @@ it("ignores a late answer for another page of a list", async () => {
     data: Array.from({ length: 3 }, (_, position) => ({
       id: `${name}${position}`,
       title: `${name} ${position}`,
-      kind: "fleeting",
+      kind: "inbox",
       hidden: false,
       created: "2026-12-26T00:00:00Z",
       updated: "2026-12-26T00:00:00Z",

@@ -263,6 +263,41 @@ var migrations = []string{
 	) STRICT;
 
 	CREATE INDEX notes_live_created ON notes(created_at, id) WHERE deleted_at IS NULL`,
+
+	// The schema with which everybody starts: see schema.go in the notes package. Its first revision is the same in every database, so
+	// that changes made on two devices before their first sync have a common start. The hash is over all of it.
+	`INSERT INTO notes (id, revision_id, hidden, created_at, updated_at, deleted_at, title, title_key, kind, aliases, properties, body)
+		VALUES ('00000000-0000-4000-8000-736368656d61', 'KNOTENSCHEMAFIRSTREVISION2', 0, 1798761600000, 1798761600000, NULL,
+			'Schema', 'schema', 'schema', '[]', '{'
+			|| '"property authors":{"form":"link","several":true,"to":{"kind":"entity","types":["person","organization"]}},'
+			|| '"property doi":{"form":"text"},'
+			|| '"property location":{"form":"text"},'
+			|| '"property organizations":{"form":"link","several":true,"to":{"kind":"entity","types":["organization"]}},'
+			|| '"property rating":{"form":"number"},'
+			|| '"property url":{"form":"url"},'
+			|| '"today":"journal",'
+			|| '"type article":{"kind":"source","meant_for":"An article in a journal, a newspaper or a magazine","requires":["authors"],"suggests":["date","doi","url","files"]},'
+			|| '"type book":{"kind":"source","meant_for":"A printed or electronic book","requires":["authors"],"suggests":["date","files"]},'
+			|| '"type document":{"kind":"source","meant_for":"A file that is not published, such as a report, a letter or a manual","requires":["files"],"suggests":["date","authors"]},'
+			|| '"type draft":{"kind":"note","meant_for":"A text that is not finished"},'
+			|| '"type idea":{"kind":"note","meant_for":"One thought that makes sense by itself"},'
+			|| '"type journal":{"kind":"note","meant_for":"What belongs to one day","requires":["date"]},'
+			|| '"type media":{"kind":"source","meant_for":"A video, a podcast, a talk or a film","requires":["url"],"suggests":["date","authors"]},'
+			|| '"type organization":{"kind":"entity","meant_for":"A company, an association, a school or an institution","suggests":["url"]},'
+			|| '"type person":{"kind":"entity","meant_for":"A person","suggests":["url"]},'
+			|| '"type thing":{"kind":"entity","meant_for":"Anything else that has a name, such as a product, a place or a tool","suggests":["url"]},'
+			|| '"type topic":{"kind":"entity","meant_for":"A subject that several notes are about","suggests":["url"]},'
+			|| '"type web":{"kind":"source","meant_for":"A page on a website","requires":["url"],"suggests":["date","authors"]}'
+			|| '}', '');
+	INSERT INTO revisions (id, note_id, parent_withheld, created_at, note_created_at, author, unsent, hash, hidden, deleted,
+			title, kind, aliases, properties, body)
+		SELECT revision_id, id, 0, updated_at, created_at, 'import', 0,
+			x'e74c202f18d0ad73df0de1cded031f511a3d2cfdbf6a997f891ab167904af32c',
+			hidden, 0, title, kind, aliases, properties, body
+		FROM notes WHERE id = '00000000-0000-4000-8000-736368656d61';
+	INSERT INTO changes (mark) VALUES (lower(hex(randomblob(8))));
+	INSERT INTO note_sync SELECT n.number, (SELECT max(number) FROM changes), NULL, ''
+		FROM notes n WHERE n.id = '00000000-0000-4000-8000-736368656d61'`,
 }
 
 // migrate applies the missing changes in one transaction: the database gets all of them or none.

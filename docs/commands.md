@@ -82,7 +82,7 @@ Text for people never contains control characters from notes: they are shown as 
 **Many at once.** `knoten create --batch FILE` and `knoten edit --batch FILE` read a JSON list. An item that fails does not stop the others, and each one is reported.
 
 ```json
-[{"title": "Tree", "kind": "topic", "body": "...", "aliases": ["Trees"], "properties": {"height": 12}, "hidden": false}]
+[{"title": "Tree", "kind": "entity", "body": "...", "aliases": ["Trees"], "properties": {"type": "topic", "height": 12}, "hidden": false}]
 ```
 
 ```json
@@ -114,8 +114,8 @@ For a note with the title "show", write `knoten history -- show`.
 
 | Command | What it does |
 |---|---|
-| `knoten inbox add TEXT` | Makes a note of the kind `fleeting` with the tag `#inbox` from a text, a file or a web address |
-| `knoten inbox list` | Lists them. A note leaves this list when you change its kind or remove the tag |
+| `knoten inbox add TEXT` | Makes a note of the kind `inbox` from a text, a file or a web address |
+| `knoten inbox list` | Lists them. A note leaves this list when it gets another kind |
 
 A file is recognised because it exists, and a web address by `http://` or `https://`. `--as-text`, `--as-file` and `--as-url` decide it, and `--body-file` gives a longer text. A web address is only written down: nothing is downloaded.
 
@@ -252,7 +252,7 @@ A shell shows another code if the program is killed by a signal, for example 141
 | `title_taken` | 1 | Another note has this title: see `taken_by`, its id |
 | `in_trash`, `not_in_trash` | 1 | The note must be restored first, or is not in the trash |
 | `over_limit` | 1 | A note or a name is larger than allowed |
-| `invalid` | 1 | A title, a kind, a text, properties, a file name, a password, a token, a pairing code or the name of a device cannot be used |
+| `invalid` | 1 | A title, a text, properties, a file name, a password, a token, a pairing code or the name of a device cannot be used, or a note breaks a rule of [the schema](internals.md#the-schema): `problems` then has up to 100 of them, each with its `property`, a `reason` and the `value` |
 | `forbidden` | 1 | This agent may not do that |
 | `confirmation_needed` | 1 | The command needs `--yes` |
 | `no_database` | 1 | There is no database at this place |

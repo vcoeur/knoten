@@ -12,13 +12,19 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Kinds that every knoten knows. Any other word made of lowercase letters, digits and hyphens is allowed too.
+// The kinds of notes. The owner defines the types of each of the first four: see Schema. Notes from before version 2 can have any other
+// word made of lowercase letters, digits and hyphens.
 const (
-	KindNote    = "note"
-	KindSource  = "source"
-	KindPerson  = "person"
-	KindTopic   = "topic"
-	KindJournal = "journal"
+	// KindSource is for one content that exists outside.
+	KindSource = "source"
+	// KindLiterature is for what one source says, in the words of the user.
+	KindLiterature = "literature"
+	// KindNote is for what the user writes.
+	KindNote = "note"
+	// KindEntity is for a person, an organization, a topic or a thing.
+	KindEntity = "entity"
+	// KindInbox is for what nobody has sorted yet. It has no rules.
+	KindInbox = "inbox"
 )
 
 var (
@@ -104,6 +110,7 @@ func fitsIndex(title string) bool {
 
 var kindPattern = regexp.MustCompile(`^[a-z0-9-]+$`)
 
+// checkKind accepts more than the kinds above, because sync brings old revisions. Which kinds can be chosen is for judge.
 func checkKind(kind string) error {
 	if len(kind) > MaxNameSize {
 		return fmt.Errorf("%w: its kind has %d bytes, and the most is %d", ErrTooLong, len(kind), MaxNameSize)
@@ -144,7 +151,7 @@ func (c Content) clean() (Content, error) {
 		return Content{}, err
 	}
 	if c.Kind == "" {
-		c.Kind = KindNote
+		c.Kind = KindInbox
 	}
 	if err := checkKind(c.Kind); err != nil {
 		return Content{}, err

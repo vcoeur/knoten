@@ -24,7 +24,7 @@ func saveAgain(t *testing.T, notebook *Notebook, viewer Viewer, note Note) (Note
 
 func TestNewRevisionWithoutADifference(t *testing.T) {
 	notebook := newNotebook(t)
-	first := createAs(t, notebook, Owner(), Content{Title: "Tree", Kind: "topic", Body: "[[Leaf]] #wood", Aliases: []string{"Trees"}}, false)
+	first := createAs(t, notebook, Owner(), Content{Title: "Tree", Kind: KindEntity, Properties: aTopic, Body: "[[Leaf]] #wood", Aliases: []string{"Trees"}}, false)
 
 	same, err := notebook.Edit(t.Context(), Owner(), first.ID, first.RevisionID, Change{Body: &first.Body})
 	if must(t, same, err).RevisionID != first.RevisionID {
@@ -169,7 +169,7 @@ func TestCaptureWithAnID(t *testing.T) {
 	}
 	other := must(t, noteOf(notebook.Capture(t.Context(), Owner(), "wood", "Buy wood")), nil) // It has the first title.
 	first, isNew, err := capture("wood")
-	if must(t, first, err); !isNew || first.ID != pageMadeID || first.Hidden || first.Body != "#inbox\n\nwood" || first.Title == other.Title {
+	if must(t, first, err); !isNew || first.ID != pageMadeID || first.Hidden || first.Body != "wood" || first.Title == other.Title {
 		t.Errorf("got %+v, new: %v", first, isNew)
 	}
 	requireSame := func(action string, now Note) {
@@ -182,7 +182,7 @@ func TestCaptureWithAnID(t *testing.T) {
 	requireSame("at once", first)
 	_, _, err = capture("other wood")
 	requireError(t, "another text", err, ErrBadID)
-	requireSame("sorted and hidden", edit(t, notebook, pageMadeID, Change{Title: pointer("Wood"), Kind: pointer("note"), Body: pointer("changed"), Hidden: pointer(true)}))
+	requireSame("sorted and hidden", edit(t, notebook, pageMadeID, Change{Title: pointer("Wood"), Kind: pointer(KindEntity), Properties: &aTopic, Body: pointer("changed"), Hidden: pointer(true)}))
 	trashed := deleteNote(t, notebook, pageMadeID)
 	requireSame("in the trash", trashed)
 	requireHealthy(t, notebook)
@@ -250,7 +250,7 @@ func TestCapturesWithOneIDAtTheSameTime(t *testing.T) {
 			count++
 		}
 	}
-	if count != 1 || countRows(t, notebook, "revisions") != 1 {
-		t.Errorf("%d requests made a note, and there are %d revisions", count, countRows(t, notebook, "revisions"))
+	if revisions := countIn(t, notebook, "revisions WHERE note_id = ?", pageMadeID); count != 1 || revisions != 1 {
+		t.Errorf("%d requests made a note, and there are %d revisions", count, revisions)
 	}
 }

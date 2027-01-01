@@ -159,6 +159,14 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		s.options.SyncNow = func() { isSyncing = true }
 		s.options.SyncState = func(context.Context) (exchange.SyncState, error) { return exampleSyncState(isSyncing), nil }
 	})
+	thing, err := notes.ParseProperties([]byte(`{"type":"thing"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic, err := notes.ParseProperties([]byte(typeOfExample))
+	if err != nil {
+		t.Fatal(err)
+	}
 	create := func(viewer notes.Viewer, content notes.Content, isHidden bool) notes.Note {
 		t.Helper()
 		note, err := r.Notes.Create(t.Context(), viewer, content, isHidden)
@@ -168,16 +176,16 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		return note
 	}
 	file := r.attach("leaf.txt", "text/plain", "Green\n")
-	first := create(notes.Owner(), notes.Content{Title: "Tree", Kind: "topic", Body: "See [[Leaf]].", Aliases: []string{"Trees"}}, false)
+	first := create(notes.Owner(), notes.Content{Title: "Tree", Kind: notes.KindEntity, Properties: topic, Body: "See [[Leaf]].", Aliases: []string{"Trees"}}, false)
 	body := "See [[Leaf|leaves]] and [[Root]]. #wood"
 	tree, err := r.Notes.Edit(t.Context(), notes.Owner(), first.ID, first.RevisionID, notes.Change{Body: &body})
 	if err != nil {
 		t.Fatal(err)
 	}
-	create(notes.Owner(), notes.Content{Title: "Leaf", Kind: "part", Body: "[leaf.txt](attachment:" + file.Hash + ")"}, false)
-	create(notes.Owner(), notes.Content{Title: "Twin", Kind: "part"}, true)
-	create(notes.Agent("helper", notes.WriteAccess), notes.Content{Title: "Twin", Kind: "part"}, false)
-	old := create(notes.Owner(), notes.Content{Title: "Old", Kind: "part"}, false)
+	create(notes.Owner(), notes.Content{Title: "Leaf", Kind: notes.KindEntity, Properties: thing, Body: "[leaf.txt](attachment:" + file.Hash + ")"}, false)
+	create(notes.Owner(), notes.Content{Title: "Twin", Kind: notes.KindEntity, Properties: thing}, true)
+	create(notes.Agent("helper", notes.WriteAccess), notes.Content{Title: "Twin", Kind: notes.KindEntity, Properties: thing}, false)
+	old := create(notes.Owner(), notes.Content{Title: "Old", Kind: notes.KindEntity, Properties: thing}, false)
 	if _, err := r.Notes.Delete(t.Context(), notes.Owner(), old.ID, old.RevisionID); err != nil {
 		t.Fatal(err)
 	}
@@ -206,11 +214,13 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		"$SESSION", sessions[0].ID, "$CODE", "code", "$LAPTOP", r.devices()[0].ID, "$DEVICE_TOKEN", laptop, "$PASSWORD", ownerPassword)
 }
 
+const typeOfExample = `{"type":"topic"}`
+
 // hashOfExample is for the revision in the example of a push. It follows docs/internals.md and not the program, as another device would.
 func hashOfExample(note notes.Note, created string) string {
 	sum := sha256.New()
 	for _, field := range []string{"knoten revision 1", "NEWREVISIONNEWREVISIONNEWR", note.ID, note.RevisionID, "", "false", created, created, "owner",
-		"Tree", "topic", "An oak.", "{}", "false", "false", "1", "Trees"} {
+		"Tree", "entity", "An oak.", typeOfExample, "false", "false", "1", "Trees"} {
 		binary.Write(sum, binary.BigEndian, uint64(len(field)))
 		io.WriteString(sum, field)
 	}

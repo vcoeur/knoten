@@ -134,4 +134,7 @@ func executeSQL(t *testing.T, notebook *Notebook, statement string, arguments ..
 	}
 }
 
+// aTopic is what a note of the kind entity needs. Tests use the two where any kind other than the inbox will do.
+var aTopic = Properties{`{"type":"topic"}`}
+
 func pointer[T any](value T) *T { return &value }

@@ -70,7 +70,7 @@ func (w *syncWorld) takeChanges(device *syncPlace) {
 func TestEveryChangeHasANumber(t *testing.T) {
 	notebook := newNotebook(t)
 	agent := Agent("robot", WriteAccess)
-	last := Position{}
+	last := changesOf(t, notebook, Position{}).Last // After the schema.
 	requireChange := func(action, id string) {
 		t.Helper()
 		list := changesOf(t, notebook, last)
@@ -123,6 +123,7 @@ func TestPagesOfChanges(t *testing.T) {
 	edit(t, notebook, want[2], Change{Body: pointer("later")})
 	want = slices.Concat(want[:2], want[3:], want[2:3])
 	got, position := []string{}, Position{}
+	want = append([]string{SchemaID}, want...)
 	for {
 		list, err := notebook.Changes(t.Context(), Owner(), position, Position{}, 3)
 		for _, note := range must(t, list, err).Notes {
@@ -523,8 +524,8 @@ func TestConflictNote(t *testing.T) {
 	note := w.sharedNote(Content{Title: "Trip", Body: "in Rome\n", Aliases: []string{"Voyage"}})
 	createNote(t, a.Notebook, "Links", "[[Trip]] [[Voyage]] [[Tour]]")
 	edit(t, a.Notebook, note.ID, Change{Body: pointer("Anna in Rome\n")})
-	properties, err := ParseProperties([]byte(`{"n":1.50}`))
-	mine := edit(t, b.Notebook, note.ID, Change{Body: pointer("in Paris\n"), Title: pointer("Tour"), Kind: pointer("topic"),
+	properties, err := ParseProperties([]byte(`{"n":1.50,"type":"topic"}`))
+	mine := edit(t, b.Notebook, note.ID, Change{Body: pointer("in Paris\n"), Title: pointer("Tour"), Kind: pointer(KindEntity),
 		Properties: pointer(must(t, properties, err)), Aliases: pointer([]string{"Voyage", "Holiday"})})
 	w.settle()
 	for _, place := range w.places() {
@@ -745,7 +746,7 @@ func TestHidingReachesConflictNotes(t *testing.T) {
 				t.Fatal(isDone, err)
 			}
 			edit(t, w.server.Notebook, note.ID, Change{Hidden: pointer(true)})
-			edit(t, device.Notebook, note.ID, Change{Kind: pointer("topic")})
+			edit(t, device.Notebook, note.ID, Change{Kind: pointer(KindEntity), Properties: &aTopic})
 		}
 		if !getNote(t, device, note.ID).Hidden || !requireOneConflict(t, device, note.ID).Hidden {
 			t.Error("agents on the device can read the conflict note")
@@ -1019,7 +1020,7 @@ func TestDatabasesFromBeforeSync(t *testing.T) {
 	third := createAs(t, old, Agent("robot", AppendAccess), Content{Title: "Third"}, false)
 	before := databaseText(t, old)
 	err := old.store.Write(t.Context(), func(transaction *sql.Tx) error {
-		_, err := transaction.ExecContext(t.Context(), `DROP TABLE note_sync; DROP TABLE changes; DROP TABLE waiting_revisions; DROP TABLE sync_state;
+		_, err := transaction.ExecContext(t.Context(), removeSchema+`DROP TABLE note_sync; DROP TABLE changes; DROP TABLE waiting_revisions; DROP TABLE sync_state;
 			DROP TABLE sync_wanted; DROP INDEX revisions_conflict; UPDATE revisions SET unsent = 1;
 			DROP TABLE access_devices; DROP TABLE access_pairing_codes; DROP TABLE access_identity;
 			DROP TABLE consulted_notes; DROP INDEX notes_live_created;
@@ -1043,12 +1044,12 @@ func TestDatabasesFromBeforeSync(t *testing.T) {
 		position = list.Last
 		ids, marks[position.Mark] = append(ids, list.Notes[0].NoteID), true
 	}
-	if !slices.Equal(ids, []string{second.ID, first.ID, third.ID}) || len(marks) != 3 {
+	if !slices.Equal(ids, []string{second.ID, first.ID, third.ID, SchemaID}) || len(marks) != 4 {
 		t.Errorf("the changes are %q, with %d marks", ids, len(marks))
 	}
 	unsent, err := notebook.Unsent(t.Context(), Owner(), false, 0, 10)
-	if len(must(t, unsent, err)) != 3 {
-		t.Errorf("%d notes wait to be sent, want 3", len(unsent))
+	if len(must(t, unsent, err)) != 4 {
+		t.Errorf("%d notes wait to be sent, want 4", len(unsent))
 	}
 	w := newSyncWorld(t, 1)
 	w.devices[0].Notebook, w.devices[0].path = notebook, path
@@ -1625,7 +1626,7 @@ func TestDamageOfWhatWaits(t *testing.T) {
 	w := newSyncWorld(t, 1)
 	device := w.devices[0]
 	note := createNote(t, device.Notebook, "Note", "text")
-	head := edit(t, device.Notebook, note.ID, Change{Kind: pointer("topic")}).RevisionID
+	head := edit(t, device.Notebook, note.ID, Change{Kind: pointer(KindEntity), Properties: &aTopic}).RevisionID
 	receive := func() {
 		_, err := w.move(device, w.server, device.name, note.ID, nil, "")
 		must(t, 0, err)

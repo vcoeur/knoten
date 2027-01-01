@@ -322,7 +322,7 @@ func (s *session) checkNewAttachments(content Content, noteID string) error {
 	err = s.queryRow(`SELECT wanted.value FROM json_each(?1) wanted WHERE NOT (
 			EXISTS (SELECT 1 FROM attachments WHERE hash = wanted.value AND `+visibleToAgents+`)
 			OR EXISTS (SELECT 1 FROM revision_attachments u INDEXED BY revision_attachments_hash CROSS JOIN revisions r ON r.sequence = u.revision
-				WHERE u.hash = wanted.value AND r.note_id = ?2 AND `+s.viewer.sees("r")+`))
+				WHERE u.hash = wanted.value AND r.note_id = ?2 AND `+s.viewer.seesRevision("r")+`))
 		LIMIT 1`, string(list), noteID).Scan(&unknown)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil

@@ -92,7 +92,7 @@ func TestOrderOfTheNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for query, want := range map[string][]string{"": {"First", "Second"}, "?order=": {"First", "Second"}, "?order=updated": {"First", "Second"},
-		"?order=created": {"Second", "First"}, "?order=created&limit=1&offset=1": {"First"}, "?order=created&kind=note": {"Second", "First"}} {
+		"?order=created": {"Second", "First"}, "?order=created&limit=1&offset=1": {"First"}, "?order=created&kind=inbox": {"Second", "First"}} {
 		requireTitles(t, r.ask("GET", "/api/v2/notes"+query, "", helper).require(http.StatusOK, `"total":2`), want...)
 	}
 	requireTitles(t, r.asOwner("GET", "/api/v2/notes?order=created", ""), "Second", "Hidden", "First")

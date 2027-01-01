@@ -130,13 +130,13 @@ func (n *Notebook) Revisions(ctx context.Context, viewer Viewer, id string, page
 		if _, err := s.locate(id); err != nil {
 			return err
 		}
-		err := s.queryRow(`SELECT count(*) FROM revisions r WHERE note_id = ? AND `+viewer.sees("r"), id).Scan(&list.Total)
+		err := s.queryRow(`SELECT count(*) FROM revisions r WHERE note_id = ? AND `+viewer.seesRevision("r"), id).Scan(&list.Total)
 		if err != nil {
 			return err
 		}
 		list.Revisions, err = queryAll(s, func(row scanner) (RevisionSummary, error) { return s.scanRevisionSummary(row) },
 			`SELECT `+s.revisionSummaryColumns()+` FROM revisions r
-			WHERE note_id = ? AND `+viewer.sees("r")+` ORDER BY sequence DESC LIMIT ? OFFSET ?`, id, limit, offset)
+			WHERE note_id = ? AND `+viewer.seesRevision("r")+` ORDER BY sequence DESC LIMIT ? OFFSET ?`, id, limit, offset)
 		return err
 	})
 	return list, err
@@ -148,7 +148,7 @@ func (s *session) revisionSummaryColumns() string {
 	if !s.viewer.isOwner() {
 		// The id of a parent that is not shown would reveal that something was left out, so it is the latest one that is shown.
 		author = `''`
-		parent = `(SELECT p.id FROM revisions p WHERE p.note_id = r.note_id AND p.sequence < r.sequence AND ` + s.viewer.sees("p") + `
+		parent = `(SELECT p.id FROM revisions p WHERE p.note_id = r.note_id AND p.sequence < r.sequence AND ` + s.viewer.seesRevision("p") + `
 			ORDER BY p.sequence DESC LIMIT 1)`
 	}
 	return `r.id, r.note_id, ` + parent + `, r.created_at, ` + author + `, r.title, r.hidden, r.deleted`
@@ -181,7 +181,7 @@ func (n *Notebook) RevisionSize(ctx context.Context, viewer Viewer, revisionID s
 	err = n.read(ctx, viewer, func(s *session) error {
 		err := s.queryRow(`SELECT octet_length(r.body) + octet_length(r.properties) + octet_length(r.aliases)
 			FROM revisions r JOIN notes n ON n.id = r.note_id
-			WHERE r.id = ? AND `+viewer.sees("r")+` AND `+viewer.sees("n"), revisionID).Scan(&size)
+			WHERE r.id = ? AND `+viewer.seesRevision("r")+` AND `+viewer.sees("n"), revisionID).Scan(&size)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("revision %s: %w", Shorten(revisionID), ErrNotFound)
 		}
@@ -192,8 +192,17 @@ func (n *Notebook) RevisionSize(ctx context.Context, viewer Viewer, revisionID s
 
 // loadRevision returns a revision that the viewer may see: neither it nor its note may be hidden from the viewer.
 func (s *session) loadRevision(revisionID string) (revision, error) {
+	return s.loadRevisionIf(revisionID, s.viewer.seesRevision("r")+` AND `+s.viewer.sees("n"))
+}
+
+// loadAnyRevision is for what keeps the database in order, as loadAny is.
+func (s *session) loadAnyRevision(revisionID string) (revision, error) {
+	return s.loadRevisionIf(revisionID, "true")
+}
+
+func (s *session) loadRevisionIf(revisionID, condition string) (revision, error) {
 	found, err := scanRevision(s.queryRow(`SELECT `+revisionColumns+` FROM revisions r JOIN notes n ON n.id = r.note_id
-		WHERE r.id = ? AND `+s.viewer.sees("r")+` AND `+s.viewer.sees("n"), revisionID))
+		WHERE r.id = ? AND `+condition, revisionID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return revision{}, fmt.Errorf("revision %s: %w", Shorten(revisionID), ErrNotFound)
 	}

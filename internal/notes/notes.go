@@ -70,7 +70,7 @@ func (e *TitleTakenError) Unwrap() error { return ErrTitleTaken }
 type Content struct {
 	// Title should be unique among live notes, ignoring case: see EqualTitles. The spaces around it are removed.
 	Title string
-	// Kind is a plain word. Empty means KindNote.
+	// Kind is one of the kinds above, or another word in an old note. Empty means KindInbox.
 	Kind string
 	// Body is Markdown, kept byte for byte.
 	Body string
@@ -324,11 +324,29 @@ func scanNote(row scanner) (note Note, number int64, err error) {
 
 // load returns a note that the viewer may see, in the trash or not.
 func (s *session) load(id string) (note Note, number int64, err error) {
-	note, number, err = scanNote(s.queryRow(`SELECT `+noteColumns+` FROM notes n WHERE n.id = ? AND `+s.viewer.sees("n"), id))
+	return s.loadIf(id, s.viewer.sees("n"))
+}
+
+// loadAny also returns a hidden note and the one with the schema. It is for what keeps the database in order, not for an answer.
+func (s *session) loadAny(id string) (note Note, number int64, err error) {
+	return s.loadIf(id, "true")
+}
+
+func (s *session) loadIf(id, condition string) (note Note, number int64, err error) {
+	note, number, err = scanNote(s.queryRow(`SELECT `+noteColumns+` FROM notes n WHERE n.id = ? AND `+condition, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Note{}, 0, fmt.Errorf("note %s: %w", Shorten(id), ErrNotFound)
 	}
 	return note, number, err
+}
+
+// findByTitle returns the note that a link with this title leads to.
+func (s *session) findByTitle(title string) (Note, error) {
+	note, _, err := scanNote(s.queryRow(`SELECT `+noteColumns+` FROM notes n WHERE n.number = `+s.viewer.resolved("?1"), titleKey(title)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Note{}, fmt.Errorf("a note named %q: %w", Shorten(title), ErrNotFound)
+	}
+	return note, err
 }
 
 // locate returns the number of a note that the viewer may see, without reading its content.

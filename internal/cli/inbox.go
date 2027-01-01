@@ -77,7 +77,7 @@ func (v *vault) capture(ctx context.Context, subject, text string) (result, erro
 
 func (p *program) inboxListCommand() *cobra.Command {
 	var pages pageFlags
-	command := p.notesCommand("list", "List the captured notes that still have the tag #inbox, the last changed first",
+	command := p.notesCommand("list", "List the notes of the kind inbox, which nobody has sorted yet, the last changed first",
 		func(ctx context.Context, v *vault, _ []string) (result, error) {
 			return v.listPage(pages, func(page notes.Page) (notes.NoteList, error) { return v.notes.List(ctx, v.viewer, notes.Inbox, page) })
 		})

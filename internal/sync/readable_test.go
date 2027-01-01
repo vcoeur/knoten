@@ -276,7 +276,7 @@ func countAtRandom(t *testing.T, random *rand.Rand, did map[string]int) {
 	for step := range 60 {
 		where := places[random.IntN(len(places))]
 		book := where.book
-		ids := textsIn(t, where.database, `SELECT id FROM notes ORDER BY number`)
+		ids := textsIn(t, where.database, `SELECT id FROM notes WHERE id <> ? ORDER BY number`, notes.SchemaID)
 		if len(ids) < 3 {
 			createIn(t, book, fmt.Sprint("Note ", step), "A line.\n")
 			continue

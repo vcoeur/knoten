@@ -99,7 +99,7 @@ func TestRandomChangesAndRestores(t *testing.T) {
 	if t.Failed() || !isFullGate() {
 		return
 	}
-	for _, event := range []string{"restores", "wrong restores", "purges", "purges taken back", "changes taken back", "full comparisons", "purged notes sent back"} {
+	for _, event := range []string{"restores", "wrong restores", "purges", "purges taken back", "changes taken back", "schema changes", "full comparisons", "purged notes sent back"} {
 		if did[event] == 0 {
 			t.Errorf("it never came to this: %s", event)
 		}
@@ -116,6 +116,9 @@ func (w *restoreWorld) run() {
 	}
 	if w.random.IntN(2) == 0 {
 		createNote(w.t, device.Notebook, "Mine", "mine")
+	}
+	if w.random.IntN(2) == 0 {
+		w.defineType(device, "device")
 	}
 	const calls = 40 // About as many as two rounds have.
 	for range 2 + w.random.IntN(4) {
@@ -201,6 +204,12 @@ func (w *restoreWorld) change(call int) {
 			w.restoreLater(call+1+w.random.IntN(6), "changes taken back", backup)
 		}
 	}
+	if w.random.IntN(4) == 0 {
+		w.changes++
+		w.defineType(w.server, fmt.Sprint("server ", w.changes))
+		w.note(call, "schema changes")
+		return
+	}
 	id := []string{w.start.x, w.start.long}[w.random.IntN(2)]
 	if !has(w.t, w.server, id) {
 		w.createOther(call)
@@ -210,6 +219,14 @@ func (w *restoreWorld) change(call int) {
 	w.takeOutOfTrash(w.server, id)
 	edit(w.t, w.server.Notebook, id, Change{Body: pointer(fmt.Sprintf("change%d %s", w.changes, getNote(w.t, w.server, id).Body))})
 	w.note(call, "changes", id)
+}
+
+func (w *restoreWorld) defineType(place *syncPlace, name string) {
+	schema, revisionID, err := place.Schema(w.t.Context(), Owner())
+	must(w.t, 0, err)
+	schema.Types[name] = TypeRule{Kind: KindNote}
+	_, err = place.SaveSchema(w.t.Context(), Owner(), revisionID, schema)
+	must(w.t, 0, err)
 }
 
 func (w *restoreWorld) createOther(call int) {

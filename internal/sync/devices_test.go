@@ -727,8 +727,8 @@ func (w *world) wrote(where place, what, text string, err error) {
 func (w *world) pick(where place, isAgent, inTrash bool) (note notes.Note, isThere bool) {
 	w.Helper()
 	// In the order in which they came here. The order of their ids would be another one each time.
-	ids := textsIn(w.T, where.database, `SELECT id FROM notes WHERE (deleted_at IS NOT NULL) = ? AND NOT (hidden AND ?) ORDER BY number`,
-		inTrash, isAgent)
+	ids := textsIn(w.T, where.database, `SELECT id FROM notes WHERE (deleted_at IS NOT NULL) = ? AND NOT (hidden AND ?) AND id <> ? ORDER BY number`,
+		inTrash, isAgent, notes.SchemaID)
 	if len(ids) == 0 {
 		return notes.Note{}, false
 	}
@@ -868,9 +868,24 @@ func (w *world) change(where place, note notes.Note) {
 		w.edit(where, owner, note, "properties changed", notes.Change{Properties: &properties})
 	case 5, 6:
 		w.attach(where, note)
+	case 8:
+		w.changeSchema(where)
 	default:
 		w.changeBody(where, owner, note)
 	}
+}
+
+// changeSchema defines one of a few types, so that two devices sometimes change the same one.
+func (w *world) changeSchema(where place) {
+	w.Helper()
+	schema, revisionID, err := where.book.Schema(w.Context(), notes.Owner())
+	if err != nil {
+		w.Fatal(err)
+	}
+	meaning := w.word()
+	schema.Types[fmt.Sprint("type ", w.random.IntN(3))] = notes.TypeRule{Kind: notes.KindNote, MeantFor: meaning}
+	_, err = where.book.SaveSchema(w.Context(), notes.Owner(), revisionID, schema)
+	w.wrote(where, "schema changes", meaning, err)
 }
 
 // hide hides a note. Often it gets a file first, or an agent changes it on the server before that learns of the hiding. Then the device
@@ -896,7 +911,7 @@ func (w *world) hide(where place, note notes.Note) {
 func (w *world) hideWithConflictNote(where place) bool {
 	w.Helper()
 	origins := textsIn(w.T, where.database, `SELECT id FROM notes WHERE NOT hidden AND deleted_at IS NULL
-		AND id IN (SELECT substr(author, 10) FROM revisions WHERE author LIKE 'conflict:%') ORDER BY number`)
+		AND id IN (SELECT substr(author, 10) FROM revisions WHERE author LIKE 'conflict:%') AND id <> ? ORDER BY number`, notes.SchemaID)
 	if len(origins) == 0 {
 		return false
 	}
