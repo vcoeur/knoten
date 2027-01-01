@@ -150,18 +150,41 @@ func (f *pageFlags) page() (notes.Page, error) {
 	return notes.Page{Offset: f.offset, Limit: f.limit}, nil
 }
 
-func addFilter(filter *notes.Filter, flags *pflag.FlagSet) {
-	flags.StringVar(&filter.Kind, "kind", "", "only notes of this `KIND`")
-	flags.StringVar(&filter.Tag, "tag", "", "only notes with this `TAG`")
+type filterFlags struct {
+	plain      notes.Filter
+	properties []string
+}
+
+func (f *filterFlags) addTo(flags *pflag.FlagSet) {
+	flags.StringVar(&f.plain.Kind, "kind", "", "only notes of this `KIND`")
+	flags.StringVar(&f.plain.Type, "type", "", "only notes of this `TYPE`")
+	flags.StringVar(&f.plain.Tag, "tag", "", "only notes with this `TAG`")
+	flags.StringArrayVar(&f.properties, "property", nil, "only notes whose property has this value, as `NAME=VALUE`. A link is found by the title of its note, and a date by its year or month. Can be repeated")
+}
+
+func (f *filterFlags) filter() (notes.Filter, error) {
+	filter := f.plain
+	for _, given := range f.properties {
+		property, err := exchange.PropertyFilter(given)
+		if err != nil {
+			return filter, usageError("--property: %w", err)
+		}
+		filter.Properties = append(filter.Properties, property)
+	}
+	return filter, nil
 }
 
 func (p *program) listCommand() *cobra.Command {
-	var filter notes.Filter
+	var filters filterFlags
 	var pages pageFlags
 	command := p.notesCommand("list", "List notes, the last changed first", func(ctx context.Context, v *vault, _ []string) (result, error) {
+		filter, err := filters.filter()
+		if err != nil {
+			return result{}, err
+		}
 		return v.listPage(pages, func(page notes.Page) (notes.NoteList, error) { return v.notes.List(ctx, v.viewer, filter, page) })
 	})
-	addFilter(&filter, command.Flags())
+	filters.addTo(command.Flags())
 	pages.addTo(command.Flags())
 	return command
 }
@@ -179,11 +202,15 @@ func (v *vault) listPage(pages pageFlags, read func(notes.Page) (notes.NoteList,
 }
 
 func (p *program) searchCommand() *cobra.Command {
-	var filter notes.Filter
+	var filters filterFlags
 	var pages pageFlags
 	command := p.notesCommand("search QUERY", `Find notes with every word. The last word may be incomplete, and "double quotes" keep words together`,
 		func(ctx context.Context, v *vault, arguments []string) (result, error) {
 			page, err := pages.page()
+			if err != nil {
+				return result{}, err
+			}
+			filter, err := filters.filter()
 			if err != nil {
 				return result{}, err
 			}
@@ -200,7 +227,7 @@ func (p *program) searchCommand() *cobra.Command {
 			}
 			return result{data: exchange.NewSearchResults(found), text: text.String() + pageLine(len(found.Results), found.Total, page)}, nil
 		})
-	addFilter(&filter, command.Flags())
+	filters.addTo(command.Flags())
 	pages.addTo(command.Flags())
 	return command
 }

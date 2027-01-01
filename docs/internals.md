@@ -96,7 +96,7 @@ So changes of different definitions on two devices are merged, and two changes o
 
 **Its first revision is the same in every database, byte for byte.** A migration inserts it, with a fixed id, date and hash. So two databases that changed their schema before their first sync have a common start, which a merge needs. It can never change after a release: a later version changes the schema with a revision, or not at all.
 
-**No list, search, link, count or export shows this note**, and no call can read, change, hide or delete it by its id: `Viewer.sees` leaves it out, for the owner too. Only `Schema`, `CheckSchema`, `SaveSchema`, `RenameType` and `RenameProperty` reach it, and what works on whole databases: sync, `Check` and `Repair`. The state of sync counts it among the notes to send once the owner has changed it, so that nobody disconnects while a change of the schema waits. A conflict note of it is an ordinary note, which the owner sees among the conflicts. A device or a server refuses a revision of this note that is hidden, deleted or of another kind.
+**No list, search, link, count or export shows this note**, and no call can read, change, hide or delete it by its id: `Viewer.sees` leaves it out, for the owner too. Only `Schema`, `CheckSchema`, `SaveSchema`, `RenameType`, `RenameProperty`, and `SchemaRevisions` and `SchemaRevision` for its history reach it, and what works on whole databases: sync, `Check` and `Repair`. The state of sync counts it among the notes to send once the owner has changed it, so that nobody disconnects while a change of the schema waits. A conflict note of it is an ordinary note, which the owner sees among the conflicts. A device or a server refuses a revision of this note that is hidden, deleted or of another kind.
 
 `type`, `source`, `date` and `files` are not in the schema, because knoten uses them itself. `source` leads to a note of the kind `source`, `date` is a date, and `files` holds files.
 
@@ -127,7 +127,7 @@ So changes of different definitions on two devices are merged, and two changes o
 - A link leads to a note of the kind and the types in `to`. If there is no such note yet, that is fine, except for the `source` of a literature note.
 - A source with literature notes cannot be deleted or get another kind.
 
-**A save is refused only if it adds a problem.** So a new rule locks no old note, and a note with a kind from before version 2 can still be edited. The error lists the problems, each with the property, a reason as a code, and the value. For a link to a wrong note, its text also names the kind or the type of that note, and what the schema allows.
+**A save is refused only if it adds a problem.** So a new rule locks no old note, and a note with a kind from before version 2 can still be edited. The error lists the problems, each with the property, [a reason as a code](api.md#the-schema), the value, and a sentence. For a link to a wrong note, its text also names the kind or the type of that note, and what the schema allows.
 
 **The rules are checked when a person or an agent saves a note, never by sync.** Two devices can each make a change that is right by itself, such as removing a type and using it. If one side refused the result, they would stay different for good. A restore from the trash is not checked either.
 

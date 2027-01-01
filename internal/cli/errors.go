@@ -60,7 +60,7 @@ var errorFields = map[string]string{
 	"id":               "the note that has changed",
 	"current_revision": "the revision that the note has now",
 	"taken_by":         "the id of the note that has the title",
-	"problems":         "what is wrong with a note: each has a property, a reason as a code, and the value",
+	"problems":         "what is wrong with a note: each has a property, a reason as a code, the value, and a message that says it in words",
 	"close_titles":     "notes with a similar title",
 	"in_trash":         "notes with this name in the trash",
 	"candidates":       "the notes in the trash that have this name",

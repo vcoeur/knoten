@@ -125,20 +125,25 @@ type RevisionList struct {
 
 // Revisions returns the history of a note, latest first. It can return ErrTooSlow.
 func (n *Notebook) Revisions(ctx context.Context, viewer Viewer, id string, page Page) (list RevisionList, err error) {
-	limit, offset := page.limitAndOffset()
 	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		if _, err := s.locate(id); err != nil {
 			return err
 		}
-		err := s.queryRow(`SELECT count(*) FROM revisions r WHERE note_id = ? AND `+viewer.seesRevision("r"), id).Scan(&list.Total)
-		if err != nil {
-			return err
-		}
-		list.Revisions, err = queryAll(s, func(row scanner) (RevisionSummary, error) { return s.scanRevisionSummary(row) },
-			`SELECT `+s.revisionSummaryColumns()+` FROM revisions r
-			WHERE note_id = ? AND `+viewer.seesRevision("r")+` ORDER BY sequence DESC LIMIT ? OFFSET ?`, id, limit, offset)
+		list, err = s.history(id, page)
 		return err
 	})
+	return list, err
+}
+
+func (s *session) history(id string, page Page) (list RevisionList, err error) {
+	limit, offset := page.limitAndOffset()
+	err = s.queryRow(`SELECT count(*) FROM revisions r WHERE note_id = ? AND `+s.viewer.seesRevision("r"), id).Scan(&list.Total)
+	if err != nil {
+		return list, err
+	}
+	list.Revisions, err = queryAll(s, func(row scanner) (RevisionSummary, error) { return s.scanRevisionSummary(row) },
+		`SELECT `+s.revisionSummaryColumns()+` FROM revisions r
+			WHERE note_id = ? AND `+s.viewer.seesRevision("r")+` ORDER BY sequence DESC LIMIT ? OFFSET ?`, id, limit, offset)
 	return list, err
 }
 
@@ -169,10 +174,15 @@ func (n *Notebook) Revision(ctx context.Context, viewer Viewer, revisionID strin
 		if err != nil {
 			return err
 		}
-		found.Content = stored.Content
-		found.RevisionSummary, err = s.scanRevisionSummary(s.queryRow(`SELECT `+s.revisionSummaryColumns()+` FROM revisions r WHERE r.id = ?`, revisionID))
+		found, err = s.describeRevision(stored)
 		return err
 	})
+	return found, err
+}
+
+func (s *session) describeRevision(stored revision) (found Revision, err error) {
+	found.Content = stored.Content
+	found.RevisionSummary, err = s.scanRevisionSummary(s.queryRow(`SELECT `+s.revisionSummaryColumns()+` FROM revisions r WHERE r.id = ?`, stored.id))
 	return found, err
 }
 

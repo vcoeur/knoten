@@ -1,6 +1,6 @@
 # Commands of knoten
 
-One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema --json` describes everything on this page for programs. If you are new to knoten, start with [the guide](guide.md).
+One program, `knoten`, works on one local database. `knoten help COMMAND` shows the flags of a command, and `knoten schema commands --json` describes everything on this page for programs. If you are new to knoten, start with [the guide](guide.md).
 
 ## Start
 
@@ -19,7 +19,7 @@ knoten search "gard"
 | `knoten status` | Shows which database is used, by whom, and how many notes it has. With `--server`, it only asks the running server of the database whether it answers, for 3 seconds at most, and needs no key. The exit code is 2 if it does not |
 | `knoten version` | Shows the version, as `knoten --version` does |
 | `knoten licenses` | Shows the licenses of knoten and of everything in it. A program from `make go-build` has them only after `make go-notices` |
-| `knoten schema` | Lists the commands. With `--json`, also flags, errors, limits and environment variables |
+| `knoten schema commands` | Lists the commands. With `--json`, also flags, errors, limits and environment variables |
 
 ## Where things are
 
@@ -42,6 +42,7 @@ Put `--` before a title or a text that starts with a dash, and flags before that
 
 | Command | What it shows |
 |---|---|
+| `knoten schema` | The types and properties that notes can have, and how many notes have each type: see [the schema](#the-schema) |
 | `knoten read NOTE` | A note, with its revision |
 | `knoten list` | Notes, the last changed first |
 | `knoten search QUERY` | Notes with every word. [How knoten works](internals.md#search) describes the rules |
@@ -51,10 +52,32 @@ Put `--` before a title or a text that starts with a dash, and flags before that
 | `knoten unresolved` | Links that lead to no note |
 | `knoten tags`, `knoten kinds` | What is in use, and how often |
 | `knoten duplicates` | Notes that share a title |
+| `knoten problems` | Notes that do not fit the schema, and why, the last created first. The exit code is 0 also if there are some |
 
-`list` and `search` take `--kind` and `--tag`. They and `trash` and `inbox list` take `--limit` (50, up to 500) and `--offset`.
+`list` and `search` take `--kind`, `--type`, `--tag` and `--property NAME=VALUE`. `--property` can be given up to 20 times, and a note must have all of them:
+
+```bash
+knoten list --type book --property authors="Kim Scott" --property date=2023
+```
+
+Case does not count. A link is found by the title or an alias of the note that it leads to, and a date also by its year or month: `date=2023` finds `2023-05-14`. Only the first `=` ends the name.
+
+`list`, `search`, `problems`, `trash` and `inbox list` take `--limit` (50, up to 500) and `--offset`.
 
 Text for people never contains control characters from notes: they are shown as `�`. Use `--json` to get a text exactly.
+
+### The schema
+
+`knoten schema` shows [the schema](internals.md#the-schema): the kinds with their types, what each type is meant for, requires and suggests, and the form of each property. An agent should read it before it searches or writes, with `--json`:
+
+```json
+{"revision": "…", "today": "journal",
+ "kinds": [{"kind": "source", "notes": 453, "requires": ["type"], "suggests": [], "types": [
+   {"type": "book", "meant_for": "A printed or electronic book", "requires": ["authors"], "suggests": ["date", "files"], "notes": 122}]}],
+ "properties": {"authors": {"form": "link", "several": true, "to": {"kind": "entity", "types": ["person", "organization"]}, "fixed": false}}}
+```
+
+[The API](api.md#get-apiv2schema) describes each field. An agent gets only the numbers of the notes that it can see. No command changes the schema.
 
 ## Write
 
@@ -224,7 +247,7 @@ Every command takes `--json`, and then prints one JSON document on standard outp
 - `batch_file` is a file that holds what you gave for `--batch` and that could not be read or used, as JSON: the whole list, or one item. It is only there if the batch did not come from an ordinary file. It is never the text of a note.
 - `text_is_cut` means that what you gave was too long, and only its start is in the file.
 - `key_changed` of `backup restore` is `true` if the replaced database had no key and the backup has one, and `false` if both have the same key or none, or if nothing was replaced. It is `null` if the replaced database does not open with the key of the backup. That is so for every restore between two different keys, and for one of a backup without a key over a database with one: a database with a damaged start looks the same.
-- `knoten schema --json` lists these fields of errors in `error_fields`.
+- `knoten schema commands --json` lists these fields of errors in `error_fields`.
 
 | Exit code | Meaning |
 |---|---|
@@ -252,7 +275,7 @@ A shell shows another code if the program is killed by a signal, for example 141
 | `title_taken` | 1 | Another note has this title: see `taken_by`, its id |
 | `in_trash`, `not_in_trash` | 1 | The note must be restored first, or is not in the trash |
 | `over_limit` | 1 | A note or a name is larger than allowed |
-| `invalid` | 1 | A title, a text, properties, a file name, a password, a token, a pairing code or the name of a device cannot be used, or a note breaks a rule of [the schema](internals.md#the-schema): `problems` then has up to 100 of them, each with its `property`, a `reason` and the `value` |
+| `invalid` | 1 | A title, a text, properties, a file name, a password, a token, a pairing code or the name of a device cannot be used, or a note does not fit [the schema](#the-schema): `problems` then has up to 100 of them, each with its `property`, a [`reason`](api.md#the-schema) as a code, the `value`, and a `message` that says it in words |
 | `forbidden` | 1 | This agent may not do that |
 | `confirmation_needed` | 1 | The command needs `--yes` |
 | `no_database` | 1 | There is no database at this place |

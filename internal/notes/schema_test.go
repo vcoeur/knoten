@@ -3,6 +3,7 @@ package notes
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -272,6 +273,46 @@ func replaceSchema(t *testing.T, notebook *Notebook, properties Properties) {
 }
 
 // Two devices can remove and use the same thing. What that leaves must stop neither the notes nor the next change of the schema.
+func TestHistoryOfTheSchema(t *testing.T) {
+	notebook := newNotebook(t)
+	note := createNote(t, notebook, "Tree", "")
+	before, _ := readSchemaOf(t, notebook)
+	changeSchema(t, notebook, func(schema *Schema) { schema.Types["podcast"] = TypeRule{Kind: KindSource, Requires: []string{"url"}} })
+	now, revisionID := readSchemaOf(t, notebook)
+	list, err := notebook.SchemaRevisions(t.Context(), Owner(), Page{Limit: 1})
+	if must(t, list, err); list.Total != 2 || len(list.Revisions) != 1 || list.Revisions[0].ID != revisionID || list.Revisions[0].ParentID != startSchemaRevision || list.Revisions[0].NoteID != SchemaID {
+		t.Errorf("the history is %+v", list)
+	}
+	for id, want := range map[string]Schema{startSchemaRevision: before, revisionID: now} {
+		revision, schema, err := notebook.SchemaRevision(t.Context(), Owner(), id)
+		if must(t, revision, err); revision.ID != id || !reflect.DeepEqual(schema, want) {
+			t.Errorf("revision %s is %+v with %+v", id, revision, schema)
+		}
+	}
+	for _, id := range []string{note.RevisionID, "", "x\x00"} {
+		_, _, err := notebook.SchemaRevision(t.Context(), Owner(), id)
+		requireError(t, "a revision of something else", err, ErrNotFound)
+	}
+}
+
+// What a kind requires is told to agents, so it must be what a save asks for.
+func TestRequiredOfKind(t *testing.T) {
+	notebook := newNotebook(t)
+	for _, kind := range []string{KindSource, KindLiterature, KindNote, KindEntity, KindInbox} {
+		missing := []string{}
+		_, err := notebook.Create(t.Context(), Owner(), Content{Title: kind, Kind: kind}, false)
+		var broken *BrokenRulesError
+		if errors.As(err, &broken) {
+			for _, problem := range broken.Problems {
+				missing = append(missing, problem.Property)
+			}
+		}
+		if !slices.Equal(missing, RequiredOfKind(kind)) {
+			t.Errorf("%s needs %v, and RequiredOfKind says %v", kind, missing, RequiredOfKind(kind))
+		}
+	}
+}
+
 func TestSchemaWithGaps(t *testing.T) {
 	notebook := newNotebook(t)
 	without, err := schemaNoteOf(t, notebook).Properties.With(nil, []string{"property authors", "type journal", "type person"})

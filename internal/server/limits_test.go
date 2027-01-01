@@ -907,13 +907,15 @@ func TestTheLogTellsNothingPrivate(t *testing.T) {
 	body, mediaType := form("file", "private-file.txt", "", "private-content")
 	hash := r.ask("POST", "/api/v2/attachments", body, helper, mediaType).text("hash")
 	id := r.ask("POST", "/api/v2/notes", `{"title":"private-title","body":"private-body #private-tag"}`, helper).text("id")
-	for _, path := range []string{"/api/v2/notes/" + id, "/api/v2/search?q=private-search", "/api/v2/notes?title=private-missing", "/api/v2/notes?tag=private-tag", "/private-path", "/api/v2/notes?private-parameter=1",
+	for _, path := range []string{"/api/v2/notes/" + id, "/api/v2/search?q=private-search", "/api/v2/notes?title=private-missing", "/api/v2/notes?tag=private-tag", "/api/v2/notes?type=private-type&property=private-name=private-value", "/private-path", "/api/v2/notes?private-parameter=1",
 		"/api/v2/attachments/" + hash + "/content"} {
 		r.ask("GET", path, "", helper, "User-Agent: private-browser", "Referer: https://private.example", "X-Forwarded-For: 203.0.113.7")
 	}
 	r.ask("POST", "/api/v2/notes", `{"title":"private-title"}`, helper).require(http.StatusConflict)
 	r.ask("POST", "/api/v2/notes", `{"private-field":1}`, helper).require(http.StatusBadRequest)
 	r.ask("PRIVATE-METHOD", "/healthz", "")
+	r.asOwner("PUT", "/api/v2/schema", `{"from":"private-revision","schema":{"kinds":[{"kind":"private","types":[{"type":"private-type"}]}],"properties":{}}}`).require(http.StatusConflict)
+	r.asOwner("POST", "/api/v2/schema/types/rename", `{"from":"KNOTENSCHEMAFIRSTREVISION2","name":"private-type","new_name":"private"}`).require(http.StatusBadRequest)
 	r.asOwner("GET", "/api/v2/status", "")
 	r.connect("private-garbage\r\n\r\n").Close()
 	r.stop()

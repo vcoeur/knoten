@@ -138,9 +138,20 @@ func pageOf[From, To any](q *request, items []From, err error, describe func(Fro
 	return list, nil
 }
 
-func (q *request) filter() notes.Filter {
-	return notes.Filter{Kind: q.query.Get("kind"), Tag: q.query.Get("tag")}
+func (q *request) filter() (notes.Filter, error) {
+	filter := notes.Filter{Kind: q.query.Get("kind"), Type: q.query.Get("type"), Tag: q.query.Get("tag")}
+	for _, given := range q.query[repeatedParameter] {
+		property, err := exchange.PropertyFilter(given)
+		if err != nil {
+			return filter, failed(exchange.KindUsage, "%s: %w", repeatedParameter, err)
+		}
+		filter.Properties = append(filter.Properties, property)
+	}
+	return filter, nil
 }
+
+// revision is uppercase in the database.
+func (q *request) revision() string { return strings.ToUpper(q.PathValue("revision")) }
 
 type caller struct {
 	Agent   *string          `json:"agent"` // Nil for the owner.
@@ -174,8 +185,9 @@ func listNotes(q *request) (any, error) {
 		}
 		return findByTitle(q)
 	}
-	page, err := q.page()
-	if err != nil {
+	page, pageErr := q.page()
+	filter, filterErr := q.filter()
+	if err := errors.Join(pageErr, filterErr); err != nil {
 		return nil, err
 	}
 	list := q.notes().List
@@ -186,7 +198,7 @@ func listNotes(q *request) (any, error) {
 	default:
 		return nil, failed(exchange.KindUsage, "order must be updated or created")
 	}
-	found, err := list(q.Context(), q.visitor.viewer, q.filter(), page)
+	found, err := list(q.Context(), q.visitor.viewer, filter, page)
 	return exchange.NewPage(found.Notes, found.Total), err
 }
 
@@ -434,7 +446,7 @@ func listRevisions(q *request) (any, error) {
 }
 
 func readRevision(q *request) (document any, err error) {
-	id := strings.ToUpper(q.PathValue("revision"))
+	id := q.revision()
 	size, err := q.notes().RevisionSize(q.Context(), q.visitor.viewer, id)
 	if err != nil {
 		return nil, err
@@ -451,11 +463,12 @@ func readRevision(q *request) (document any, err error) {
 }
 
 func search(q *request) (any, error) {
-	page, err := q.page()
-	if err != nil {
+	page, pageErr := q.page()
+	filter, filterErr := q.filter()
+	if err := errors.Join(pageErr, filterErr); err != nil {
 		return nil, err
 	}
-	found, err := q.notes().Search(q.Context(), q.visitor.viewer, q.query.Get("q"), q.filter(), page)
+	found, err := q.notes().Search(q.Context(), q.visitor.viewer, q.query.Get("q"), filter, page)
 	return exchange.NewSearchResults(found), err
 }
 

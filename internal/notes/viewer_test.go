@@ -358,6 +358,17 @@ var steps = []step{
 		schema, revisionID, err := n.Schema(ctx, v)
 		return []any{schema, revisionID}, err
 	}},
+	{"SchemaRevisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.SchemaRevisions(ctx, v, Page{})
+	}},
+	{"SchemaRevision", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		revision, schema, err := n.SchemaRevision(ctx, v, startSchemaRevision)
+		return []any{revision, schema}, err
+	}},
+	{"SchemaRevision", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { // Is there such a revision of a note?
+		revision, schema, err := n.SchemaRevision(ctx, v, e.hidden.RevisionID)
+		return []any{revision, schema}, err
+	}},
 	{"CheckSchema", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { // Does a note have this type?
 		schema, _, err := schemaWithout(ctx, n, v, "thing")
 		if err != nil {
@@ -495,7 +506,7 @@ var withoutNotes = map[string]bool{
 	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "CheckObject": true, "ParseProperties": true, "Shorten": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.WithOldKind": true, "Properties.String": true, "Properties.LinkTargets": true, "Properties.MarshalJSON": true,
 	"Properties.UnmarshalJSON": true, "Note.InTrash": true, "ConflictError.Error": true, "ConflictError.Unwrap": true,
 	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true, "BrokenRulesError.Error": true, "BrokenRulesError.Unwrap": true, "BrokenRule.String": true,
-	"FixedProperties": true, "Schema.Property": true, "Schema.Suggested": true,
+	"FixedProperties": true, "Schema.Property": true, "Schema.Suggested": true, "RequiredOfKind": true,
 }
 
 func TestEveryExportedCallIsCovered(t *testing.T) {
@@ -648,7 +659,7 @@ func TestOwnersSeeHiddenNotes(t *testing.T) {
 		}
 	}
 	// TestAgentTakesTheTitleOfAHiddenNote covers EqualTitles: the owner cannot make two notes with one title here.
-	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture", "Schema",
+	same := []string{"Check", "Repair", "AddAttachment", "EqualTitles", "CheckImport", "Capture", "Schema", "SchemaRevisions", "SchemaRevision",
 		"SyncState", "TakeChanges", "Wanted", "SetProblem", "SetSendProblem", "Receive", "Confirm", "CompareAll", "WantedFiles"}
 	for _, asked := range steps {
 		if !differs[asked.method] && !slices.Contains(same, asked.method) {
@@ -677,7 +688,7 @@ func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
 	needs := map[string]role{"Consult": owner, "Consulted": owner, "Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
-		"OpenConflicts": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "MisfitImports": owner, "SaveSchema": owner, "RenameType": owner, "RenameProperty": owner, "Today": agentAppending, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
+		"OpenConflicts": owner, "SchemaRevisions": owner, "SchemaRevision": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "MisfitImports": owner, "SaveSchema": owner, "RenameType": owner, "RenameProperty": owner, "Today": agentAppending, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
 		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner,
 		"SharedFile": owner, "MissingFiles": owner, "WantedFiles": owner, "FilesToSend": owner, "ReceiveFile": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {

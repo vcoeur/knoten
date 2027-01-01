@@ -143,7 +143,7 @@ func (p *program) commands() *cobra.Command {
 			return version.RunE(version, nil)
 		}
 		if p.json {
-			return usageError("no command was given. `knoten schema --json` lists them")
+			return usageError("no command was given. `knoten schema commands --json` lists them")
 		}
 		return root.Help()
 	}
@@ -164,9 +164,9 @@ func (p *program) commands() *cobra.Command {
 		}
 		root.AddCommand(commands...)
 	}
-	add(groupStart, "Start", p.initCommand(), p.statusCommand(), version, p.licensesCommand(), p.schemaCommand(root))
-	add(groupRead, "Read", p.readCommand(), p.listCommand(), p.searchCommand(), p.linksCommand(), p.backlinksCommand(),
-		p.graphCommand(), p.unresolvedCommand(), p.tagsCommand(), p.kindsCommand(), p.duplicatesCommand())
+	add(groupStart, "Start", p.initCommand(), p.statusCommand(), version, p.licensesCommand())
+	add(groupRead, "Read", p.schemaCommand(root), p.readCommand(), p.listCommand(), p.searchCommand(), p.linksCommand(), p.backlinksCommand(),
+		p.graphCommand(), p.unresolvedCommand(), p.tagsCommand(), p.kindsCommand(), p.duplicatesCommand(), p.problemsCommand())
 	add(groupWrite, "Write", p.createCommand(), p.editCommand(), p.appendCommand(), p.renameCommand(), p.deleteCommand(),
 		p.restoreCommand(), p.trashCommand(), p.purgeCommand(), p.hideCommand(true), p.hideCommand(false))
 	add(groupHistory, "History", p.historyCommand(), p.revertCommand())

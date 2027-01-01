@@ -259,7 +259,7 @@ func readQuery(text string, allowed []string) (url.Values, error) {
 		if !slices.Contains(allowed, name) {
 			return nil, failed(exchange.KindUsage, "this call does not take the parameter %q", notes.Shorten(name))
 		}
-		if len(values) > 1 {
+		if len(values) > 1 && name != repeatedParameter {
 			return nil, failed(exchange.KindUsage, "the parameter %q is given twice", notes.Shorten(name))
 		}
 	}

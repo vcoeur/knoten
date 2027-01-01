@@ -121,6 +121,17 @@ func (s Schema) Suggested(kind, typeName string) []string {
 	return suggested
 }
 
+// RequiredOfKind returns the properties that every note of this kind has, whatever its type requires.
+func RequiredOfKind(kind string) []string {
+	switch kind {
+	case KindSource, KindNote, KindEntity:
+		return []string{propertyType}
+	case KindLiterature:
+		return []string{propertySource}
+	}
+	return nil
+}
+
 // Each type and each property is one property of the note, so that a merge can join changes to different ones.
 const (
 	propertyEntry = "property "
@@ -353,6 +364,39 @@ func (n *Notebook) Schema(ctx context.Context, viewer Viewer) (schema Schema, re
 		return err
 	})
 	return schema, revisionID, err
+}
+
+// SchemaRevisions is Revisions for the schema. Only the owner may use it.
+func (n *Notebook) SchemaRevisions(ctx context.Context, viewer Viewer, page Page) (list RevisionList, err error) {
+	if err := viewer.require(owner); err != nil {
+		return list, err
+	}
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
+		list, err = s.history(SchemaID, page)
+		return err
+	})
+	return list, err
+}
+
+// SchemaRevision returns the schema as it was at a revision, also at one of a conflict note that keeps a version of the schema. Only the
+// owner may use it.
+func (n *Notebook) SchemaRevision(ctx context.Context, viewer Viewer, revisionID string) (found Revision, schema Schema, err error) {
+	if err := viewer.require(owner); err != nil {
+		return found, schema, err
+	}
+	err = n.read(ctx, viewer, func(s *session) error {
+		stored, err := s.loadAnyRevision(revisionID)
+		if err != nil {
+			return err
+		}
+		if stored.Kind != kindSchema {
+			return fmt.Errorf("revision %s of the schema: %w", Shorten(revisionID), ErrNotFound)
+		}
+		schema = readSchema(stored.Properties)
+		found, err = s.describeRevision(stored)
+		return err
+	})
+	return found, schema, err
 }
 
 // CheckSchema returns why SaveSchema would refuse a schema, or nothing. It saves nothing. An agent learns only of the notes that it can

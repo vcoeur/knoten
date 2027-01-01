@@ -7,6 +7,9 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"os"
@@ -112,6 +115,11 @@ func requireExample(t *testing.T, name, section string, key store.Key) {
 	if name == "GET /api/v2/conflicts" { // Only here: it would appear in the lists of the other examples.
 		r.conflict(r.syncDevice("tablet"), variables.Replace("$NOTE"), "An oak.", "An elm.")
 	}
+	if name == "GET /api/v2/problems" {
+		changeSchema(t, r.Notes, func(schema notes.Schema) {
+			schema.Types["topic"] = notes.TypeRule{Kind: notes.KindEntity, Requires: []string{"url"}}
+		})
+	}
 	lines, body, _ := strings.Cut(variables.Replace(example[1]), "\n\n")
 	head := strings.Split(lines, "\n")
 	method, path, _ := strings.Cut(head[0], " ")
@@ -158,6 +166,17 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		s.options.Database = "/srv/knoten/knoten.db"
 		s.options.SyncNow = func() { isSyncing = true }
 		s.options.SyncState = func(context.Context) (exchange.SyncState, error) { return exampleSyncState(isSyncing), nil }
+	})
+	schema := changeSchema(t, r.Notes, func(schema notes.Schema) { // A short one.
+		const day, about = "What belongs to one day", "A subject that several notes are about"
+		clear(schema.Types)
+		schema.Types["book"] = notes.TypeRule{Kind: notes.KindSource, MeantFor: "A printed or electronic book", Requires: []string{"authors"}, Suggests: []string{"date"}}
+		schema.Types["journal"] = notes.TypeRule{Kind: notes.KindNote, MeantFor: day, Requires: []string{"date"}}
+		schema.Types["thing"] = notes.TypeRule{Kind: notes.KindEntity, Suggests: []string{"url"}}
+		schema.Types["topic"] = notes.TypeRule{Kind: notes.KindEntity, MeantFor: about, Suggests: []string{"url"}}
+		clear(schema.Properties)
+		schema.Properties["authors"] = notes.PropertyRule{Form: notes.FormLink, Several: true, To: &notes.Destination{Kind: notes.KindEntity, Types: []string{"thing"}}}
+		schema.Properties["url"] = notes.PropertyRule{Form: notes.FormURL}
 	})
 	thing, err := notes.ParseProperties([]byte(`{"type":"thing"}`))
 	if err != nil {
@@ -210,8 +229,18 @@ func newExampleServer(t *testing.T, key store.Key) (*running, *strings.Replacer)
 		t.Fatal(err)
 	}
 	created := fmt.Sprint(tree.Created.UnixMilli())
-	return r, strings.NewReplacer("$PROOF", positionText(changes.Newest), "$CREATED", created, "$SUM", hashOfExample(tree, created), "$NOTE", tree.ID, "$REVISION", tree.RevisionID, "$EARLIER", first.RevisionID, "$TRASHED", old.ID, "$HASH", file.Hash,
+	return r, strings.NewReplacer("$SCHEMA", schema, "$PROOF", positionText(changes.Newest), "$CREATED", created, "$SUM", hashOfExample(tree, created), "$NOTE", tree.ID, "$REVISION", tree.RevisionID, "$EARLIER", first.RevisionID, "$TRASHED", old.ID, "$HASH", file.Hash,
 		"$SESSION", sessions[0].ID, "$CODE", "code", "$LAPTOP", r.devices()[0].ID, "$DEVICE_TOKEN", laptop, "$PASSWORD", ownerPassword)
+}
+
+// changeSchema returns the new revision of the schema.
+func changeSchema(t *testing.T, notebook *notes.Notebook, change func(notes.Schema)) string {
+	t.Helper()
+	schema, revision, err := notebook.Schema(t.Context(), notes.Owner())
+	check(t, schema, err)
+	change(schema)
+	saved, err := notebook.SaveSchema(t.Context(), notes.Owner(), revision, schema)
+	return check(t, saved, err)
 }
 
 const typeOfExample = `{"type":"topic"}`
@@ -251,6 +280,32 @@ func isSameAnswer(kind, got, documented string) bool {
 var onlyCommandLine = []string{exchange.KindAmbiguous, exchange.KindConfirmation, exchange.KindKey, exchange.KindFile,
 	"no_database", "not_a_database", "restore_interrupted", "bad_changes", exchange.KindNotConnected, exchange.KindAlreadyConnected,
 	exchange.KindWrongServer, exchange.KindServerFailed, exchange.KindUnreachable}
+
+var reasonRow = regexp.MustCompile("(?m)^\\| `([a-z_]+)` \\| (?:Note|Schema|Note, schema) \\|")
+
+// The table of reasons has those of the code, which are constants with a name of their own.
+func TestReasonsAreDocumented(t *testing.T) {
+	_, all := callSections(t)
+	documented := []string{}
+	for _, row := range reasonRow.FindAllStringSubmatch(all, -1) {
+		documented = append(documented, row[1])
+	}
+	parsed, err := parser.ParseFile(token.NewFileSet(), "../notes/fit.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inCode := []string{}
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		if constant, isValue := node.(*ast.ValueSpec); isValue && strings.HasPrefix(constant.Names[0].Name, "Reason") {
+			reason, err := strconv.Unquote(constant.Values[0].(*ast.BasicLit).Value)
+			inCode = append(inCode, check(t, reason, err))
+		}
+		return true
+	})
+	if len(inCode) < 20 || !slices.Equal(documented, inCode) {
+		t.Errorf("api.md has the reasons %v, and the code %v", documented, inCode)
+	}
+}
 
 func TestErrorsAreDocumented(t *testing.T) {
 	_, all := callSections(t)

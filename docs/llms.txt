@@ -15,7 +15,7 @@
 
 ## For agents
 
-- `knoten schema --json` lists commands, flags, errors, limits and environment variables. One call is enough to begin.
+- `knoten schema commands --json` lists commands, flags, errors, limits and environment variables. One call is enough to begin.
 - `knoten skill install` copies instructions for agents to `~/.config/agents/skills/knoten/`.
 - Every command takes `--json`. An error is `{"error": "<kind>", "message": "...", "code": n}`: decide by `error`.
 - Set `KNOTEN_AGENT` to a name. The agent then does not see hidden notes, and the history shows the owner what it changed. `KNOTEN_AGENT_ACCESS` is `read`, `append` or `write`.

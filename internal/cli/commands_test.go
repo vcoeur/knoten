@@ -25,10 +25,16 @@ func fixed(arguments ...string) func(*home) []string {
 }
 
 var commandCases = []commandCase{
-	{"status", fixed(), "encrypted", map[string]string{"encrypted": "true", "notes": "4", "trash": "1", "inbox": "3", "agent": "<nil>", "access": "owner"}},
+	{"status", fixed(), "encrypted", map[string]string{"encrypted": "true", "notes": "5", "trash": "1", "inbox": "3", "agent": "<nil>", "access": "owner"}},
 	{"version", fixed(), "knoten", map[string]string{}},
 	{"licenses", fixed(), "The licenses of knoten", map[string]string{"licenses": "The licenses of knoten\n"}},
-	{"schema", fixed(), "rename NOTE TITLE", map[string]string{"flags.0.name": "--access"}},
+	{"schema", fixed(), "  web  (1 note)\n    for       A page on a website\n    requires  url\n", map[string]string{"today": "journal",
+		"kinds.0.kind": "source", "kinds.0.notes": "1", "kinds.0.types.4.type": "web", "kinds.0.types.4.notes": "1", "kinds.0.types.4.requires.0": "url", "kinds.1.requires.0": "source", "kinds.1.suggests.0": "location",
+		"kinds.3.types.3.type": "topic", "kinds.3.types.3.notes": "1", "kinds.4.kind": "inbox", "kinds.4.types": "[]", "properties.authors.form": "link", "properties.authors.to.types.0": "person",
+		"properties.authors.fixed": "false", "properties.date.fixed": "true", "properties.date.to": "<nil>"}},
+	{"schema commands", fixed(), "rename NOTE TITLE", map[string]string{"flags.0.name": "--access"}},
+	{"problems", fixed(), "Oak\n    url, \"oak\": this is not a web address", map[string]string{"data.0.title": "Oak", "data.0.problems.0.property": "url", "data.0.problems.0.reason": "not_a_url",
+		"data.0.problems.0.value": "oak", "data.0.problems.0.message": "url, \"oak\": this is not a web address that starts with http:// or https://", "data.0.more_problems": "0", "total": "1"}},
 	{"read", fixed("Trees"), "properties  {\"height\":1.50,\"type\":\"topic\"}", map[string]string{"title": "Tree", "kind": "entity", "body": "See [[Leaf|leaves]] and [[Nowhere]] #wood", "aliases.0": "Trees",
 		"properties.height": "1.50", "deleted": "<nil>", "hidden": "false"}},
 	{"list", fixed("--tag", "#wood", "--limit", "1"), "1 of 2", map[string]string{"data.0.title": "Leaf", "total": "2"}},
@@ -38,7 +44,7 @@ var commandCases = []commandCase{
 	{"graph", fixed("Tree"), "Tree  →  Leaf", map[string]string{"nodes.0.title": "Tree", "nodes.0.distance": "0", "nodes.1.title": "Leaf", "nodes.1.distance": "1"}},
 	{"unresolved", fixed(), "[[Nowhere]]", map[string]string{"data.0.target": "Nowhere", "data.0.from.title": "Tree", "total": "1"}},
 	{"tags", fixed(), "2  #wood", map[string]string{"data.0.tag": "wood", "data.0.notes": "2", "total": "1"}},
-	{"kinds", fixed(), "1  entity", map[string]string{"data.0.kind": "entity", "data.0.notes": "1", "data.1.kind": "inbox", "total": "2"}},
+	{"kinds", fixed(), "1  entity", map[string]string{"data.0.kind": "entity", "data.0.notes": "1", "data.1.kind": "inbox", "total": "3"}},
 	{"duplicates", fixed(), "Twin", map[string]string{"data.0.notes.0.title": "Twin", "data.0.notes.0.hidden": "true", "data.0.notes.1.title": "Twin", "total": "1"}},
 	{"create", fixed("New", "--body", "text", "--alias", "a", "--alias", "b", "--set-property", "type=person", "--kind", "entity"), `Created "New"`, map[string]string{"title": "New", "kind": "entity"}},
 	{"edit", func(h *home) []string {
@@ -98,7 +104,32 @@ func commandVault(t *testing.T) *home {
 	h.create("Old")
 	h.succeed("delete", "Old")
 	h.json("edit", "Leaf", "--from", h.revision("Leaf"), "--body", "Green #wood")
+	h.createMisfit("Oak")
 	return h
+}
+
+// createMisfit makes a note of the type web whose url is "oak", at a moment when the schema allows that.
+func (h *home) createMisfit(title string, flags ...string) {
+	h.Helper()
+	opened := h.openStore()
+	defer opened.Close()
+	notebook, err := notes.New(h.Context(), opened)
+	if err != nil {
+		h.Fatal(err)
+	}
+	setForm := func(form notes.Form) {
+		schema, revision, err := notebook.Schema(h.Context(), notes.Owner())
+		if err != nil {
+			h.Fatal(err)
+		}
+		schema.Properties["url"] = notes.PropertyRule{Form: form}
+		if _, err := notebook.SaveSchema(h.Context(), notes.Owner(), revision, schema); err != nil {
+			h.Fatal(err)
+		}
+	}
+	setForm(notes.FormText)
+	h.create(append([]string{title, "--kind", "source", "--set-property", "type=web", "--set-property", "url=oak"}, flags...)...)
+	setForm(notes.FormURL)
 }
 
 func TestCommandsForPeople(t *testing.T) {

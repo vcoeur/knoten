@@ -13,7 +13,7 @@ The calls are at `/api/v2`. Those at `/api/v1` are gone: every call of knoten 1 
 - **A device of the owner** sends its own token in the same way: `Authorization: Bearer knoten_device_…`. It gets the token once, for a pairing code: see [Devices](#devices).
 - If a request has a token and a cookie, only the token counts.
 - `Host` must be the name of the server. Changes that come from other web sites are refused. Reading is not, but browsers send no cookie with such a request, or do not show the answer to the other site.
-- A body is JSON with `Content-Type: application/json`, except for an uploaded file and a [file from a device](#post-apiv2syncfiles). An unknown field and an unknown parameter are errors.
+- A body is JSON with `Content-Type: application/json`, except for an uploaded file and a [file from a device](#post-apiv2syncfiles). An unknown field and an unknown parameter are errors, and so is a parameter that is given twice, except `property`.
 - **The shape of a JSON body is limited**, and a body that breaks one of these rules gets `over_limit` before it is read. Every note that keeps [the limits of a note](internals.md#what-a-note-is) fits them, however its text is escaped:
     - It has at most 750,000 values and names, and 400,000 in the calls for sync. Lists and objects count too.
     - Each name, text and number has at most 6000 bytes, as it is written in the JSON. Only these fields can be longer: `body`, `properties`, `set_properties`, `unset_properties`, the `text` for the inbox, and `body` and `properties` of a revision. Write their names exactly like this: with an escape or a capital letter in the name, the limit stays 6000 bytes.
@@ -43,12 +43,12 @@ An error has a status other than 2xx, and says more in `error`, `message` and so
 |---|---|---|
 | 400 | `usage` | The request is wrong: an address, a parameter, a header or a missing field |
 | 400 | `bad_revision` | A revision from a device breaks a rule or does not fit its hash. Sending it again does not help |
-| 400 | `invalid` | A title, a text, properties, a file name, an id, a token or the name of a device cannot be used, or a note breaks a rule of [the schema](internals.md#the-schema): `problems` then has up to 100 of them, each with its `property`, a `reason` and the `value` |
+| 400 | `invalid` | A title, a text, properties, a file name, an id, a token or the name of a device cannot be used, or a note does not fit [the schema](#the-schema), or a schema is wrong: `problems` then has up to 100 of them, each with its `property`, a `reason` as a code, the `value`, and a `message` |
 | 401 | `unauthorized` | A login or a token is needed, or the one given is not accepted |
 | 403 | `forbidden` | The token does not allow that, or the request comes from another web site |
 | 404 | `not_found` | There is no such note, revision, attachment, session, token, device or call |
 | 404 | `content_missing` | A note that you can read names this attachment, but its content is not on the server. A device may still send it. Nothing is damaged |
-| 409 | `conflict` | The note has changed since `from` |
+| 409 | `conflict` | The note, or the schema, has changed since `from` |
 | 409 | `title_taken` | Another note has this title: `taken_by` is its id |
 | 409 | `in_trash` | The note must be restored first |
 | 409 | `not_in_trash` | Only a note in the trash can be restored or purged |
@@ -73,7 +73,7 @@ A request with too large headers gets 431 without JSON.
 
 ## Calls
 
-In the examples, `$NOTE` stands for the id of a note, `$REVISION` for its revision, `$EARLIER` for an earlier one, `$TRASHED` for the id of a note in the trash, `$HASH` for the hash of an attachment, `$SESSION` for the id of a session, `$LAPTOP` for the id of a device, `$DEVICE_TOKEN` for its token, `$PAIRING` for the secret of a pairing code, `$PROOF` for the newest position, `$CREATED` for a date in milliseconds and `$SUM` for the hash of the revision in the example. Headers for the login are left out.
+In the examples, `$NOTE` stands for the id of a note, `$REVISION` for its revision, `$EARLIER` for an earlier one, `$TRASHED` for the id of a note in the trash, `$HASH` for the hash of an attachment, `$SESSION` for the id of a session, `$SCHEMA` for the revision of the schema, `$LAPTOP` for the id of a device, `$DEVICE_TOKEN` for its token, `$PAIRING` for the secret of a pairing code, `$PROOF` for the newest position, `$CREATED` for a date in milliseconds and `$SUM` for the hash of the revision in the example. Headers for the login are left out.
 
 ## Without a login
 
@@ -216,10 +216,12 @@ GET /api/v2/limits
 
 Needs: **read**
 
-The notes. `order` is `updated`, the latest change first, or `created`, the note that was made last first. It is `updated` if left out. `kind` and `tag` choose some of them. `limit` (50, at most 200) and `offset` choose the page. With `title` alone, it finds the one note with this title or alias. If there is none, the error has `close_titles`, and `in_trash` if there is one in the trash.
+The notes. `order` is `updated`, the latest change first, or `created`, the note that was made last first. It is `updated` if left out. `limit` (50, at most 200) and `offset` choose the page. With `title` alone, it finds the one note with this title or alias. If there is none, the error has `close_titles`, and `in_trash` if there is one in the trash.
+
+`kind`, `type`, `tag` and `property` choose some of them. `property` is a name and a value, such as `property=authors=Kim Scott`, and can be there up to 20 times: a note must have all of them. Only its first `=` ends the name. Case does not count. A link is found by the title or an alias of the note that it leads to, and a date also by its year or month. A value over 1000 bytes finds nothing.
 
 ```http
-GET /api/v2/notes?kind=entity&tag=wood&limit=1
+GET /api/v2/notes?kind=entity&type=topic&property=type=Topic&tag=wood&limit=1
 ```
 
 ```json
@@ -245,7 +247,7 @@ Needs: **append**
 
 Makes a note. Only `title` is needed. The others are `kind`, `body`, `aliases`, `properties` and, for the owner, `hidden`. The answer leaves the body out.
 
-A note without a `kind` goes to the inbox, which has no rules. A note of another kind must follow [the schema](internals.md#the-schema), or the error is `invalid` with `problems`.
+A note without a `kind` goes to the inbox, which has no rules. A note of another kind must follow [the schema](#the-schema), or the error is `invalid` with `problems`.
 
 ```http
 POST /api/v2/notes
@@ -572,7 +574,7 @@ GET /api/v2/consulted
 
 Needs: **read**
 
-Searches titles, aliases and texts for `q`. `kind` and `tag` are as in the list of notes. `limit` (50, at most 200) and `offset` choose the page.
+Searches titles, aliases and texts for `q`. `kind`, `type`, `tag` and `property` are as in [the list of notes](#get-apiv2notes). `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
 GET /api/v2/search?q=leaves
@@ -813,7 +815,7 @@ GET /api/v2/trash
 
 Needs: **owner**
 
-The [conflict notes](internals.md#merging-two-versions) that the owner has not settled yet, the last received first. `conflict` is the note that keeps the version of a device, and `first` the note with the version of the server, also from the trash. `first` is null if that one was removed for good, or if the conflict is about [the schema](internals.md#the-schema), which is no note to read. Moving the conflict note to the trash or giving it another title settles the conflict. `note` keeps the conflicts of one note, by the id of either note; the one that this note was made for comes first. `limit` (50, at most 200) and `offset` choose the page.
+The [conflict notes](internals.md#merging-two-versions) that the owner has not settled yet, the last received first. `conflict` is the note that keeps the version of a device, and `first` the note with the version of the server, also from the trash. `first` is null if that one was removed for good, or if the conflict is about the schema, which is no note to read: `conflict` then has the kind `schema`, and [this call](#get-apiv2schemarevisionsrevision) gives its version. Moving the conflict note to the trash or giving it another title settles the conflict. `note` keeps the conflicts of one note, by the id of either note; the one that this note was made for comes first. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
 GET /api/v2/conflicts?note=$NOTE
@@ -844,6 +846,365 @@ GET /api/v2/conflicts?note=$NOTE
     }
   ],
   "total": 1
+}
+```
+
+## The schema
+
+[The schema](internals.md#the-schema) has the types of the notes and the properties that they can have. Every save of a note is checked against it.
+
+**What a change must not break** is listed in `problems`, in the error `invalid` and in the answers of `schema/check` and `problems`. Each one has:
+
+- `property`: the name of a property, or `kind`. For a schema, it is `type` or `property` with a name after it, such as `type book`, or `today`.
+- `reason`: one of the codes below. New ones can come with a new version.
+- `value`: what is wrong, as it is written, or empty. Only its first 1000 bytes are there.
+- `message`: all of it as a sentence. It can change, so decide by `reason`.
+
+| `reason` | About | Meaning |
+|---|---|---|
+| `unknown_kind` | Note, schema | There is no such kind. A schema cannot give a type to `inbox` |
+| `missing` | Note | The kind or the type requires this property, and the note has no value for it |
+| `unknown_type` | Note, schema | The schema has no such type |
+| `type_of_other_kind` | Note, schema | The type belongs to another kind |
+| `several_values` | Note | The property takes one value, and this is a list |
+| `not_a_text` | Note, schema | The value is not a text |
+| `not_a_number` | Note | The value is not a number |
+| `not_a_date` | Note | The value is not a text such as `2023`, `2023-05` or `2023-05-14` |
+| `not_a_url` | Note | The value is not an address that starts with `http://` or `https://` |
+| `not_a_link` | Note | The value is not one `[[link]]` and nothing else |
+| `not_a_file` | Note | The value is not `attachment:` with the hash of a file |
+| `source_not_found` | Note | The `source` of a literature note leads to no note |
+| `wrong_kind` | Note | The link leads to a note of a kind that the property does not allow |
+| `wrong_type` | Note | The link leads to a note of a type that the property does not allow |
+| `has_literature` | Note | A literature note has this source, so it cannot be deleted or get another kind. `value` is the title of that note |
+| `bad_name` | Schema | A name is one line of text, with at most 1000 bytes and without spaces around it |
+| `reserved` | Schema | Knoten uses `type`, `source`, `date` and `files` itself, so they cannot be changed, and a type cannot name `type` |
+| `unknown_form` | Schema | There is no such form |
+| `destination_without_links` | Schema | The property has `to`, but its form is not `link` |
+| `unknown_property` | Schema | A type names a property that the schema does not have |
+| `repeated` | Schema | A type is there twice, or names a property twice |
+| `in_use` | Schema | The type would be removed or get another kind, and notes have it |
+| `similar_name` | Schema | Two names are the same, apart from capitals and accents |
+| `has_both` | Schema | A property cannot be renamed, because a note has the old name and the new one. `value` is the title of that note |
+
+### `GET /api/v2/schema`
+
+Needs: **read**
+
+The schema, as `knoten schema --json` gives it. An agent gets only the numbers of the notes that it can see.
+
+- `kinds` has every kind. `requires` and `suggests` of a kind are for each of its notes, whatever its type. Those of a type come on top.
+- `notes` counts the notes of a kind or of a type. Those in the trash do not count.
+- `form` is `text`, `number`, `date`, `url`, `link` or `file`. `several` allows a list. `to` says where a link may lead: no `types` means every type of this kind, and null means any note.
+- A property that is `fixed` is used by knoten itself, and cannot be changed.
+- `today` is the type of [the note of the day](#post-apiv2today), or null.
+
+```http
+GET /api/v2/schema
+```
+
+```json
+{
+  "revision": "KNOTENSCHEMAFIRSTREVISION2",
+  "today": "journal",
+  "kinds": [
+    {"kind": "source", "notes": 0, "requires": ["type"], "suggests": [], "types": [
+      {"type": "book", "meant_for": "A printed or electronic book", "requires": ["authors"], "suggests": ["date"], "notes": 0}
+    ]},
+    {"kind": "literature", "notes": 0, "requires": ["source"], "suggests": [], "types": []},
+    {"kind": "note", "notes": 0, "requires": ["type"], "suggests": [], "types": [
+      {"type": "journal", "meant_for": "What belongs to one day", "requires": ["date"], "suggests": [], "notes": 0}
+    ]},
+    {"kind": "entity", "notes": 4, "requires": ["type"], "suggests": [], "types": [
+      {"type": "thing", "meant_for": "", "requires": [], "suggests": ["url"], "notes": 3},
+      {"type": "topic", "meant_for": "A subject that several notes are about", "requires": [], "suggests": ["url"], "notes": 1}
+    ]},
+    {"kind": "inbox", "notes": 1, "requires": [], "suggests": [], "types": []}
+  ],
+  "properties": {
+    "authors": {"form": "link", "several": true, "to": {"kind": "entity", "types": ["thing"]}, "fixed": false},
+    "date": {"form": "date", "several": false, "to": null, "fixed": true},
+    "files": {"form": "file", "several": true, "to": null, "fixed": true},
+    "source": {"form": "link", "several": false, "to": {"kind": "source", "types": []}, "fixed": true},
+    "type": {"form": "text", "several": false, "to": null, "fixed": true},
+    "url": {"form": "url", "several": false, "to": null, "fixed": false}
+  }
+}
+```
+
+### `PUT /api/v2/schema`
+
+Needs: **owner**
+
+Replaces the schema. `from` is needed: the revision of the schema that you read. If it has changed since, the error is `conflict`, and nothing is saved.
+
+- `schema` has the form of the answer above, so you can read it, change it and send it back. **What you leave out of `kinds`, `properties` and `today` is removed.** `revision`, `notes`, `fixed`, the fixed properties as they are, and `requires` and `suggests` of a kind are not needed, and change nothing.
+- A schema that is wrong gets `invalid` with `problems`. What was wrong before stops no other change.
+- A type that notes have cannot be removed. To change its name, [rename it](#post-apiv2schematypesrename): another name here means that the old type is gone.
+- No note changes. Those that no longer fit are in [the list of problems](#get-apiv2problems).
+- The body has at most 1 MB, and each text in it at most 6000 bytes.
+
+```http
+PUT /api/v2/schema
+Content-Type: application/json
+
+{
+  "from": "$SCHEMA",
+  "schema": {
+    "today": "journal",
+    "kinds": [
+      {"kind": "source", "types": [
+        {"type": "book", "meant_for": "A printed or electronic book", "requires": ["authors"], "suggests": ["date"]}
+      ]},
+      {"kind": "note", "types": [{"type": "journal", "meant_for": "What belongs to one day", "requires": ["date"]}]},
+      {"kind": "entity", "types": [
+        {"type": "thing", "suggests": ["url"]},
+        {"type": "topic", "meant_for": "A subject that several notes are about", "requires": ["url"], "suggests": []}
+      ]}
+    ],
+    "properties": {
+      "authors": {"form": "link", "several": true, "to": {"kind": "entity", "types": ["thing"]}},
+      "url": {"form": "url"}
+    }
+  }
+}
+```
+
+```json
+{"revision": "3T46WJCNDR7QI42EXGYVDY4SWK", "changed": true}
+```
+
+### `POST /api/v2/schema/check`
+
+Needs: **read**
+
+Tells what a change of the schema would do, and saves nothing. `schema` is as in the call above.
+
+- `problems` has the first 100 reasons why it could not be saved, and `more_problems` counts the others. It can be saved if there are none.
+- `data` has the notes that would get a problem, each only with its new ones, as in [the list of problems](#get-apiv2problems). `total` counts them. `limit` (50, at most 200) and `offset`, in the address, choose the page.
+
+An agent learns only of notes that it can see. So for the owner, there can be more problems and more notes.
+
+```http
+POST /api/v2/schema/check?limit=10
+Content-Type: application/json
+
+{
+  "schema": {
+    "today": "journal",
+    "kinds": [
+      {"kind": "source", "types": [
+        {"type": "book", "meant_for": "A printed or electronic book", "requires": ["authors"], "suggests": ["date"]}
+      ]},
+      {"kind": "note", "types": [{"type": "journal", "meant_for": "What belongs to one day", "requires": ["date"]}]},
+      {"kind": "entity", "types": [
+        {"type": "thing", "suggests": ["url"]},
+        {"type": "topic", "meant_for": "A subject that several notes are about", "requires": ["url"], "suggests": []}
+      ]}
+    ],
+    "properties": {
+      "authors": {"form": "link", "several": true, "to": {"kind": "entity", "types": ["thing"]}},
+      "url": {"form": "url"}
+    }
+  }
+}
+```
+
+```json
+{
+  "problems": [],
+  "more_problems": 0,
+  "data": [
+    {
+      "id": "01a2b0dd-88cd-720a-887e-0e38af9330d6",
+      "title": "Tree",
+      "kind": "entity",
+      "hidden": false,
+      "created": "2026-12-26T05:40:38.221Z",
+      "updated": "2026-12-26T05:40:38.227Z",
+      "deleted": null,
+      "problems": [
+        {"property": "url", "reason": "missing", "value": "", "message": "url: it is required and missing"}
+      ],
+      "more_problems": 0
+    }
+  ],
+  "total": 1
+}
+```
+
+### `POST /api/v2/schema/types/rename`
+
+Needs: **owner**
+
+Gives the type `name` the name `new_name`, in the schema and in every note that has it: also in hidden notes, in the inbox and in the trash. `from` is needed: the revision of the schema that you read. `notes` is the number of notes that have changed, and `revision` the new one of the schema.
+
+**Everything is renamed or nothing.** It takes 1 to 2 ms for each note. Reading goes on meanwhile. Other changes wait for 30 seconds, then they get `in_use`. If another program writes to the database, this call waits 10 seconds for it, and then gets `in_use` itself. If you go away before the end, nothing is renamed, unless it was already saved: the revision of the schema tells.
+
+```http
+POST /api/v2/schema/types/rename
+Content-Type: application/json
+
+{"from": "$SCHEMA", "name": "thing", "new_name": "object"}
+```
+
+```json
+{"revision": "3T46WJCNDR7QI42EXGYVDY4SWK", "changed": true, "notes": 4}
+```
+
+### `POST /api/v2/schema/properties/rename`
+
+Needs: **owner**
+
+The same for a property. If a note that is not in the trash has both names, nothing is renamed: the error is `invalid`, with up to 100 of these notes in `problems`.
+
+```http
+POST /api/v2/schema/properties/rename
+Content-Type: application/json
+
+{"from": "$SCHEMA", "name": "url", "new_name": "address"}
+```
+
+```json
+{"revision": "3T46WJCNDR7QI42EXGYVDY4SWK", "changed": true, "notes": 0}
+```
+
+### `GET /api/v2/schema/revisions`
+
+Needs: **owner**
+
+The history of the schema, the latest first, in the form of the history of a note. `limit` (50, at most 200) and `offset` choose the page.
+
+```http
+GET /api/v2/schema/revisions?limit=1
+```
+
+```json
+{
+  "data": [
+    {
+      "id": "00000000-0000-4000-8000-736368656d61",
+      "revision": "3T46WJCNDR7QI42EXGYVDY4SWK",
+      "parent": "KNOTENSCHEMAFIRSTREVISION2",
+      "created": "2026-12-26T05:40:34.804Z",
+      "author": "owner",
+      "title": "Schema",
+      "hidden": false,
+      "deleted": false
+    }
+  ],
+  "total": 2
+}
+```
+
+### `GET /api/v2/schema/revisions/{revision}`
+
+Needs: **owner**
+
+The schema as it was at a revision. `notes` is null, because nobody counted them then. To bring it back, send `schema` to `PUT /api/v2/schema`, with the current revision as `from`.
+
+**This also reads the version that a conflict keeps.** If two devices changed the same type or property, [the list of conflicts](#get-apiv2conflicts) has a note of the kind `schema`. [Read this note](#get-apiv2notesid) for its `revision`, and ask for that one here. To settle the conflict, save the schema that you want, then move the conflict note to the trash.
+
+```http
+GET /api/v2/schema/revisions/$SCHEMA
+```
+
+```json
+{
+  "id": "00000000-0000-4000-8000-736368656d61",
+  "revision": "3T46WJCNDR7QI42EXGYVDY4SWK",
+  "parent": "KNOTENSCHEMAFIRSTREVISION2",
+  "created": "2026-12-26T05:40:34.804Z",
+  "author": "owner",
+  "title": "Schema",
+  "hidden": false,
+  "deleted": false,
+  "schema": {
+    "revision": "3T46WJCNDR7QI42EXGYVDY4SWK",
+    "today": "journal",
+    "kinds": [
+      {"kind": "source", "notes": null, "requires": ["type"], "suggests": [], "types": [
+        {"type": "book", "meant_for": "A printed or electronic book", "requires": ["authors"], "suggests": ["date"], "notes": null}
+      ]},
+      {"kind": "literature", "notes": null, "requires": ["source"], "suggests": [], "types": []},
+      {"kind": "note", "notes": null, "requires": ["type"], "suggests": [], "types": [
+        {"type": "journal", "meant_for": "What belongs to one day", "requires": ["date"], "suggests": [], "notes": null}
+      ]},
+      {"kind": "entity", "notes": null, "requires": ["type"], "suggests": [], "types": [
+        {"type": "thing", "meant_for": "", "requires": [], "suggests": ["url"], "notes": null},
+        {"type": "topic", "meant_for": "A subject that several notes are about", "requires": [], "suggests": ["url"], "notes": null}
+      ]},
+      {"kind": "inbox", "notes": null, "requires": [], "suggests": [], "types": []}
+    ],
+    "properties": {
+      "authors": {"form": "link", "several": true, "to": {"kind": "entity", "types": ["thing"]}, "fixed": false},
+      "date": {"form": "date", "several": false, "to": null, "fixed": true},
+      "files": {"form": "file", "several": true, "to": null, "fixed": true},
+      "source": {"form": "link", "several": false, "to": {"kind": "source", "types": []}, "fixed": true},
+      "type": {"form": "text", "several": false, "to": null, "fixed": true},
+      "url": {"form": "url", "several": false, "to": null, "fixed": false}
+    }
+  }
+}
+```
+
+### `GET /api/v2/problems`
+
+Needs: **read**
+
+The notes that do not fit the schema, the note that was made last first. Sync brings such notes, and a change of the schema or of another note can leave some. Notes in the inbox and in the trash are not among them. `limit` (50, at most 200) and `offset` choose the page.
+
+`problems` has the first 20 of each note, and `more_problems` counts the others. For an agent, a link to a hidden note counts as one that leads nowhere.
+
+```http
+GET /api/v2/problems
+```
+
+```json
+{
+  "data": [
+    {
+      "id": "01a2b0dd-88cd-720a-887e-0e38af9330d6",
+      "title": "Tree",
+      "kind": "entity",
+      "hidden": false,
+      "created": "2026-12-26T05:40:38.221Z",
+      "updated": "2026-12-26T05:40:38.227Z",
+      "deleted": null,
+      "problems": [
+        {"property": "url", "reason": "missing", "value": "", "message": "url: it is required and missing"}
+      ],
+      "more_problems": 0
+    }
+  ],
+  "total": 1
+}
+```
+
+### `POST /api/v2/today`
+
+Needs: **append**
+
+The note of a day, whose title is its date. If there is none, it is made with the type that the schema has for it in `today`, and `changed` is true. `day` is needed: the date where you are, because the server can be in another time zone. If the schema has no such type, the error is `invalid`. The answer leaves the body out.
+
+```http
+POST /api/v2/today
+Content-Type: application/json
+
+{"day": "2027-01-02"}
+```
+
+```json
+{
+  "id": "01a2b0dd-85f2-7f7b-8ff1-72268425f15e",
+  "title": "2027-01-02",
+  "kind": "note",
+  "hidden": false,
+  "created": "2026-12-26T05:40:37.490Z",
+  "updated": "2026-12-26T05:40:37.490Z",
+  "deleted": null,
+  "revision": "3T46WJCNDR7QI42EXGYVDY4SWK",
+  "changed": true
 }
 ```
 
@@ -1518,16 +1879,16 @@ Authorization: Bearer $DEVICE_TOKEN
     {
       "id": "01a2b5d8-f2b9-7fe2-9bbe-9d1d1f7d9ece",
       "revision": "B2RHY5YCLLHRZIKP7SYXJHKVPT",
-      "number": 1
+      "number": 2
     },
     {
       "id": "01a2b5d8-f2c4-7fb0-b97c-156a26881729",
       "revision": "6NVCSMPW6DIDIGQWZRJFQZJ5KV",
-      "number": 3
+      "number": 4
     }
   ],
-  "last": "3-af84c2ab269c92ae",
-  "newest": "9-cbac9ba630ae3238",
+  "last": "4-af84c2ab269c92ae",
+  "newest": "10-cbac9ba630ae3238",
   "more": true
 }
 ```

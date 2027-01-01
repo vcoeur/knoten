@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vcoeur/knoten/internal/exchange"
+	"github.com/vcoeur/knoten/internal/notes"
 )
 
 // route is one call: its address, who may use it, and what it does.
@@ -24,14 +25,22 @@ type route struct {
 
 func (r route) pattern() string { return r.method + " " + r.path }
 
+func (r route) with(query ...string) route { r.query = query; return r }
+
+func (r route) long() route { r.isLong = true; return r }
+
 const (
 	get    = http.MethodGet
 	post   = http.MethodPost
+	put    = http.MethodPut
 	patch  = http.MethodPatch
 	remove = http.MethodDelete
 )
 
 var pageParameters = []string{"limit", "offset"}
+
+// repeatedParameter is the only one that can be given more than once.
+const repeatedParameter = "property"
 
 // routes is everything that the server answers. docs/api.md describes it, and a test compares the two.
 var routes = []route{
@@ -56,7 +65,7 @@ var routes = []route{
 	{method: get, path: "/api/v2/me", who: reader, run: reply(tellCaller)},
 	{method: get, path: "/api/v2/limits", who: reader, run: reply(tellLimits)},
 
-	{method: get, path: "/api/v2/notes", who: reader, query: append([]string{"title", "kind", "tag", "order"}, pageParameters...), run: reply(inTurn(listNotes))},
+	{method: get, path: "/api/v2/notes", who: reader, query: append([]string{"title", "kind", "type", "tag", repeatedParameter, "order"}, pageParameters...), run: reply(inTurn(listNotes))},
 	withBody(post, "/api/v2/notes", appender, large, createNote),
 	{method: get, path: "/api/v2/resolve", who: reader, query: []string{"title"}, run: reply(inTurn(resolveTitle))},
 	{method: get, path: "/api/v2/notes/{id}", who: reader, run: reply(readNote)},
@@ -76,13 +85,23 @@ var routes = []route{
 	{method: get, path: "/api/v2/notes/{id}/revisions", who: reader, query: pageParameters, run: reply(inTurn(listRevisions))},
 	{method: get, path: "/api/v2/revisions/{revision}", who: reader, run: reply(readRevision)},
 
-	{method: get, path: "/api/v2/search", who: reader, query: append([]string{"q", "kind", "tag"}, pageParameters...), run: reply(inTurn(search))},
+	{method: get, path: "/api/v2/search", who: reader, query: append([]string{"q", "kind", "type", "tag", repeatedParameter}, pageParameters...), run: reply(inTurn(search))},
 	{method: get, path: "/api/v2/tags", who: reader, query: pageParameters, run: reply(inTurn(listTags))},
 	{method: get, path: "/api/v2/kinds", who: reader, query: pageParameters, run: reply(inTurn(listKinds))},
 	{method: get, path: "/api/v2/unresolved", who: reader, query: pageParameters, run: reply(inTurn(listUnresolved))},
 	{method: get, path: "/api/v2/duplicates", who: reader, query: pageParameters, run: reply(inTurn(listDuplicates))},
 	{method: get, path: "/api/v2/trash", who: reader, query: pageParameters, run: reply(inTurn(listTrash))},
 	{method: get, path: "/api/v2/conflicts", who: owner, query: append([]string{"note"}, pageParameters...), run: reply(inTurn(listConflicts))},
+
+	{method: get, path: "/api/v2/schema", who: reader, run: reply(inTurn(readSchema))},
+	withBody(put, "/api/v2/schema", owner, medium, saveSchema),
+	withBody(post, "/api/v2/schema/check", reader, medium, checkSchema).with(pageParameters...),
+	withBody(post, "/api/v2/schema/types/rename", owner, small, renameInSchema((*notes.Notebook).RenameType)).long(),
+	withBody(post, "/api/v2/schema/properties/rename", owner, small, renameInSchema((*notes.Notebook).RenameProperty)).long(),
+	{method: get, path: "/api/v2/schema/revisions", who: owner, query: pageParameters, run: reply(inTurn(listSchemaRevisions))},
+	{method: get, path: "/api/v2/schema/revisions/{revision}", who: owner, run: reply(readSchemaRevision)},
+	{method: get, path: "/api/v2/problems", who: reader, query: pageParameters, run: reply(inTurn(listProblems))},
+	withBody(post, "/api/v2/today", appender, small, openToday),
 
 	{method: get, path: "/api/v2/inbox", who: reader, query: pageParameters, run: reply(inTurn(listInbox))},
 	withBody(post, "/api/v2/inbox", appender, large, addToInbox),

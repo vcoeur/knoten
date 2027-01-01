@@ -62,6 +62,12 @@ func TestEveryKindOfError(t *testing.T) {
 	misfit.require("problems.0.property", "url")
 	misfit.require("problems.0.reason", "not_a_url")
 	misfit.require("problems.0.value", "example.org")
+	misfit.require("problems.0.message", `url, "example.org": this is not a web address that starts with http:// or https://`)
+	tooMany := []string{"list"}
+	for range notes.MaxFilterProperties + 1 {
+		tooMany = append(tooMany, "--property", "a=b")
+	}
+	fails(h, "over_limit", tooMany...)
 	fails(h.with(agentVariable+"=helper"), "forbidden", "purge", "Old", "--yes")
 	fails(h, "confirmation_needed", "purge", trashed)
 	makeSyncErrors(h, func(kind string, arguments ...string) document { t.Helper(); return fails(h, kind, arguments...) })
@@ -167,6 +173,8 @@ func TestUsageErrors(t *testing.T) {
 		{"edit", "Tree", "--from", "R"}, {"edit", "Tree", "--from", "R", "--alias", "a", "--no-aliases"}, {"edit", "--batch", "x", "--from", "R"}, {"append", "Tree"},
 		{"inbox", "add"}, {"inbox", "add", "x", "--as-text", "--as-url"}, {"inbox", "add", " "}, {"inbox", "add", "x", "--body-file", "y"}, {"inbox", "add", "x", "--as-url"},
 		{"skill", "install", "--user", "--claude"}, {"list", "--database", ""}, {"list", "--access", "read"}, {"list", "--agent", ""}, {"list", "--agent", "a", "--access", "all"},
+		{"list", "--property", "novalue"}, {"list", "--property", "date="}, {"search", "x", "--property", "=2023"}, {"list", "--property", "a=b", "--property", ""}, {"list", "--type"},
+		{"problems", "--limit", "0"}, {"problems", "extra"}, {"schema", "nothing"},
 	} {
 		h.requireFailure("usage", arguments...)
 	}

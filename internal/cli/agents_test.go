@@ -24,7 +24,8 @@ func TestAccessOfAgents(t *testing.T) {
 		arguments []string
 	}{
 		{readers, []string{"read", "Tree"}}, {readers, []string{"list"}}, {readers, []string{"search", "Tree"}}, {readers, []string{"history", "Tree"}},
-		{readers, []string{"trash"}}, {readers, []string{"status"}}, {readers, []string{"duplicates"}}, {readers, []string{"version"}}, {readers, []string{"export", "files"}},
+		{readers, []string{"trash"}}, {readers, []string{"status"}}, {readers, []string{"duplicates"}}, {readers, []string{"schema"}}, {readers, []string{"schema", "commands"}}, {readers, []string{"problems"}},
+		{readers, []string{"list", "--type", "x", "--property", "a=b"}}, {readers, []string{"version"}}, {readers, []string{"export", "files"}},
 		{appenders, []string{"append", "Tree", "--body", "x"}}, {appenders, []string{"create", "NEW"}}, {appenders, []string{"upload", h.write("a.txt", "x")}},
 		{appenders, []string{"inbox", "add", "thought"}},
 		{writers, []string{"edit", "Tree", "--from", "REVISION", "--body", "y"}}, {writers, []string{"rename", "Tree", "Tree"}}, {writers, []string{"delete", "Tree"}},
@@ -68,6 +69,7 @@ func TestCommandsHideNotesFromAgents(t *testing.T) {
 	buried := h.create("Secret two", "--hidden")
 	h.succeed("delete", buried)
 	h.create("Twin", "--hidden")
+	h.createMisfit("Secret oak", "--hidden", "--set-property", "authors=[[Secret one]]", "--body", "concealed wood")
 	agent := h.with(agentVariable + "=helper")
 	agent.create("Twin")
 	for _, arguments := range [][]string{{"read", "Secret one"}, {"read", secret}, {"read", buried}, {"history", secret}, {"links", secret}, {"backlinks", secret},
@@ -75,7 +77,8 @@ func TestCommandsHideNotesFromAgents(t *testing.T) {
 		{"edit", secret, "--from", "R", "--body", "x"}} {
 		agent.requireFailure("not_found", arguments...)
 	}
-	for _, arguments := range [][]string{{"list"}, {"search", "wood"}, {"backlinks", "Tree"}, {"graph", "Tree"}, {"unresolved"}, {"tags"}, {"kinds"}, {"duplicates"}, {"trash"}, {"status"}} {
+	for _, arguments := range [][]string{{"list"}, {"search", "wood"}, {"backlinks", "Tree"}, {"graph", "Tree"}, {"unresolved"}, {"tags"}, {"kinds"}, {"duplicates"}, {"trash"}, {"status"}, {"problems"},
+		{"list", "--type", "person"}, {"list", "--property", "url=oak"}, {"search", "wood", "--property", "authors=Secret one"}} {
 		got := agent.run(append(arguments, "--json")...)
 		for _, trace := range []string{secret, buried, "concealed", "Nowhere", "Secret two", `"entity"`} {
 			if strings.Contains(got.output, trace) {
@@ -84,6 +87,12 @@ func TestCommandsHideNotesFromAgents(t *testing.T) {
 		}
 		if owned := h.run(append(arguments, "--json")...); owned.output == got.output {
 			t.Errorf("%s: the owner gets the same, so this test proves nothing", got.command)
+		}
+	}
+	for user, count := range map[*home]string{h: "1", agent: "0"} {
+		schema := user.json("schema")
+		for _, path := range []string{"kinds.0.notes", "kinds.0.types.4.notes", "kinds.3.notes", "kinds.3.types.1.notes"} { // Sources, web, entities and persons.
+			schema.require(path, count)
 		}
 	}
 }
@@ -145,7 +154,7 @@ func TestSkill(t *testing.T) {
 // The texts for people and agents must not name a command, a flag or an error that does not exist.
 func TestSkillAndGuideMatchTheCommands(t *testing.T) {
 	h := newHome(t)
-	schema := h.json("schema")
+	schema := h.json("schema", "commands")
 	flags := map[string]bool{"--help": true, "--version": true, "--wait": true} // The first two are of no command, the third is of an editor.
 	names := map[string]bool{"help": true}
 	collectFlags := func(list any) {

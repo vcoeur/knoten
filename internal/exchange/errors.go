@@ -82,7 +82,7 @@ var ErrorKinds = []ErrorKind{
 	{"waiting_full", 0, http.StatusConflict, "too many revisions of other notes wait on the server for the rest of their notes: finish those, or try again later", []error{notes.ErrWaitingFull}},
 	{"bad_changes", 2, http.StatusBadGateway, "a device got an answer that cannot come from a knoten server that works", []error{notes.ErrBadChanges}},
 	{KindDiskFull, 2, http.StatusInsufficientStorage, "the disk of the server has too little free space", nil},
-	{KindInvalid, 1, http.StatusBadRequest, "a title, a kind, a text, properties or a file name cannot be used, or the note does not fit the schema: see problems",
+	{KindInvalid, 1, http.StatusBadRequest, "a title, a kind, a text, properties or a file name cannot be used, or the note does not fit the schema, or the schema is wrong: see problems",
 		[]error{notes.ErrBadTitle, notes.ErrBadKind, notes.ErrBadText, notes.ErrBadProperties, notes.ErrBadAttachment, notes.ErrBadID,
 			notes.ErrIncomplete, notes.ErrNothingToCapture, notes.ErrBreaksRules, notes.ErrNoTodayType, access.ErrBadPassword, access.ErrBadToken, access.ErrBadDeviceName, access.ErrBadPairingCode, access.ErrBadAddress}},
 	{KindForbidden, 1, http.StatusForbidden, "this agent may not do that", []error{notes.ErrForbidden, notes.ErrNoViewer}},
@@ -163,14 +163,15 @@ func ErrorDocument(err error, kind ErrorKind, message string) map[string]any {
 type BrokenRule struct {
 	Property string `json:"property"`
 	Reason   string `json:"reason"`
-	Value    string `json:"value"` // As written. Empty if something is missing.
+	Value    string `json:"value"`   // As written. Empty if something is missing.
+	Message  string `json:"message"` // All of it as a sentence.
 }
 
-// BrokenRules describes what is wrong with a note.
+// BrokenRules describes what is wrong with a note or with a schema.
 func BrokenRules(problems []notes.BrokenRule) []BrokenRule {
 	described := []BrokenRule{}
 	for _, problem := range problems {
-		described = append(described, BrokenRule{problem.Property, problem.Reason, problem.Value})
+		described = append(described, BrokenRule{problem.Property, problem.Reason, problem.Value, problem.String()})
 	}
 	return described
 }

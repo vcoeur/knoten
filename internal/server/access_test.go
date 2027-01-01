@@ -148,13 +148,26 @@ func TestAgentsNeverLearnOfHiddenNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := base.attach("secret.txt", "text/plain", "hidden content")
-	holder := base.create("Holder", "[x](attachment:"+file.Hash+")", true)
 	other := serve(t, base.key, openStore(t, without, base.key, store.Open))
+	typed := func(title, kind, properties string) notes.Note {
+		parsed, err := notes.ParseProperties([]byte(properties))
+		check(t, parsed, err)
+		note, err := base.Notes.Create(t.Context(), notes.Owner(), notes.Content{Title: title, Kind: kind, Properties: parsed}, true)
+		return check(t, note, err)
+	}
+	typed("Secret person", notes.KindEntity, `{"type":"person"}`)
+	typed("Secret book", notes.KindSource, `{"type":"book","authors":"[[Secret person]]","date":"2023-05-14"}`)
+	typed("2027-01-02", notes.KindNote, `{"type":"journal","date":"2027-01-02"}`)
+	misfit := typed("Secret literature", notes.KindLiterature, `{"source":"[[Secret book]]"}`)
+	base.execute(`UPDATE notes SET properties = '{"source":"[[Nothing]]"}' WHERE id = '` + misfit.ID + `'`)
+	holder := base.create("Holder", "[x](attachment:"+file.Hash+")", true)
 
 	ids := []string{tree.ID, leaf.ID, hidden.ID, twin.ID, trashed.ID, holder.ID, noID}
 	paths := []string{"/api/v2/notes", "/api/v2/notes?limit=1", "/api/v2/notes?tag=classified", "/api/v2/notes?title=Secret", "/api/v2/notes?title=Secre", "/api/v2/notes?title=Buried", "/api/v2/resolve?title=Secret", "/api/v2/resolve?title=Buried", "/api/v2/resolve?title=Tree",
 		"/api/v2/search?q=sees", "/api/v2/search?q=secret", "/api/v2/tags", "/api/v2/kinds", "/api/v2/unresolved", "/api/v2/duplicates", "/api/v2/trash", "/api/v2/inbox",
-		"/api/v2/attachments/" + file.Hash, "/api/v2/attachments/" + file.Hash + "/content"}
+		"/api/v2/attachments/" + file.Hash, "/api/v2/attachments/" + file.Hash + "/content",
+		"/api/v2/schema", "/api/v2/problems", "/api/v2/notes?type=person", "/api/v2/notes?type=book&kind=source", "/api/v2/notes?order=created&property=date=2023", "/api/v2/notes?property=authors=Secret+person",
+		"/api/v2/search?q=secret&type=book", "/api/v2/search?q=secret&property=date=2023", "/api/v2/schema/revisions"}
 	for _, id := range ids {
 		for _, end := range []string{"", "/links", "/backlinks", "/graph?depth=3", "/revisions"} {
 			paths = append(paths, "/api/v2/notes/"+id+end)
@@ -175,6 +188,9 @@ func TestAgentsNeverLearnOfHiddenNotes(t *testing.T) {
 		for _, path := range paths {
 			compare("GET", path, "", tokens)
 		}
+		// Without these types and with a new requirement, the hidden notes would be wrong.
+		withoutTypes := `{"schema":{"kinds":[{"kind":"source","types":[{"type":"web","requires":["date"]}]}],"properties":{}}}`
+		compare("POST", "/api/v2/schema/check", withoutTypes, tokens)
 		if level != notes.WriteAccess {
 			continue
 		}
@@ -192,7 +208,16 @@ func TestAgentsNeverLearnOfHiddenNotes(t *testing.T) {
 		}
 		compare("PATCH", "/api/v2/notes/"+tree.ID, inJSON(map[string]string{"from": tree.RevisionID, "body": "attachment:" + file.Hash}), tokens)
 	}
+	for position, database := range []*running{base, other} { // An agent gets a note of the day of its own. Its id differs, so this is not compared.
+		got := database.ask("POST", "/api/v2/today", `{"day":"2027-01-02"}`, database.token("today", notes.AppendAccess)).require(http.StatusOK, `"changed":true`, `"hidden":false`)
+		if got.text("title") != "2027-01-02" {
+			t.Errorf("server %d: got %s", position, got.body)
+		}
+	}
 	// The owner sees them, so the comparison above means something.
+	base.asOwner("GET", "/api/v2/problems", "").require(http.StatusOK, "Secret literature", `"total":1`)
+	other.asOwner("GET", "/api/v2/problems", "").require(http.StatusOK, `"total":0`)
+	base.asOwner("GET", "/api/v2/notes?type=book", "").require(http.StatusOK, `"total":1`)
 	base.asOwner("GET", "/api/v2/notes/"+hidden.ID, "").require(http.StatusOK, "classified")
 	other.asOwner("GET", "/api/v2/notes/"+hidden.ID, "").require(http.StatusNotFound)
 	base.asOwner("GET", "/api/v2/attachments/"+file.Hash+"/content", "").require(http.StatusOK, "hidden content")

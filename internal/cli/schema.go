@@ -3,98 +3,110 @@ package cli
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
 	"github.com/vcoeur/knoten/internal/exchange"
 )
 
-type schemaDocument struct {
-	Commands    []commandDocument `json:"commands"`
-	Flags       []flagDocument    `json:"flags"` // Of every command.
-	Errors      []kindOfError     `json:"errors"`
-	ErrorFields map[string]string `json:"error_fields"` // What some errors have besides error, message and code.
-	Limits      map[string]int    `json:"limits"`
-	Environment map[string]string `json:"environment"`
-	Access      []string          `json:"access"`
-}
-
-type commandDocument struct {
-	Name      string         `json:"name"`
-	Arguments []string       `json:"arguments"` // In brackets if they can be left out.
-	Summary   string         `json:"summary"`
-	OwnerOnly bool           `json:"owner_only"`
-	Flags     []flagDocument `json:"flags"`
-}
-
-type flagDocument struct {
-	Name    string `json:"name"`
-	Short   string `json:"short"` // Such as -o, or empty.
-	Value   string `json:"value"` // Empty for a switch.
-	Default string `json:"default"`
-	Meaning string `json:"meaning"`
-}
-
-type kindOfError struct {
-	Kind    string `json:"kind"`
-	Code    int    `json:"code"`
-	Meaning string `json:"meaning"`
-}
-
+// schemaCommand is about the notes, and its child about the commands.
 func (p *program) schemaCommand(root *cobra.Command) *cobra.Command {
-	return p.command("schema", "Describe every command, flag, error and limit, for programs", func(context.Context, caller, []string) (result, error) {
-		limits := exchange.Limits()
-		limits["batch_bytes"] = maxBatchSize
-		document := schemaDocument{
-			Commands: []commandDocument{}, Flags: describeFlags(root.PersistentFlags()), Errors: []kindOfError{}, ErrorFields: errorFields,
-			Limits:      limits,
-			Environment: map[string]string{}, Access: accessNames,
-		}
-		var text strings.Builder
-		for _, command := range realCommands(root) {
-			described := commandDocument{strings.TrimPrefix(command.CommandPath(), root.Name()+" "), strings.Fields(command.Use)[1:],
-				command.Short, command.Annotations[isOwnerOnly] != "", describeFlags(command.LocalNonPersistentFlags())}
-			document.Commands = append(document.Commands, described)
-			fmt.Fprintf(&text, "%-36s %s\n", strings.Join(append([]string{described.Name}, described.Arguments...), " "), described.Summary)
-		}
-		for _, kind := range errorKinds {
-			document.Errors = append(document.Errors, kindOfError{kind.name, kind.code, kind.meaning})
-		}
-		for _, variable := range variables {
-			document.Environment[variable.name] = variable.meaning
-		}
-		return result{data: document, text: text.String() + "\n--json also shows the flags, the errors and the limits.\n"}, nil
-	})
+	command := p.notesCommand("schema", "Show the types and properties that notes can have, and how many notes have each type",
+		func(ctx context.Context, v *vault, _ []string) (result, error) {
+			schema, revisionID, err := v.notes.Schema(ctx, v.viewer)
+			if err != nil {
+				return result{}, err
+			}
+			counts, err := v.notes.CountBySchema(ctx, v.viewer)
+			if err != nil {
+				return result{}, err
+			}
+			document := exchange.NewSchema(schema, revisionID, &counts)
+			return result{data: document, text: schemaText(document)}, nil
+		})
+	command.AddCommand(p.schemaCommandsCommand(root))
+	return command
 }
 
-// realCommands returns the commands that do something, not those that hold others, are left out, or belong to the library.
-func realCommands(parent *cobra.Command) (found []*cobra.Command) {
-	for _, command := range parent.Commands() {
-		if command.Annotations == nil {
-			continue
+func schemaText(schema exchange.Schema) string {
+	var text strings.Builder
+	line := func(name, value string) {
+		if value != "" {
+			fmt.Fprintf(&text, "    %-9s %s\n", name, value)
 		}
-		if command.Annotations[isGroup] == "" {
-			found = append(found, command)
-		}
-		found = append(found, realCommands(command)...)
 	}
-	return found
+	for _, kind := range schema.Kinds {
+		fmt.Fprintf(&text, "%s  (%s)\n", kind.Kind, countOf(*kind.Notes))
+		line("requires", strings.Join(kind.Requires, ", "))
+		line("suggests", strings.Join(kind.Suggests, ", "))
+		for _, one := range kind.Types {
+			fmt.Fprintf(&text, "  %s  (%s)\n", one.Type, countOf(*one.Notes))
+			line("for", one.MeantFor)
+			line("requires", strings.Join(one.Requires, ", "))
+			line("suggests", strings.Join(one.Suggests, ", "))
+		}
+	}
+	if schema.Today != nil {
+		fmt.Fprintf(&text, "\nThe note of the day has the type %s\n", *schema.Today)
+	}
+	text.WriteString("\nProperties\n")
+	for _, name := range slices.Sorted(maps.Keys(schema.Properties)) {
+		fmt.Fprintf(&text, "  %-14s %s\n", name, propertyText(schema.Properties[name]))
+	}
+	return text.String()
 }
 
-func describeFlags(flags *pflag.FlagSet) []flagDocument {
-	described := []flagDocument{}
-	flags.VisitAll(func(flag *pflag.Flag) {
-		if flag.Name == "help" {
-			return
+func countOf(notes int) string {
+	if notes == 1 {
+		return "1 note"
+	}
+	return fmt.Sprintf("%d notes", notes)
+}
+
+func propertyText(property exchange.SchemaProperty) string {
+	text := property.Form
+	if property.Several {
+		text += ", one or several"
+	}
+	if property.To != nil {
+		text += ", to " + property.To.Kind
+		if len(property.To.Types) > 0 {
+			text += ": " + strings.Join(property.To.Types, ", ")
 		}
-		value, meaning := pflag.UnquoteUsage(flag)
-		short := ""
-		if flag.Shorthand != "" {
-			short = "-" + flag.Shorthand
-		}
-		described = append(described, flagDocument{"--" + flag.Name, short, value, flag.DefValue, meaning})
-	})
-	return described
+	}
+	if property.Fixed {
+		text += "  (used by knoten)"
+	}
+	return text
+}
+
+func (p *program) problemsCommand() *cobra.Command {
+	var pages pageFlags
+	command := p.notesCommand("problems", "List the notes that do not fit the schema, and why, the last created first",
+		func(ctx context.Context, v *vault, _ []string) (result, error) {
+			page, err := pages.page()
+			if err != nil {
+				return result{}, err
+			}
+			found, err := v.notes.Misfits(ctx, v.viewer, page)
+			if err != nil {
+				return result{}, err
+			}
+			var text strings.Builder
+			for _, misfit := range found.Items {
+				text.WriteString(summaryLine(misfit.Summary))
+				for _, problem := range misfit.Problems {
+					fmt.Fprintf(&text, "    %s\n", problem)
+				}
+				if misfit.MoreProblems > 0 {
+					fmt.Fprintf(&text, "    and %d more\n", misfit.MoreProblems)
+				}
+			}
+			return result{data: exchange.PageOf(found, exchange.NewMisfit), text: text.String() + pageLine(len(found.Items), found.Total, page)}, nil
+		})
+	pages.addTo(command.Flags())
+	return command
 }

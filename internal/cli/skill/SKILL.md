@@ -18,7 +18,7 @@ knoten status --json
 - **Always use `--json`.** The answer is one JSON document on standard output. Lists are `{"data": [...], "total": n}`, and `total` counts all pages (`--limit`, `--offset`).
 - **This is a rule of good conduct, not protection.** A program that can read the encryption key can read every note, hidden ones too. Never read, print or copy the key or its file.
 - If `knoten` is missing, or the error is `no_database` or `key`, tell the user. Creating the database is for them.
-- `knoten schema --json` describes every command, flag, error and limit.
+- `knoten schema commands --json` describes every command, flag, error and limit.
 
 ## Read
 
