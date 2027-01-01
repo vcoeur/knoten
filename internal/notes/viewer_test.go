@@ -422,7 +422,7 @@ func schemaWithout(ctx context.Context, n *Notebook, v Viewer, typeName string) 
 
 // Functions and methods that need no viewer, because they give access to no notes by themselves.
 var withoutNotes = map[string]bool{
-	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "CheckObject": true, "ParseProperties": true, "Shorten": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.String": true, "Properties.LinkTargets": true, "Properties.MarshalJSON": true,
+	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "CheckObject": true, "ParseProperties": true, "Shorten": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.WithOldKind": true, "Properties.String": true, "Properties.LinkTargets": true, "Properties.MarshalJSON": true,
 	"Properties.UnmarshalJSON": true, "Note.InTrash": true, "ConflictError.Error": true, "ConflictError.Unwrap": true,
 	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true, "BrokenRulesError.Error": true, "BrokenRulesError.Unwrap": true, "BrokenRule.String": true,
 	"FixedProperties": true, "Schema.Property": true, "Schema.Suggested": true,

@@ -38,7 +38,7 @@ func TestAnOlderServerGetsNoNotes(t *testing.T) {
 
 	a.line.set(answersAsVersion1(check(a.Connection())(t).ServerID), nil)
 	result, err := a.Sync(t.Context())
-	if !errors.Is(err, ErrOtherProtocol) || !strings.Contains(err.Error(), "it has 1, and this program 2. Update the older one") {
+	if !errors.Is(err, ErrOtherProtocol) || !strings.Contains(err.Error(), "it has 1, and this program 2. Update the server") {
 		t.Errorf("the sync ended with %+v, %v", result, err)
 	}
 	requireNothingPrivate(t, err, a.token(), "laptop", tree.ID, leaf.ID)
@@ -62,7 +62,7 @@ func TestADeviceIsNotPairedWithAnOlderServer(t *testing.T) {
 	code := s.pairingCode()
 	d.line.set(answersAsVersion1("SERVER"), nil)
 	_, err := d.Connect(t.Context(), code, "laptop")
-	if !errors.Is(err, ErrOtherProtocol) || !strings.Contains(err.Error(), "Update the server") {
+	if !errors.Is(err, ErrOtherProtocol) || !strings.Contains(err.Error(), "or no knoten server is at this address. Update the server") {
 		t.Errorf("got %v", err)
 	}
 	requireNothingPrivate(t, err, code.Secret, "laptop")

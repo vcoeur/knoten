@@ -92,15 +92,15 @@ The schema says which types and properties there are, and what a note of each ty
 | `property <name>` | `form`, which is `text`, `number`, `date`, `url`, `link` or `file`, then `several`, and for links `to` with a `kind` and `types` |
 | `today` | The type of the note that `Today` makes |
 
-So changes of different definitions on two devices are merged, and two changes of the same one give a conflict note, as for any property. Such a merge can leave a definition that names a type or a property which is gone. Nothing fails because of that. A definition that this version cannot read stays as it is when something else is saved.
+So changes of different definitions on two devices are merged, and two changes of the same one give a conflict note, as for any property. Such a merge can leave a definition that names a type or a property which is gone. Nothing fails because of that. A definition that this version cannot read stays as it is when something else is saved. So does a field that it does not know, also when the definition itself is changed.
 
 **Its first revision is the same in every database, byte for byte.** A migration inserts it, with a fixed id, date and hash. So two databases that changed their schema before their first sync have a common start, which a merge needs. It can never change after a release: a later version changes the schema with a revision, or not at all.
 
-**No list, search, link, count or export shows this note**, and no call can read, change, hide or delete it by its id: `Viewer.sees` leaves it out, for the owner too. Only `Schema`, `CheckSchema` and `SaveSchema` reach it, and what works on whole databases: sync, `Check` and `Repair`. A conflict note of it is an ordinary note, which the owner sees among the conflicts. A device or a server refuses a revision of this note that is hidden, deleted or of another kind.
+**No list, search, link, count or export shows this note**, and no call can read, change, hide or delete it by its id: `Viewer.sees` leaves it out, for the owner too. Only `Schema`, `CheckSchema` and `SaveSchema` reach it, and what works on whole databases: sync, `Check` and `Repair`. The state of sync does not count it among the notes to send. A conflict note of it is an ordinary note, which the owner sees among the conflicts. A device or a server refuses a revision of this note that is hidden, deleted or of another kind.
 
 `type`, `source`, `date` and `files` are not in the schema, because knoten uses them itself. `source` leads to a note of the kind `source`, `date` is a date, and `files` holds files.
 
-`SaveSchema` refuses a schema with an unknown form, kind, type or property in it, and one that takes a type away from its kind while a note of this kind has it. It changes no note.
+`SaveSchema` refuses a schema with an unknown form, kind, type or property in it, and one that takes a type away from its kind while a note of this kind has it. It also refuses two types, or two properties, whose names differ only in case, accents or Unicode form, such as `book` and `Book`. Sync can still bring such a pair. What was wrong before stops no other change. It changes no note.
 
 #### The rules for a note
 
@@ -112,13 +112,13 @@ So changes of different definitions on two devices are merged, and two changes o
 - A link leads to a note of the kind and the types in `to`. If there is no such note yet, that is fine, except for the `source` of a literature note.
 - A source with literature notes cannot be deleted or get another kind.
 
-**A save is refused only if it adds a problem.** So a new rule locks no old note, and a note with a kind from before version 2 can still be edited. The error lists the problems, each with the property, a reason as a code, and the value.
+**A save is refused only if it adds a problem.** So a new rule locks no old note, and a note with a kind from before version 2 can still be edited. The error lists the problems, each with the property, a reason as a code, and the value. For a link to a wrong note, its text also names the kind or the type of that note, and what the schema allows.
 
 **The rules are checked when a person or an agent saves a note, never by sync.** Two devices can each make a change that is right by itself, such as removing a type and using it. If one side refused the result, they would stay different for good. A restore from the trash is not checked either.
 
 **An agent gets the same answer for a link to a hidden note as for one that leads nowhere.** It can delete a source whose literature notes are all hidden: a refusal would tell that they exist.
 
-A check has 5 seconds, because it holds the lock for writing, and is then given up with `ErrTooSlow`.
+All checks of one save have 5 seconds together, because they hold the lock for writing. Then the save is given up with `ErrTooSlow`.
 
 ### Links and tags
 

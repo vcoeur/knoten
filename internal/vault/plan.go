@@ -559,7 +559,14 @@ func (i *importer) compareNote(file *sourceFile, wanted noteFile) error {
 		return i.reportTakenLinks(file)
 	}
 	differences := wanted.differences(*stored)
-	isInInbox := stored.Kind == notes.KindInbox && slices.Equal(differences, []string{"kind"}) // An earlier import can have put it there.
+	isInInbox := false // An earlier import can have put it there.
+	if stored.Kind == notes.KindInbox && wanted.Content.Kind != notes.KindInbox {
+		moved, err := wanted.inInbox()
+		if err != nil {
+			return err
+		}
+		isInInbox = slices.Equal(differences, []string{"kind"}) || len(moved.differences(*stored)) == 0
+	}
 	if len(differences) == 0 || isInInbox {
 		file.plan = planPresent
 		i.report.Notes.Present++

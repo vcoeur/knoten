@@ -85,7 +85,7 @@ func TestTwoDatabasesSync(t *testing.T) {
 	laptop.requireFailure("already_connected", "connect", s.pairingCode(), "--yes")
 	status := laptop.json("sync", "status")
 	status.require("has_synced", "false")
-	status.require("notes_to_send", "2") // With the schema, which the server turns out to have.
+	status.require("notes_to_send", "1")
 	status.require("connection.address", s.start.text("url"))
 	done := laptop.json("sync")
 	done.require("notes_sent", "1")
@@ -257,7 +257,7 @@ func TestConnectWithAnotherVersion(t *testing.T) {
 	laptop := newVault(t)
 	code := access.PairingCode{Address: older.URL, Secret: "knoten_pair_" + strings.Repeat("A", 52)}.String()
 	message := laptop.requireFailure("wrong_server", "connect", code, "--yes", "--name", "laptop").text("message")
-	if want := "the server has another version of sync than this program: it does not know this call, so it is older. Update the server, and then connect with a new code. " +
+	if want := "the server has another version of sync than this program: it does not know this call, so it is older, or no knoten server is at this address. Update the server, and then connect with a new code. " +
 		"After the update, start `knoten serve` or `knoten open` again if it runs"; message != want {
 		t.Errorf("got %s", message)
 	}
@@ -265,11 +265,11 @@ func TestConnectWithAnotherVersion(t *testing.T) {
 	laptop.connectByHand(older.URL)
 	laptop.create("Tree")
 	message = laptop.requireFailure("wrong_server", "sync").text("message")
-	if want := "the server has another version of sync than this program: it has 1, and this program 2. Update the older one. " +
+	if want := "the server has another version of sync than this program: it has 1, and this program 2. Update the server. " +
 		"After the update, start `knoten serve` or `knoten open` again if it runs"; message != want {
 		t.Errorf("got %s", message)
 	}
-	laptop.json("sync", "status").require("notes_to_send", "2") // With the schema.
+	laptop.json("sync", "status").require("notes_to_send", "1")
 	laptop.json("disconnect").require("connection.address", older.URL)
 
 	s := newVault(t).serve()
@@ -322,7 +322,8 @@ func makeSyncErrors(h *home, fails func(kind string, arguments ...string) docume
 		{http.StatusConflict, `{"error":"no_such_error"}`, "", "server_failed", []string{"409"}},
 		{http.StatusFound, ``, "", "wrong_server", []string{"redirects", "knoten device add --public-url", "knoten disconnect"}},
 		{http.StatusOK, greeting("2", "ANOTHER"), "", "wrong_server", []string{"not the one", "knoten disconnect", "knoten connect"}},
-		{http.StatusOK, greeting("1", "SERVER"), "", "wrong_server", []string{"it has 1, and this program 2. Update the older one", "start `knoten serve`"}},
+		{http.StatusOK, greeting("1", "SERVER"), "", "wrong_server", []string{"it has 1, and this program 2. Update the server", "start `knoten serve`"}},
+		{http.StatusOK, greeting("3", "SERVER"), "", "wrong_server", []string{"it has 3, and this program 2. Update this program", "start `knoten serve`"}},
 		{http.StatusOK, `<html>`, "", "bad_changes", []string{"Error: the answer of the server cannot be used", "in a browser"}},
 	} {
 		fake := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {

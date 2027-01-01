@@ -145,7 +145,14 @@ func TestSaveSchema(t *testing.T) {
 		"properties of a type": {func(s *Schema) {
 			s.Types["x"] = TypeRule{Kind: KindNote, Requires: []string{"type", "nothing", "url"}, Suggests: []string{"url", "date"}}
 		}, []string{"type x reserved type", "type x unknown_property nothing", "type x repeated url"}},
-		"type of today":         {func(s *Schema) { s.Today = "book" }, []string{"today type_of_other_kind book"}},
+		"type of today": {func(s *Schema) { s.Today = "book" }, []string{"today type_of_other_kind book"}},
+		"similar property": {func(s *Schema) {
+			s.Properties["Épisode"] = PropertyRule{Form: FormText}
+		}, []string{"property episode similar_name episode", "property Épisode similar_name Épisode"}},
+		"similar to a fixed property": {func(s *Schema) { s.Properties["Date"] = PropertyRule{Form: FormText} }, []string{"property Date similar_name Date"}},
+		"similar type": {func(s *Schema) {
+			s.Types["Book"] = TypeRule{Kind: KindSource}
+		}, []string{"type Book similar_name Book", "type book similar_name book"}},
 		"unknown type of today": {func(s *Schema) { s.Today = "x" }, []string{"today unknown_type x"}},
 		"property in use":       {func(s *Schema) { delete(s.Properties, "episode") }, []string{"type podcast unknown_property episode"}},
 		"type in use":           {func(s *Schema) { delete(s.Types, "person") }, []string{"property authors unknown_type person", "type person in_use person"}},
@@ -192,6 +199,51 @@ func TestSchemaKeepsWhatItDoesNotUnderstand(t *testing.T) {
 		t.Errorf("got %s\nwant %s", got, want)
 	}
 	createAs(t, notebook, Owner(), Content{Title: "Sad", Kind: KindEntity, Properties: propertiesOf(t, `{"type":"topic","mood":[1]}`)}, false)
+}
+
+// The same holds for a change of the definition itself.
+func TestAChangedDefinitionKeepsUnknownFields(t *testing.T) {
+	notebook := newNotebook(t)
+	strange, err := schemaNoteOf(t, notebook).Properties.With(map[string]json.RawMessage{
+		"type trip":     json.RawMessage(`{"color":"red","kind":"note","meant_for":"A trip","suggests":["url"]}`),
+		"property with": json.RawMessage(`{"form":"link","label":[1.50],"to":{"depth":2,"kind":"entity","types":["person"]}}`),
+		"property gone": json.RawMessage(`{"color":"red","form":"text"}`)}, nil)
+	replaceSchema(t, notebook, must(t, strange, err))
+	changeSchema(t, notebook, func(s *Schema) {
+		s.Types["trip"] = TypeRule{Kind: KindNote, MeantFor: "A journey", Requires: []string{"date"}}
+		s.Properties["with"] = PropertyRule{Form: FormLink, Several: true, To: &Destination{Kind: KindEntity}}
+		delete(s.Properties, "gone")
+	})
+	want, err := strange.With(map[string]json.RawMessage{
+		"type trip":     json.RawMessage(`{"color":"red","kind":"note","meant_for":"A journey","requires":["date"]}`),
+		"property with": json.RawMessage(`{"form":"link","label":[1.50],"several":true,"to":{"depth":2,"kind":"entity"}}`)}, []string{"property gone"})
+	if got := schemaNoteOf(t, notebook).Properties; got != must(t, want, err) {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+	changeSchema(t, notebook, func(s *Schema) { s.Properties["with"] = PropertyRule{Form: FormText} })
+	want, err = want.With(map[string]json.RawMessage{"property with": json.RawMessage(`{"form":"text","label":[1.50]}`)}, nil)
+	if got := schemaNoteOf(t, notebook).Properties; got != must(t, want, err) {
+		t.Errorf("without a destination: got %s\nwant %s", got, want)
+	}
+}
+
+// Two devices can each add one of two similar names.
+func TestSimilarNamesFromSyncStopNothing(t *testing.T) {
+	notebook := newNotebook(t)
+	pair, err := schemaNoteOf(t, notebook).Properties.With(map[string]json.RawMessage{"type Book": json.RawMessage(`{"kind":"source"}`), "property URL": json.RawMessage(`{"form":"text"}`)}, nil)
+	replaceSchema(t, notebook, must(t, pair, err))
+	schema := changeSchema(t, notebook, func(s *Schema) {
+		s.Types["trip"] = TypeRule{Kind: KindNote}
+		s.Types["Book"] = TypeRule{Kind: KindSource, MeantFor: "Novels"}
+	})
+	if schema.Types["Book"].MeantFor != "Novels" || schema.Types["book"].MeantFor == "" || schema.Properties["URL"].Form != FormText {
+		t.Errorf("got %+v", schema)
+	}
+	changed, revisionID := readSchemaOf(t, notebook)
+	changed.Types["BOOK"] = TypeRule{Kind: KindSource}
+	_, err = notebook.SaveSchema(t.Context(), Owner(), revisionID, changed)
+	requireReasons(t, "a third one", err, "type BOOK similar_name BOOK")
+	changeSchema(t, notebook, func(s *Schema) { delete(s.Types, "Book") })
 }
 
 func schemaNoteOf(t *testing.T, notebook *Notebook) (note Note) {
@@ -316,8 +368,26 @@ func TestSchemaMergesByEntry(t *testing.T) {
 			t.Errorf("%s has %q, and the conflict note %s", place.name, schema.Types["trip"].MeantFor, separate.Properties)
 		}
 	}
-	deleteNote(t, a.Notebook, requireOneConflict(t, a, SchemaID).ID)
+
+	// The schema cannot be read by its id, so it is not named as the note of the conflict.
+	separate := requireOneConflict(t, a, SchemaID)
+	for _, id := range []string{"", SchemaID, separate.ID} {
+		conflicts, err := a.OpenConflicts(t.Context(), Owner(), id, Page{})
+		if must(t, conflicts, err); conflicts.Total != 1 || conflicts.Items[0].Conflict.ID != separate.ID || conflicts.Items[0].First != nil {
+			t.Errorf("the conflicts of %q are %+v", id, conflicts)
+		}
+	}
+	deleteNote(t, a.Notebook, separate.ID)
 	w.settle()
+
+	// It is no note of the owner that waits.
+	changeSchema(t, a.Notebook, func(s *Schema) { s.Today = "draft" })
+	createNote(t, a.Notebook, "Tree", "An oak.")
+	waiting, err := a.Unsynced(t.Context(), Owner(), 1)
+	unsent, unsentErr := a.Unsent(t.Context(), Owner(), false, 0, MaxPageSize)
+	if must(t, waiting, err).NotesToSend != 1 || len(must(t, unsent, unsentErr)) != 2 {
+		t.Errorf("%d notes wait, and a round sends %d", waiting.NotesToSend, len(unsent))
+	}
 }
 
 func TestSchemaFromOutsideMustStayASchema(t *testing.T) {

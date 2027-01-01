@@ -37,8 +37,9 @@ func (n *Notebook) CaptureAs(ctx context.Context, viewer Viewer, id, subject, te
 			return Note{}, fmt.Errorf("%w: a note needs a UUID of version 7 in lowercase", ErrBadID)
 		}
 		// The first revision, because the note can have been sorted and changed since.
-		var first string
-		err := s.queryRow(`SELECT body FROM revisions WHERE note_id = ? ORDER BY sequence LIMIT 1`, id).Scan(&first)
+		var firstKind, firstBody string
+		var wasHidden bool
+		err := s.queryRow(`SELECT kind, body, hidden FROM revisions WHERE note_id = ? ORDER BY sequence LIMIT 1`, id).Scan(&firstKind, &firstBody, &wasHidden)
 		if errors.Is(err, sql.ErrNoRows) {
 			// In a damaged database, a note can have lost its history. Saving would replace it.
 			if isTaken, err := s.hasNote(id); err != nil {
@@ -52,7 +53,7 @@ func (n *Notebook) CaptureAs(ctx context.Context, viewer Viewer, id, subject, te
 		if err != nil {
 			return Note{}, err
 		}
-		if first != content.Body {
+		if firstKind != content.Kind || firstBody != content.Body || wasHidden { // Nothing is captured as a hidden note.
 			return Note{}, fmt.Errorf("%w: another note has it", ErrBadID)
 		}
 		found, _, err := s.load(id)

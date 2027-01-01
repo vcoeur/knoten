@@ -309,7 +309,11 @@ func (r *round) greet() error {
 		return err
 	}
 	if server.Protocol != exchange.SyncProtocol {
-		return fmt.Errorf("%w: it has %d, and this program %d. Update the older one", ErrOtherProtocol, server.Protocol, exchange.SyncProtocol)
+		older := "the server"
+		if server.Protocol > exchange.SyncProtocol {
+			older = "this program"
+		}
+		return fmt.Errorf("%w: it has %d, and this program %d. Update %s", ErrOtherProtocol, server.Protocol, exchange.SyncProtocol, older)
 	}
 	if server.ServerID != r.connection.ServerID {
 		return ErrOtherServer

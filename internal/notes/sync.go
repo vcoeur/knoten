@@ -492,7 +492,8 @@ func (n *Notebook) Unsent(ctx context.Context, viewer Viewer, hiding bool, after
 // Unsynced is what a device still has to exchange with the server, as far as it knows. It is for the owner: a round asks Unsent, Wanted
 // and WantedFiles.
 type Unsynced struct {
-	// NotesToSend counts the notes of Unsent, NotesToReceive those of Wanted, and FilesToReceive the files of WantedFiles.
+	// NotesToSend counts the notes of Unsent without the one with the schema, NotesToReceive those of Wanted, and FilesToReceive the files
+	// of WantedFiles.
 	NotesToSend, NotesToReceive, FilesToReceive int
 	// NotesToHide counts the notes that are hidden here, or will be once they are here, and that agents can perhaps still read on the
 	// server. A note counts unless this device knows that the server hides it: also if it was never sent, if the server has a version
@@ -524,7 +525,7 @@ func (n *Notebook) Unsynced(ctx context.Context, viewer Viewer, mostProblems int
 		var here, coming int
 		// A version that the server can have taken without an answer continues from the confirmed one, so it was stored here later.
 		err := s.queryRow(lists+`SELECT
-			(SELECT count(*) FROM unsent WHERE note NOT IN (SELECT note FROM wanted)),
+			(SELECT count(*) FROM unsent WHERE note NOT IN (SELECT note FROM wanted UNION ALL SELECT number FROM notes WHERE id = '`+SchemaID+`')),
 			(SELECT count(*) FROM sync_wanted),
 			(SELECT count(DISTINCT hash) FROM revision_attachments u WHERE NOT EXISTS (SELECT 1 FROM attachments WHERE hash = u.hash)),
 			(SELECT count(*) FROM notes n JOIN note_sync y ON y.note = n.number

@@ -48,7 +48,7 @@ func (i *importer) identify() error {
 	return nil
 }
 
-// fit puts the notes that break a rule of the schema in the inbox, where the owner can sort them. Nothing else in them changes.
+// fit puts the notes that break a rule of the schema in the inbox, where the owner can sort them.
 func (i *importer) fit() error {
 	planned := []notes.Imported{}
 	for _, file := range i.files {
@@ -61,18 +61,26 @@ func (i *importer) fit() error {
 		return err
 	}
 	for _, file := range i.files {
-		kind := &file.note.Content.Kind
 		if problems := misfits[file.storedID()]; problems != nil {
 			reasons := []string{}
 			for _, problem := range problems[:min(len(problems), 5)] { // Enough to know what to correct first.
 				reasons = append(reasons, problem.String())
 			}
-			i.change(file, FindingInbox, fmt.Sprintf("its kind %q became %q: %s", notes.Shorten(*kind), notes.KindInbox, strings.Join(reasons, "; ")))
-			*kind = notes.KindInbox
+			i.change(file, FindingInbox, fmt.Sprintf("its kind %q became %q: %s", notes.Shorten(file.note.Content.Kind), notes.KindInbox, strings.Join(reasons, "; ")))
+			if file.note, err = file.note.inInbox(); err != nil {
+				return fmt.Errorf("%s: %w", file.path, err)
+			}
 		}
-		i.report.Kinds[*kind]++
+		i.report.Kinds[file.note.Content.Kind]++
 	}
 	return nil
+}
+
+// inInbox returns the note as an import leaves it if it does not fit the schema.
+func (f noteFile) inInbox() (noteFile, error) {
+	properties, err := f.Content.Properties.WithOldKind(f.Content.Kind)
+	f.Content.Kind, f.Content.Properties = notes.KindInbox, properties
+	return f, err
 }
 
 // clockDifference is how far the clock of another computer can be ahead. internal/notes accepts 5 minutes.

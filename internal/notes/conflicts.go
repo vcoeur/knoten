@@ -9,7 +9,8 @@ import (
 // OpenConflict is a conflict note that the owner has not settled yet.
 type OpenConflict struct {
 	Conflict Summary
-	// First is the note whose version it keeps, in the trash or not. It is nil if that one was purged.
+	// First is the note whose version it keeps, in the trash or not. It is nil if that one was purged, or if it is the note with the
+	// schema, which no call can read.
 	First *Summary
 }
 
@@ -34,7 +35,7 @@ func (n *Notebook) OpenConflicts(ctx context.Context, viewer Viewer, noteID stri
 		}
 		found = PageOf[OpenConflict]{Items: []OpenConflict{}, Total: pairs.Total}
 		load := func(id string) (Summary, error) {
-			return scanSummary(s.queryRow(`SELECT `+summaryColumns+` FROM notes n WHERE n.id = ?`, id))
+			return scanSummary(s.queryRow(`SELECT `+summaryColumns+` FROM notes n WHERE n.id = ? AND `+viewer.sees("n"), id))
 		}
 		for _, ids := range pairs.Items {
 			var open OpenConflict

@@ -130,7 +130,7 @@ func TestAFolderAndAnExportOfItGiveTheSameNotes(t *testing.T) {
 		}
 	}
 	book := noteTitled(t, notebook, "Key2026= A Book")
-	want := `{"year":2026,"edition":"2026","version":1.10,"zip":"01234","active":false,"empty":null,"authors":["[[@ Ada Example]]","Someone, Else"],"nested":{"a":[1,2]},` +
+	want := `{"old-kind":"book","year":2026,"edition":"2026","version":1.10,"zip":"01234","active":false,"empty":null,"authors":["[[@ Ada Example]]","Someone, Else"],"nested":{"a":[1,2]},` +
 		`"quote":"She said \"yes\": \\o/ # really","url":"https://example.org/#top","created":"2026-01-01T00:00:00Z","updated":"2026-01-02T00:00:00Z"}`
 	if book.Kind != notes.KindInbox || !strings.Contains(messageOf(report.Changes, "Key2026= A Book.md", FindingInbox), `"book"`) || book.Properties != properties(t, want) || !book.Created.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !book.Updated.Equal(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("%+v", book)
@@ -217,7 +217,7 @@ func TestPropertiesOfOtherPrograms(t *testing.T) {
 	})
 	report := importTwice(t, notebook, folder, ImportOptions{})
 	note := noteTitled(t, notebook, "Oak")
-	want := properties(t, `{"family":"permanent","title":"Another","permissions":"NONE","attachment":"a.pdf","created":"2026-01-01T00:00:00Z"}`)
+	want := properties(t, `{"old-kind":"permanent","family":"permanent","title":"Another","permissions":"NONE","attachment":"a.pdf","created":"2026-01-01T00:00:00Z"}`)
 	if note.Properties != want || note.Kind != notes.KindInbox || !hasFinding(report.Changes, "Oak.md", FindingInbox) || note.Hidden || !note.Created.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !report.IsComplete() {
 		t.Errorf("%+v, %+v", note, report)
 	}
@@ -268,6 +268,49 @@ func TestNotesThatDoNotFitGoToTheInbox(t *testing.T) {
 		if strings.Contains(content, notes.SchemaID) {
 			t.Errorf("%s has the schema", name)
 		}
+	}
+}
+
+// The inbox would otherwise lose the kind for good. importTwice also proves that the second import changes nothing.
+func TestTheKindOfANoteForTheInboxIsKept(t *testing.T) {
+	notebook, folder := newNotebook(t), t.TempDir()
+	writeFiles(t, folder, map[string]string{
+		"Kim.md":   "---\nkind: person\n---\n",
+		"Same.md":  "---\nkind: person\nold-kind: person\n---\n",
+		"Taken.md": "---\nkind: person\nold-kind: [mine]\nold-kind-2: 5\n---\n",
+		"Loose.md": "---\nold-kind: mine\n---\n",
+	})
+	importTwice(t, notebook, folder, ImportOptions{})
+	for title, want := range map[string]string{"Kim": `{"old-kind":"person"}`, "Same": `{"old-kind":"person"}`, "Loose": `{"old-kind":"mine"}`,
+		"Taken": `{"old-kind":["mine"],"old-kind-2":5,"old-kind-3":"person"}`} {
+		if note := noteTitled(t, notebook, title); note.Properties.String() != want || note.Kind != notes.KindInbox {
+			t.Errorf("%s has the kind %s and %s, want %s", title, note.Kind, note.Properties, want)
+		}
+	}
+
+	// A type that the schema gets later moves no note out of the inbox, and is no difference either.
+	writeFiles(t, folder, map[string]string{"Page.md": "---\nkind: source\ntype: comic\n---\n"})
+	importFolder(t, notebook, folder, ImportOptions{})
+	schema, revisionID, err := notebook.Schema(t.Context(), notes.Owner())
+	must(t, schema, err).Types["comic"] = notes.TypeRule{Kind: notes.KindSource}
+	_, err = notebook.SaveSchema(t.Context(), notes.Owner(), revisionID, schema)
+	must(t, 0, err)
+	if report := importFolder(t, notebook, folder, ImportOptions{}); report.Notes.Present != 5 || report.Notes.Different != 0 {
+		t.Errorf("after a change of the schema: %+v", report)
+	}
+}
+
+// The dry run must say what the import will say.
+func TestAFileWithTheIDOfTheSchema(t *testing.T) {
+	notebook, folder := newNotebook(t), t.TempDir()
+	writeFiles(t, folder, map[string]string{"A.md": "---\nknoten: 1\nid: " + notes.SchemaID + "\ntitle: A\nkind: note\ntype: idea\n---\ntext", "B.md": "text"})
+	planned, err := Import(t.Context(), notebook, notes.Owner(), folder, ImportOptions{DryRun: true})
+	must(t, 0, err)
+	report, err := Import(t.Context(), notebook, notes.Owner(), folder, ImportOptions{})
+	must(t, 0, err)
+	if len(report.NotImported) != 1 || report.Notes.Added != 1 || planned.Notes.Added != 1 || !slices.Equal(planned.NotImported, report.NotImported) ||
+		!slices.Equal(planned.Changes, report.Changes) {
+		t.Errorf("the dry run says\n%+v, and the import\n%+v", planned, report)
 	}
 }
 
@@ -334,7 +377,7 @@ func TestImportOfAnyFolder(t *testing.T) {
 		}
 	}
 	other := get("Another name")
-	if other.Title != "Other" || other.Kind != notes.KindInbox || other.Properties != properties(t, `{"created":"2020-05-06","tags":["a"]}`) ||
+	if other.Title != "Other" || other.Kind != notes.KindInbox || other.Properties != properties(t, `{"old-kind":"recipe","created":"2020-05-06","tags":["a"]}`) ||
 		!slices.Equal(other.Aliases, []string{"Another name", "Third"}) || !other.Created.Equal(time.Date(2020, 5, 6, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("%+v", other)
 	}

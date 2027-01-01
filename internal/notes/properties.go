@@ -104,6 +104,25 @@ func (p Properties) With(values map[string]json.RawMessage, removed []string) (P
 	return ParseProperties(text)
 }
 
+// OldKind is the property that keeps the kind of a note that went to the inbox because it did not fit.
+const OldKind = "old-kind"
+
+// WithOldKind returns the object with the kind that the note had. If OldKind has another value already, the name gets a number.
+func (p Properties) WithOldKind(kind string) (Properties, error) {
+	var values map[string]any
+	if err := json.Unmarshal([]byte(p.String()), &values); err != nil {
+		return Properties{}, err
+	}
+	name := OldKind
+	for number := 2; values[name] != kind; number++ {
+		if _, isTaken := values[name]; !isTaken {
+			return p.With(map[string]json.RawMessage{name: jsonText(kind)}, nil)
+		}
+		name = fmt.Sprintf("%s-%d", OldKind, number)
+	}
+	return p, nil
+}
+
 // LinkTargets returns the titles in the [[links]] of the values, as written and in their order. It has the links that count as links of
 // a note with these properties, and no others.
 func (p Properties) LinkTargets() (targets []string) {

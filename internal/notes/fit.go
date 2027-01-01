@@ -43,6 +43,7 @@ const (
 	ReasonUnknownProperty = "unknown_property"
 	ReasonRepeated        = "repeated"
 	ReasonInUse           = "in_use"
+	ReasonSimilarName     = "similar_name"
 )
 
 // reasonTexts say what each reason means, after the name of the property.
@@ -54,13 +55,11 @@ var reasonTexts = map[string]string{
 	ReasonSeveralValues:   "it takes one value, not a list",
 	ReasonNotText:         "this is not a text",
 	ReasonNotNumber:       "this is not a number",
-	ReasonNotDate:         "this is not a date: write a text such as 2023, 2023-05 or 2023-05-14",
+	ReasonNotDate:         "this is not a date: write one such as 2023, 2023-05 or 2023-05-14",
 	ReasonNotURL:          "this is not a web address that starts with http:// or https://",
 	ReasonNotLink:         "this is not a link: write [[Title]] and nothing else",
 	ReasonNotFile:         "this is not a file: write attachment: and its hash",
 	ReasonSourceNotFound:  "no note has this title: a literature note needs a source that exists",
-	ReasonWrongKind:       "it leads to a note of another kind than the schema allows",
-	ReasonWrongType:       "it leads to a note of another type than the schema allows",
 	ReasonHasLiterature:   "a literature note has this source, so it must stay a source and cannot be deleted",
 	ReasonBadName:         "a name is one line of text without spaces around it",
 	ReasonReserved:        "knoten uses this property itself",
@@ -69,6 +68,7 @@ var reasonTexts = map[string]string{
 	ReasonUnknownProperty: "the schema has no such property",
 	ReasonRepeated:        "it is named twice",
 	ReasonInUse:           "notes have this type",
+	ReasonSimilarName:     "another one has the same name, apart from capitals and accents",
 }
 
 // BrokenRule is one thing in a note, or in a schema, that the rules do not allow.
@@ -79,17 +79,44 @@ type BrokenRule struct {
 	Reason string
 	// Value is what is wrong, as written, or empty. A long one is cut.
 	Value string
+
+	whole  string // Value before it was cut, to compare two problems.
+	isText bool   // Whether the value is a text in the note.
+	// found is the note that a link leads to, which the viewer can see, and needed is where the link may lead.
+	found  linkedNote
+	needed *Destination
 }
 
 func newBrokenRule(property, reason, value string) BrokenRule {
-	return BrokenRule{property, reason, Shorten(value)}
+	return BrokenRule{Property: property, Reason: reason, Value: Shorten(value), whole: value}
 }
 
 func (r BrokenRule) String() string {
 	if r.Value == "" {
-		return fmt.Sprintf("%s: %s", Shorten(r.Property), cmp.Or(reasonTexts[r.Reason], r.Reason))
+		return fmt.Sprintf("%s: %s", Shorten(r.Property), r.explanation())
 	}
-	return fmt.Sprintf("%s, %q: %s", Shorten(r.Property), r.Value, cmp.Or(reasonTexts[r.Reason], r.Reason))
+	return fmt.Sprintf("%s, %q: %s", Shorten(r.Property), r.Value, r.explanation())
+}
+
+func (r BrokenRule) explanation() string {
+	switch {
+	case r.Reason == ReasonNotDate && !r.isText:
+		return `a date must be a text, and this value is not: in a file, write it in quotes, such as "2023"`
+	case r.Reason == ReasonWrongKind:
+		return fmt.Sprintf("it leads to a note of the kind %q, and the schema allows only %s", Shorten(r.found.kind), r.needed.describe())
+	case r.Reason == ReasonWrongType && r.found.typeName == "":
+		return "it leads to a note without a type, and the schema allows only " + r.needed.describe()
+	case r.Reason == ReasonWrongType:
+		return fmt.Sprintf("it leads to a note of the type %q, and the schema allows only %s", Shorten(r.found.typeName), r.needed.describe())
+	}
+	return cmp.Or(reasonTexts[r.Reason], r.Reason)
+}
+
+func (d Destination) describe() string {
+	if len(d.Types) == 0 {
+		return fmt.Sprintf("the kind %q", d.Kind)
+	}
+	return fmt.Sprintf("the kind %q with the type %s", d.Kind, Shorten(`"`+strings.Join(d.Types, `" or "`)+`"`))
 }
 
 // ErrBreaksRules means that a note does not fit the schema, or that a schema is wrong. The error is a *BrokenRulesError.
@@ -127,12 +154,14 @@ func (e *BrokenRulesError) Unwrap() error { return ErrBreaksRules }
 
 // addedProblems returns what is wrong after a change and was not before.
 func addedProblems(before, after []BrokenRule) (added []BrokenRule) {
-	had := map[BrokenRule]bool{}
+	type identity struct{ property, reason, value string }
+	identify := func(problem BrokenRule) identity { return identity{problem.Property, problem.Reason, problem.whole} }
+	had := map[identity]bool{}
 	for _, problem := range before {
-		had[problem] = true
+		had[identify(problem)] = true
 	}
 	for _, problem := range after {
-		if !had[problem] {
+		if !had[identify(problem)] {
 			added = append(added, problem)
 		}
 	}
@@ -146,6 +175,7 @@ func isKindWithRules(kind string) bool {
 // linkedNote is what the rules need to know of a note that a link leads to.
 type linkedNote struct {
 	id, kind, typeName string
+	byAlias            bool // The link names an alias of the note, and no other note has it as its title.
 }
 
 // linkFinder returns the note that a link with this key leads to, or false.
@@ -156,13 +186,13 @@ func (s *session) linkFinder() linkFinder {
 	var statement *sql.Stmt // Prepared once, because a note can have very many links. It ends with the transaction.
 	return func(key string) (found linkedNote, exists bool, err error) {
 		if statement == nil {
-			statement, err = s.transaction.PrepareContext(s.ctx, `SELECT n.id, n.kind, `+typeOf("n")+` FROM notes n WHERE n.number = `+s.viewer.resolved("?1"))
+			statement, err = s.transaction.PrepareContext(s.ctx, `SELECT n.id, n.kind, `+typeOf("n")+`, n.title_key <> ?1 FROM notes n WHERE n.number = `+s.viewer.resolved("?1"))
 			if err != nil {
 				return linkedNote{}, false, err
 			}
 		}
 		var typeName sql.NullString
-		err = statement.QueryRowContext(s.ctx, key).Scan(&found.id, &found.kind, &typeName)
+		err = statement.QueryRowContext(s.ctx, key).Scan(&found.id, &found.kind, &typeName, &found.byAlias)
 		if errors.Is(err, sql.ErrNoRows) {
 			return linkedNote{}, false, nil
 		}
@@ -201,7 +231,7 @@ func newJudge(schema Schema, find linkFinder) judge {
 // problems returns what is wrong with a note, in the order of its properties. An error means that this could not be found out.
 //
 // The inbox has no rules. A note of an unknown kind, such as one from before version 2, is only held to the forms of its properties.
-func (j judge) problems(content Content) (problems []BrokenRule, err error) {
+func (j judge) problems(ctx context.Context, content Content) (problems []BrokenRule, err error) {
 	if content.Kind == KindInbox {
 		return nil, nil
 	}
@@ -231,15 +261,21 @@ func (j judge) problems(content Content) (problems []BrokenRule, err error) {
 		}
 		mustExist := name == propertySource && content.Kind == KindLiterature
 		for _, value := range list {
+			if err := ctx.Err(); err != nil { // Most values need no query, which would notice the end of the time.
+				return nil, err
+			}
 			if isBlank(value) {
 				continue
 			}
-			reason, err := j.valueProblem(rule, value, mustExist)
+			reason, found, err := j.valueProblem(rule, value, mustExist)
 			if err != nil {
 				return nil, err
 			}
 			if reason != "" {
-				problems = append(problems, newBrokenRule(name, reason, writtenValue(value)))
+				problem := newBrokenRule(name, reason, writtenValue(value))
+				_, problem.isText = value.(string)
+				problem.found, problem.needed = found, rule.To
+				problems = append(problems, problem)
 			}
 		}
 	}
@@ -300,54 +336,55 @@ func writtenValue(value any) string {
 
 var filePattern = regexp.MustCompile(`^attachment:[0-9a-f]{64}$`)
 
-func (j judge) valueProblem(rule PropertyRule, value any, mustExist bool) (reason string, err error) {
+func (j judge) valueProblem(rule PropertyRule, value any, mustExist bool) (reason string, found linkedNote, err error) {
 	text, isText := value.(string)
 	switch rule.Form {
 	case FormText:
 		if !isText {
-			return ReasonNotText, nil
+			reason = ReasonNotText
 		}
 	case FormNumber:
 		if _, isNumber := value.(json.Number); !isNumber {
-			return ReasonNotNumber, nil
+			reason = ReasonNotNumber
 		}
 	case FormDate:
 		if !isText || !isDate(text) {
-			return ReasonNotDate, nil
+			reason = ReasonNotDate
 		}
 	case FormURL:
 		if address, err := url.Parse(text); !isText || !LooksLikeWebAddress(text) || err != nil || address.Host == "" {
-			return ReasonNotURL, nil
+			reason = ReasonNotURL
 		}
 	case FormFile:
 		if !isText || !filePattern.MatchString(text) {
-			return ReasonNotFile, nil
+			reason = ReasonNotFile
 		}
 	case FormLink:
-		key, isLink := keyOfLink(text)
-		if !isText || !isLink {
-			return ReasonNotLink, nil
+		if key, isLink := keyOfLink(text); isText && isLink {
+			return j.linkProblem(rule.To, key, mustExist)
 		}
-		return j.linkProblem(rule.To, key, mustExist)
+		reason = ReasonNotLink
 	}
-	return "", nil
+	return reason, found, nil
 }
 
-func (j judge) linkProblem(to *Destination, key string, mustExist bool) (reason string, err error) {
-	target, exists, err := j.find(key)
+// linkProblem looks a link up only if it matters where it leads.
+func (j judge) linkProblem(to *Destination, key string, mustExist bool) (reason string, found linkedNote, err error) {
+	if to == nil {
+		return "", linkedNote{}, nil
+	}
+	found, exists, err := j.find(key)
 	switch {
 	case err != nil:
-		return "", err
 	case !exists && mustExist:
-		return ReasonSourceNotFound, nil
-	case !exists, to == nil:
-		return "", nil
-	case target.kind != to.Kind:
-		return ReasonWrongKind, nil
-	case len(to.Types) > 0 && !slices.Contains(to.Types, target.typeName):
-		return ReasonWrongType, nil
+		reason = ReasonSourceNotFound
+	case !exists:
+	case found.kind != to.Kind:
+		reason = ReasonWrongKind
+	case len(to.Types) > 0 && !slices.Contains(to.Types, found.typeName):
+		reason = ReasonWrongType
 	}
-	return "", nil
+	return reason, found, err
 }
 
 func isDate(text string) bool {
@@ -387,8 +424,20 @@ func (s *session) checkBriefly(check func() error) error {
 	return err
 }
 
+// requireRules refuses a change of a note that the rules do not allow. All of its checks have one limit together.
+func (s *session) requireRules(id string, next state, previous state) error {
+	return s.checkBriefly(func() error {
+		if previous.Kind == KindSource && !previous.deleted && (next.deleted || next.Kind != KindSource) {
+			if err := s.requireNoLiterature(id); err != nil {
+				return err
+			}
+		}
+		return s.requireFit(id, next.Content, &previous.Content)
+	})
+}
+
 // requireFit refuses a note that a person or an agent is about to save if that adds a problem. current is nil for a new note. What was
-// wrong before stops nothing, or a new rule would lock every old note that breaks it.
+// wrong before stops nothing, or a new rule would lock every old note that breaks it. It needs checkBriefly around it.
 func (s *session) requireFit(id string, next Content, current *Content) error {
 	if current != nil && next.Kind == current.Kind && next.Properties == current.Properties {
 		return nil
@@ -396,33 +445,34 @@ func (s *session) requireFit(id string, next Content, current *Content) error {
 	if next.Kind == KindInbox {
 		return nil
 	}
-	return s.checkBriefly(func() error {
-		schema, err := s.loadSchema()
+	schema, err := s.loadSchema()
+	if err != nil {
+		return err
+	}
+	stored := newJudge(schema, s.linkFinder())
+	// Read once, because a note can have very many links to itself.
+	typeName, _ := next.Properties.text(propertyType)
+	itself, ownKey := linkedNote{id: id, kind: next.Kind, typeName: typeName}, titleKey(next.Title)
+	ofNext := judge{schema, func(key string) (linkedNote, bool, error) {
+		found, exists, err := stored.find(key)
+		isNewTitle := key == ownKey && (!exists || found.byAlias) // Another note with this title keeps its links.
+		if err == nil && (isNewTitle || exists && found.id == id) {
+			return itself, true, nil
+		}
+		return found, exists, err
+	}}
+	problems, err := ofNext.problems(s.ctx, next)
+	if err != nil || len(problems) == 0 {
+		return err
+	}
+	if current != nil {
+		before, err := stored.problems(s.ctx, *current)
 		if err != nil {
 			return err
 		}
-		stored := newJudge(schema, s.linkFinder())
-		ofNext := judge{schema, func(key string) (linkedNote, bool, error) {
-			found, exists, err := stored.find(key)
-			if key == titleKey(next.Title) || exists && found.id == id { // The note links to itself.
-				typeName, _ := next.Properties.text(propertyType)
-				return linkedNote{id, next.Kind, typeName}, true, nil
-			}
-			return found, exists, err
-		}}
-		problems, err := ofNext.problems(next)
-		if err != nil || len(problems) == 0 {
-			return err
-		}
-		if current != nil {
-			before, err := stored.problems(*current)
-			if err != nil {
-				return err
-			}
-			problems = addedProblems(before, problems)
-		}
-		return refuseBroken(problems)
-	})
+		problems = addedProblems(before, problems)
+	}
+	return refuseBroken(problems)
 }
 
 // text returns a value that is a text, or false.
@@ -435,43 +485,57 @@ func (p Properties) text(name string) (text string, isText bool) {
 }
 
 // requireNoLiterature refuses to take a source away from its literature notes. An agent is not told of the hidden ones: its change is
-// made, and the owner finds them without a source.
+// made, and the owner finds them without a source. The error names the first one by title, then by id.
 func (s *session) requireNoLiterature(id string) error {
-	return s.checkBriefly(func() error {
-		number, err := s.locate(id)
-		if err != nil {
-			return err
-		}
-		keys, err := queryAll(s, scanText, `SELECT k.key FROM (
-				SELECT title_key AS key FROM notes WHERE number = ?1 UNION SELECT alias_key FROM note_aliases WHERE note = ?1) k
-			WHERE `+s.viewer.resolved("k.key")+` = ?1`, number)
-		if err != nil {
-			return err
-		}
-		leadsHere := map[string]bool{}
-		for _, key := range keys {
-			leadsHere[key] = true
-		}
-		var title string
-		err = s.eachRow(func(row scanner) (goOn bool, err error) {
-			var candidate, properties string
-			if err := row.Scan(&candidate, &properties); err != nil {
-				return false, err
-			}
-			var values map[string]any
-			if json.Unmarshal([]byte(properties), &values) != nil {
-				return true, nil
-			}
-			if slices.ContainsFunc(appendLinks(nil, values[propertySource]), func(link noteLink) bool { return leadsHere[titleKey(link.target)] }) {
-				title = candidate
-			}
-			return title == "", nil
-		}, `SELECT n.title, n.properties FROM notes n WHERE n.kind = '`+KindLiterature+`' AND `+s.viewer.isSource()+` ORDER BY n.title_key, n.id`, number)
-		if err == nil && title != "" {
-			return refuseBroken([]BrokenRule{newBrokenRule(propertySource, ReasonHasLiterature, title)})
-		}
+	number, err := s.locate(id)
+	if err != nil {
 		return err
-	})
+	}
+	keys, err := queryAll(s, scanText, `SELECT k.key FROM (
+			SELECT title_key AS key FROM notes WHERE number = ?1 UNION SELECT alias_key FROM note_aliases WHERE note = ?1) k
+		WHERE `+s.viewer.resolved("k.key")+` = ?1`, number)
+	if err != nil {
+		return err
+	}
+	leadsHere := map[string]bool{}
+	for _, key := range keys {
+		leadsHere[key] = true
+	}
+	type literature struct{ id, key, title string }
+	var first literature
+	err = s.eachRow(func(row scanner) (goOn bool, err error) {
+		var note literature
+		var properties string
+		if err := row.Scan(&note.id, &note.key, &note.title, &properties); err != nil {
+			return false, err
+		}
+		if first.id != "" && note.key != first.key {
+			return false, nil
+		}
+		if first.id != "" && note.id > first.id {
+			return true, nil
+		}
+		isLiteratureOfIt := func(link noteLink) bool { return leadsHere[titleKey(link.target)] }
+		if slices.ContainsFunc(sourceLinks(properties), isLiteratureOfIt) {
+			first = note
+		}
+		return true, nil
+	}, `SELECT n.id, n.title_key, n.title, n.properties FROM notes n INDEXED BY notes_live_title
+		WHERE n.kind = '`+KindLiterature+`' AND `+s.viewer.isSource()+` ORDER BY n.title_key`, number) // Sorting would hold all properties in memory.
+	if err == nil && first.id != "" {
+		return refuseBroken([]BrokenRule{newBrokenRule(propertySource, ReasonHasLiterature, first.title)})
+	}
+	return err
+}
+
+// sourceLinks returns the links in the source of a literature note. It makes no values of the other properties, which can be large.
+func sourceLinks(properties string) []noteLink {
+	var values map[string]json.RawMessage
+	var source any
+	if json.Unmarshal([]byte(properties), &values) != nil || json.Unmarshal(values[propertySource], &source) != nil {
+		return nil
+	}
+	return appendLinks(nil, source)
 }
 
 // MisfitImports returns what is wrong with notes that are about to be imported, by their id, so that they can go to the inbox instead.
@@ -487,15 +551,21 @@ func (n *Notebook) MisfitImports(ctx context.Context, viewer Viewer, planned []I
 		if err != nil {
 			return err
 		}
-		added := []*Imported{}
-		byTitle, byAlias := map[string]*Imported{}, map[string]*Imported{}
+		type plannedNote struct {
+			*Imported
+			typeName   string
+			linkedFrom []*plannedNote // The notes with a property that must lead to a note such as this one.
+		}
+		added := []*plannedNote{}
+		byTitle, byAlias := map[string]*plannedNote{}, map[string]*plannedNote{}
 		for position := range planned {
-			note := &planned[position]
+			note := &plannedNote{Imported: &planned[position]}
 			if isHere, err := s.hasNote(note.ID); err != nil {
 				return err
 			} else if isHere {
 				continue
 			}
+			note.typeName, _ = note.Content.Properties.text(propertyType)
 			added = append(added, note)
 			if note.Deleted.IsZero() {
 				byTitle[titleKey(note.Content.Title)] = note
@@ -504,13 +574,14 @@ func (n *Notebook) MisfitImports(ctx context.Context, viewer Viewer, planned []I
 				}
 			}
 		}
-		describe := func(note *Imported) linkedNote {
+		var judged *plannedNote
+		describe := func(note *plannedNote) linkedNote {
+			note.linkedFrom = append(note.linkedFrom, judged)
 			kind := note.Content.Kind
 			if misfits[note.ID] != nil {
 				kind = KindInbox
 			}
-			typeName, _ := note.Content.Properties.text(propertyType)
-			return linkedNote{note.ID, kind, typeName}
+			return linkedNote{id: note.ID, kind: kind, typeName: note.typeName}
 		}
 		stored := newJudge(schema, s.linkFinder())
 		together := judge{schema, func(key string) (linkedNote, bool, error) {
@@ -523,19 +594,29 @@ func (n *Notebook) MisfitImports(ctx context.Context, viewer Viewer, planned []I
 			}
 			return found, exists, err
 		}}
-		for isChanged := true; isChanged; {
-			isChanged = false
-			for _, note := range added {
-				if misfits[note.ID] != nil {
+		toInbox := []*plannedNote{}
+		judgeAll := func(notes []*plannedNote) error {
+			for _, judged = range notes {
+				if misfits[judged.ID] != nil {
 					continue
 				}
-				problems, err := together.problems(note.Content)
+				problems, err := together.problems(s.ctx, judged.Content)
 				if err != nil {
 					return err
 				}
 				if len(problems) > 0 {
-					misfits[note.ID], isChanged = problems, true
+					misfits[judged.ID] = problems
+					toInbox = append(toInbox, judged)
 				}
+			}
+			return nil
+		}
+		if err := judgeAll(added); err != nil {
+			return err
+		}
+		for position := 0; position < len(toInbox); position++ { // Each one can make the notes that link to it wrong, and the list longer.
+			if err := judgeAll(toInbox[position].linkedFrom); err != nil {
+				return err
 			}
 		}
 		return nil

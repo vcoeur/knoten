@@ -24,7 +24,11 @@ func (s *site) requireReadableCounted(d *device) (count int) {
 	status := check(d.Status(s.Context()))(s.T)
 	unsent := 0
 	for _, hiding := range []bool{true, false} {
-		unsent += len(check(d.book.Unsent(s.Context(), notes.Owner(), hiding, 0, notes.MaxPageSize))(s.T))
+		for _, note := range check(d.book.Unsent(s.Context(), notes.Owner(), hiding, 0, notes.MaxPageSize))(s.T) {
+			if note.NoteID != notes.SchemaID {
+				unsent++
+			}
+		}
 	}
 	wanted := check(d.book.Wanted(s.Context(), notes.Owner(), 0, notes.MaxPageSize))(s.T)
 	files := check(d.book.WantedFiles(s.Context(), notes.Owner(), "", notes.MaxPageSize))(s.T)

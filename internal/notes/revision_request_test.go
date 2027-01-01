@@ -198,9 +198,10 @@ func TestCaptureWithAnID(t *testing.T) {
 
 func TestIDsOfNotesFromOutside(t *testing.T) {
 	notebook := newNotebook(t)
-	hidden := createAs(t, notebook, Owner(), Content{Title: "Secret", Body: "private"}, true)
+	hidden := createAs(t, notebook, Owner(), Content{Title: "Secret", Body: "x"}, true)
+	idea := createAs(t, notebook, Owner(), Content{Title: "Idea", Kind: KindNote, Properties: propertiesOf(t, `{"type":"idea"}`), Body: "x"}, false)
 	for name, id := range map[string]string{"empty": "", "capitals": strings.ToUpper(pageMadeID), "version 4": "0f8fad5b-d9cb-469f-a165-70867728950e",
-		"another variant": "01a2b0dd-8990-705f-c009-c99be7d7950f", "more": pageMadeID + "\n", "a hidden note": hidden.ID} {
+		"another variant": "01a2b0dd-8990-705f-c009-c99be7d7950f", "more": pageMadeID + "\n", "a hidden note": hidden.ID, "a note of another kind": idea.ID} {
 		_, _, err := notebook.CaptureAs(t.Context(), Owner(), id, "x", "x")
 		requireError(t, name, err, ErrBadID)
 	}

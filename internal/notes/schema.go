@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -183,15 +184,39 @@ func (s Schema) store(before Properties) (Properties, error) {
 	if err != nil {
 		return Properties{}, err
 	}
-	var removed []string
-	for name, entry := range old {
-		if after, isKept := changed[name]; !isKept {
-			removed = append(removed, name)
-		} else if string(after) == string(entry) {
-			delete(changed, name)
+	entries, err := replaceKnown(json.RawMessage(before.String()), old, changed)
+	if err != nil {
+		return Properties{}, err
+	}
+	return ParseProperties(entries)
+}
+
+// replaceKnown changes in a stored object only what differs between two forms of it that this version writes. So the fields of a later
+// version stay, also in the objects inside.
+func replaceKnown(stored json.RawMessage, old, changed map[string]json.RawMessage) (json.RawMessage, error) {
+	var kept map[string]json.RawMessage
+	if err := json.Unmarshal(stored, &kept); err != nil {
+		return nil, err
+	}
+	for name := range old {
+		if _, isKept := changed[name]; !isKept {
+			delete(kept, name)
 		}
 	}
-	return before.With(changed, removed)
+	for name, value := range changed {
+		if bytes.Equal(value, old[name]) {
+			continue
+		}
+		var oldFields, changedFields map[string]json.RawMessage
+		if json.Unmarshal(old[name], &oldFields) == nil && json.Unmarshal(value, &changedFields) == nil {
+			var err error
+			if value, err = replaceKnown(kept[name], oldFields, changedFields); err != nil {
+				return nil, err
+			}
+		}
+		kept[name] = value
+	}
+	return json.Marshal(kept)
 }
 
 // removeToday forgets the type of the note of the day if this change removes that type.
@@ -202,8 +227,20 @@ func (s Schema) removeToday(before Schema) Schema {
 	return s
 }
 
+// similarNames returns a function that tells whether another one of these names differs only in case, accents or Unicode form.
+func similarNames(names []string) func(name string) bool {
+	key := func(name string) string { return titleKey(fold(name)) } // A title keeps its accents, and a name of the schema must not depend on them.
+	count := map[string]int{}
+	for _, name := range names {
+		count[key(name)]++
+	}
+	return func(name string) bool { return count[key(name)] > 1 }
+}
+
 // problems returns what is wrong with a schema by itself. The property of each is the entry that has it.
 func (s Schema) problems() (problems []BrokenRule) {
+	isSimilarProperty := similarNames(slices.AppendSeq(slices.Collect(maps.Keys(s.Properties)), maps.Keys(fixedProperties)))
+	isSimilarType := similarNames(slices.Collect(maps.Keys(s.Types)))
 	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
 		add := func(reason, value string) {
 			problems = append(problems, newBrokenRule(propertyEntry+name, reason, value))
@@ -211,6 +248,8 @@ func (s Schema) problems() (problems []BrokenRule) {
 		rule := s.Properties[name]
 		if _, isFixed := fixedProperties[name]; isFixed {
 			add(ReasonReserved, name)
+		} else if isSimilarProperty(name) { // To each of them, so that removing any one adds no problem.
+			add(ReasonSimilarName, name)
 		}
 		if !isEntryName(name) {
 			add(ReasonBadName, name)
@@ -236,6 +275,9 @@ func (s Schema) problems() (problems []BrokenRule) {
 	for _, name := range slices.Sorted(maps.Keys(s.Types)) {
 		add := func(reason, value string) { problems = append(problems, newBrokenRule(typeEntry+name, reason, value)) }
 		rule := s.Types[name]
+		if isSimilarType(name) {
+			add(ReasonSimilarName, name)
+		}
 		if !isEntryName(name) {
 			add(ReasonBadName, name)
 		}

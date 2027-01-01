@@ -12,7 +12,8 @@ import (
 // SyncProtocol is the version of the calls for sync, and the first number of the version of knoten. A device and a server with different ones do not sync.
 const SyncProtocol = 2
 
-// SyncServer is what a device must know of the server before it syncs.
+// SyncServer is what a device must know of the server before it syncs. Its JSON stays as it is: version 1 needs protocol and server_id to
+// tell that it does not fit.
 type SyncServer struct {
 	Protocol int    `json:"protocol"`
 	ServerID string `json:"server_id"`

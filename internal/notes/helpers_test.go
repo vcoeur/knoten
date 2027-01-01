@@ -91,6 +91,13 @@ func deleteNote(t *testing.T, notebook *Notebook, id string) Note {
 	return must(t, deleted, err)
 }
 
+func noteTitled(t *testing.T, notebook *Notebook, title string) Note {
+	t.Helper()
+	found, err := notebook.Resolve(t.Context(), Owner(), title)
+	note, err := notebook.Get(t.Context(), Owner(), must(t, found, err).ID)
+	return must(t, note, err)
+}
+
 // titles lists the titles of notes, to compare results at a glance.
 func titles[T interface{ title() string }](notes []T) []string {
 	found := []string{}

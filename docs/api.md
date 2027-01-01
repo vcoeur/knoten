@@ -4,7 +4,7 @@
 
 ## The version
 
-The calls are at `/api/v2`. The calls of knoten 1 at `/api/v1` are gone: every address there gets the error `old_address`, whoever asks. Only [`GET /api/v1/sync`](#get-apiv1sync) stays, for every version. A device asks there first, so that it can tell when it does not fit the server.
+The calls are at `/api/v2`. Those at `/api/v1` are gone: every call of knoten 1 there gets the error `old_address`, whoever asks. Only [`GET /api/v1/sync`](#get-apiv1sync) stays, for every version. A device asks there first, so that it can tell when it does not fit the server.
 
 ## Asking
 
@@ -813,7 +813,7 @@ GET /api/v2/trash
 
 Needs: **owner**
 
-The [conflict notes](internals.md#merging-two-versions) that the owner has not settled yet, the last received first. `conflict` is the note that keeps the version of a device, and `first` the note with the version of the server, also from the trash. `first` is null if that one was removed for good. Moving the conflict note to the trash or giving it another title settles the conflict. `note` keeps the conflicts of one note, by the id of either note; the one that this note was made for comes first. `limit` (50, at most 200) and `offset` choose the page.
+The [conflict notes](internals.md#merging-two-versions) that the owner has not settled yet, the last received first. `conflict` is the note that keeps the version of a device, and `first` the note with the version of the server, also from the trash. `first` is null if that one was removed for good, or if the conflict is about [the schema](internals.md#the-schema), which is no note to read. Moving the conflict note to the trash or giving it another title settles the conflict. `note` keeps the conflicts of one note, by the id of either note; the one that this note was made for comes first. `limit` (50, at most 200) and `offset` choose the page.
 
 ```http
 GET /api/v2/conflicts?note=$NOTE
@@ -943,7 +943,7 @@ Needs: **append**
 
 Keeps a text or a web address as a note to sort later, with a title made of the date and its first words.
 
-**With `id`, the same request can be sent again when its answer was lost.** Only the owner can send it. It is the id that the note gets: a UUID of version 7 in lowercase, made with a safe random generator. If the note is there already and was made from the same text, the answer is the note as it is now, and `changed` is false. If another note has the id, also in the trash, or if the id has another form, the error is `invalid`. A note that was removed for good leaves nothing behind, so the request makes it again.
+**With `id`, the same request can be sent again when its answer was lost.** Only the owner can send it. It is the id that the note gets: a UUID of version 7 in lowercase, made with a safe random generator. If the note is there already and was made by this request, the answer is the note as it is now, and `changed` is false. If another note has the id, also in the trash, or if the id has another form, the error is `invalid`. A note that was removed for good leaves nothing behind, so the request makes it again.
 
 ```http
 POST /api/v2/inbox

@@ -45,7 +45,7 @@ func (n *Notebook) Create(ctx context.Context, viewer Viewer, content Content, h
 
 // createNow adds a note that a person or an agent has just made, so the rules hold for it.
 func (s *session) createNow(id string, content Content, hidden bool) (Note, error) {
-	if err := s.requireFit(id, content, nil); err != nil {
+	if err := s.checkBriefly(func() error { return s.requireFit(id, content, nil) }); err != nil {
 		return Note{}, err
 	}
 	return s.create(revision{noteID: id, created: s.now, noteCreated: s.now, author: s.viewer.author(),
@@ -157,6 +157,9 @@ func (n *Notebook) CheckImport(_ context.Context, viewer Viewer, imported Import
 func (i Imported) lastDate(now time.Time) (time.Time, error) {
 	if !idPattern.MatchString(i.ID) {
 		return time.Time{}, fmt.Errorf("%w: %q is not a UUID in lowercase", ErrBadImport, i.ID)
+	}
+	if i.ID == SchemaID {
+		return time.Time{}, fmt.Errorf("%w: %s is the id of the note with the schema", ErrBadImport, i.ID)
 	}
 	last := i.Updated
 	if i.Created.IsZero() || last.Before(i.Created) {
@@ -398,13 +401,8 @@ func (s state) after(current Note) (state, error) {
 func (s *session) replace(current Note, next state, revisionID *string) (Note, error) {
 	previous := current.state()
 	becomesLive := previous.deleted && !next.deleted
-	if previous.Kind == KindSource && !previous.deleted && (next.deleted || next.Kind != KindSource) {
-		if err := s.requireNoLiterature(current.ID); err != nil {
-			return Note{}, err
-		}
-	}
 	if current.ID != SchemaID {
-		if err := s.requireFit(current.ID, next.Content, &previous.Content); err != nil {
+		if err := s.requireRules(current.ID, next, previous); err != nil {
 			return Note{}, err
 		}
 	}

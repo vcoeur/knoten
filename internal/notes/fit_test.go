@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vcoeur/knoten/internal/store"
 )
 
 // newLibrary has one note of each sort to link to.
@@ -146,6 +149,60 @@ func TestOldNotesStayEditable(t *testing.T) {
 	requireHealthy(t, notebook)
 }
 
+// A message shows only the start of a long value, and the rest counts too.
+func TestTwoLongWrongValuesAreNotTheSame(t *testing.T) {
+	notebook := newLibrary(t)
+	long := strings.Repeat("x", 3*MaxNameSize)
+	old := importOld(t, notebook, 1, Content{Title: "Old", Kind: KindNote, Properties: propertiesOf(t, `{"type":"idea","date":"`+long+`"}`)})
+	_, err := notebook.Edit(t.Context(), Owner(), old.ID, old.RevisionID, Change{Properties: pointer(propertiesOf(t, `{"type":"idea","date":"`+long+`y"}`))})
+	requireReasons(t, "another long date", err, "date not_a_date "+Shorten(long))
+	edit(t, notebook, old.ID, Change{Properties: pointer(propertiesOf(t, `{"type":"idea","date":"`+long+`","mood":"good"}`))})
+}
+
+func TestMessagesOfProblems(t *testing.T) {
+	notebook := newLibrary(t)
+	importOld(t, notebook, 1, Content{Title: "Untyped", Kind: KindEntity})
+	changeSchema(t, notebook, func(s *Schema) {
+		s.Properties["place"] = PropertyRule{Form: FormLink, To: &Destination{Kind: KindEntity}}
+	})
+	for properties, want := range map[string]string{
+		`{"date":2023}`:             `date, "2023": a date must be a text, and this value is not: in a file, write it in quotes, such as "2023"`,
+		`{"date":"May"}`:            `date, "May": this is not a date: write one such as 2023, 2023-05 or 2023-05-14`,
+		`{"authors":"[[Cosmos]]"}`:  `authors, "[[Cosmos]]": it leads to a note of the kind "source", and the schema allows only the kind "entity" with the type "person" or "organization"`,
+		`{"authors":"[[Trees]]"}`:   `authors, "[[Trees]]": it leads to a note of the type "topic", and the schema allows only the kind "entity" with the type "person" or "organization"`,
+		`{"authors":"[[Untyped]]"}`: `authors, "[[Untyped]]": it leads to a note without a type, and the schema allows only the kind "entity" with the type "person" or "organization"`,
+		`{"place":"[[Unsorted]]"}`:  `place, "[[Unsorted]]": it leads to a note of the kind "inbox", and the schema allows only the kind "entity"`,
+	} {
+		typed, err := propertiesOf(t, properties).With(map[string]json.RawMessage{propertyType: jsonText("topic")}, nil)
+		_, err = notebook.Create(t.Context(), Owner(), Content{Title: "New", Kind: KindEntity, Properties: must(t, typed, err)}, false)
+		if got := fmt.Sprint(err); got != ErrBreaksRules.Error()+": "+want {
+			t.Errorf("%s: got %s", properties, got)
+		}
+	}
+}
+
+// Where a link leads is judged as it will be after the save.
+func TestLinksToItself(t *testing.T) {
+	notebook := newLibrary(t)
+	kim := createAs(t, notebook, Owner(), Content{Title: "Kim Lee", Aliases: []string{"K. L."}, Kind: KindEntity, Properties: propertiesOf(t, `{"type":"person","authors":"[[K. L.]]"}`)}, false)
+	_, err := notebook.Edit(t.Context(), Owner(), kim.ID, kim.RevisionID, Change{Properties: pointer(propertiesOf(t, `{"type":"topic","authors":["[[K. L.]]","[[Kim Lee]]"]}`))})
+	requireReasons(t, "another type for a note that links to itself by an alias", err, "authors wrong_type [[K. L.]]", "authors wrong_type [[Kim Lee]]")
+	_, err = notebook.Edit(t.Context(), Owner(), kim.ID, kim.RevisionID, Change{Kind: pointer(KindSource), Properties: pointer(propertiesOf(t, `{"type":"book","authors":["[[K. L.]]","[[Kim]]"]}`))})
+	requireReasons(t, "another kind for a note that links to itself by an alias", err, "authors wrong_kind [[K. L.]]")
+
+	// Another note with the same title keeps its links, and one with the title as an alias loses them.
+	_, err = notebook.Create(t.Context(), Owner(), Content{Title: "Cosmos", Kind: KindLiterature, Properties: propertiesOf(t, `{"source":"[[Cosmos]]"}`)}, false)
+	requireError(t, "the title of its source", err, ErrTitleTaken)
+	edit(t, notebook, noteTitled(t, notebook, "Cosmos").ID, Change{Aliases: &[]string{"The book"}})
+	_, err = notebook.Create(t.Context(), Owner(), Content{Title: "The book", Kind: KindLiterature, Properties: propertiesOf(t, `{"source":"[[The book]]"}`)}, false)
+	requireReasons(t, "the title is an alias of its source", err, "source wrong_kind [[The book]]")
+
+	said := createAs(t, notebook, Owner(), Content{Title: "Said", Kind: KindLiterature, Properties: propertiesOf(t, `{"source":"[[Cosmos]]"}`)}, false)
+	executeSQL(t, notebook, `UPDATE notes SET title = 'Cosmos', title_key = 'cosmos' WHERE id = ?`, said.ID) // Sync can bring two notes with one title.
+	_, err = notebook.Edit(t.Context(), Owner(), said.ID, said.RevisionID, Change{Properties: pointer(propertiesOf(t, `{"source":"[[Cosmos]]","location":"3"}`))})
+	must(t, 0, err)
+}
+
 // A new rule changes no note, and stops no other change of those that break it.
 func TestANewRuleLocksNoNote(t *testing.T) {
 	notebook := newLibrary(t)
@@ -216,9 +273,73 @@ func TestSyncTakesWhatBreaksTheRules(t *testing.T) {
 	}
 }
 
+// insertLiterature adds live notes t0, t1 and so on, with a link to the note Target, without a history.
+func insertLiterature(t *testing.T, notebook *Notebook, count int, properties string) {
+	t.Helper()
+	executeSQL(t, notebook, `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ?1)
+		INSERT INTO notes (id, revision_id, hidden, created_at, updated_at, title, title_key, kind, aliases, properties, body)
+		SELECT 'n' || x, (SELECT revision_id FROM notes LIMIT 1), 0, 1, 1, 't' || x, 't' || x, 'literature', '[]', ?2, '' FROM c`, count, properties)
+	executeSQL(t, notebook, `INSERT INTO note_links SELECT number, 0, 'Target', 'target', '', '' FROM notes WHERE id LIKE 'n%'`)
+}
+
+// The answer is the same in every copy of the notes, in whatever order they are stored.
+func TestTheFirstLiteratureNoteIsNamed(t *testing.T) {
+	notebook := newNotebook(t)
+	createAs(t, notebook, Owner(), Content{Title: "Target", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
+	insertLiterature(t, notebook, 3, `{"source":["[[Target]]"]}`)
+	executeSQL(t, notebook, `UPDATE notes SET properties = '{"source":"[[Elsewhere]]","text":"[[Target]]"}', title_key = 'a' WHERE id = 'n3'`)
+	executeSQL(t, notebook, `UPDATE notes SET title = 'T', title_key = 't' WHERE id = 'n1'`)
+	executeSQL(t, notebook, `UPDATE notes SET title = 't', title_key = 't' WHERE id = 'n2'`)
+	for turn, want := range []string{"T", "t"} {
+		if turn == 1 {
+			executeSQL(t, notebook, `UPDATE notes SET id = 'n9' WHERE id = 'n1'`)
+		}
+		target := noteTitled(t, notebook, "Target")
+		_, err := notebook.Delete(t.Context(), Owner(), target.ID, target.RevisionID)
+		requireReasons(t, "deleting the source", err, "source has_literature "+want)
+	}
+}
+
+// Sorting these notes would need more memory than a connection has.
+func TestASourceOfManyLargeNotesCanBeDeleted(t *testing.T) {
+	notebook := openNotebook(t, filepath.Join(t.TempDir(), "notes.db"), store.Key{}, store.Create)
+	target := createAs(t, notebook, Owner(), Content{Title: "Target", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
+	insertLiterature(t, notebook, 200, `{"other":"[[Target]]","source":"[[Elsewhere]]"}`)
+	executeSQL(t, notebook, `UPDATE notes SET properties = json_set(properties, '$.text', printf('%1300000s', '')) WHERE id LIKE 'n%'`)
+	deleteNote(t, notebook, target.ID)
+}
+
+// limitsOf counts how often a limit is set for what runs under this context.
+type limitsOf struct {
+	context.Context
+	count *int
+}
+
+func (l limitsOf) Deadline() (time.Time, bool) {
+	*l.count++
+	return l.Context.Deadline()
+}
+
+// Everybody waits while the checks run, so a change that needs two of them gets no second limit.
+func TestAllChecksOfASaveHaveOneLimit(t *testing.T) {
+	notebook := newLibrary(t)
+	cosmos := noteTitled(t, notebook, "Cosmos")
+	err := notebook.write(t.Context(), Owner(), owner, func(s *session) error {
+		count, next := 0, cosmos.state()
+		next.Kind, next.Properties = KindEntity, aTopic
+		s.ctx = limitsOf{s.ctx, &count}
+		err := s.requireRules(cosmos.ID, next, cosmos.state())
+		if count != 1 {
+			t.Errorf("%d limits", count)
+		}
+		return err
+	})
+	must(t, 0, err)
+}
+
 func TestMisfitImports(t *testing.T) {
 	notebook := newLibrary(t)
-	here := importOld(t, notebook, 99, Content{Title: "Here", Kind: "permanent"})
+	here := importOld(t, notebook, 99_999, Content{Title: "Here", Kind: "permanent"})
 	planned := []Imported{}
 	add := func(title, kind, properties string, aliases ...string) {
 		planned = append(planned, Imported{ID: fmt.Sprintf("00000000-0000-4000-8000-%012d", len(planned)), Content: Content{Title: title, Kind: kind, Aliases: aliases, Properties: propertiesOf(t, properties)}})
@@ -241,6 +362,37 @@ func TestMisfitImports(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
+
+	// A note that goes to the trash at once is no target.
+	web := `{"type":"web","url":"https://example.org"}`
+	planned = nil
+	add("Says", KindLiterature, `{"source":"[[Deleted]]"}`)
+	add("Says too", KindLiterature, `{"source":"[[Removed]]"}`)
+	add("Deleted", KindSource, web, "Removed")
+	planned[2].Deleted = time.UnixMilli(3)
+	misfits, err = notebook.MisfitImports(t.Context(), Owner(), planned)
+	if must(t, misfits, err); len(misfits) != 2 || misfits[planned[2].ID] != nil {
+		t.Errorf("with a source in the trash: %+v", misfits)
+	}
+
+	// Each note here makes the one before it wrong.
+	const count = 3000
+	planned = nil
+	for number := range count {
+		add(fmt.Sprint("s", number), KindSource, fmt.Sprintf(`{"type":"web","url":"https://example.org","source":"[[s%d]]"}`, number+1))
+	}
+	started := time.Now()
+	misfits, err = notebook.MisfitImports(t.Context(), Owner(), planned)
+	if must(t, misfits, err); len(misfits) != 0 {
+		t.Errorf("%d notes without a fault are wrong", len(misfits))
+	}
+	planned[count-1].Content.Properties = propertiesOf(t, `{"type":"web","url":"no"}`)
+	misfits, err = notebook.MisfitImports(t.Context(), Owner(), planned)
+	elapsed := time.Since(started)
+	t.Logf("%d notes: %v", count, elapsed)
+	if must(t, misfits, err); len(misfits) != count || elapsed > 5*time.Second {
+		t.Errorf("%d of %d are wrong, after %v", len(misfits), count, elapsed)
+	}
 }
 
 // Anyone who can write notes can write very many links, and everybody waits while they are checked.
@@ -260,6 +412,20 @@ func TestACheckOfRulesHasALimit(t *testing.T) {
 		t.Errorf("%d links took %v", len(links), elapsed)
 	}
 
+	// Links to the note itself, whose title takes long to compare.
+	itself := Content{Title: strings.Repeat("É", MaxNameSize/2), Kind: KindEntity}
+	itself.Properties = propertiesOf(t, `{"type":"topic","authors":["[[`+itself.Title+`]]"`+strings.Repeat(`,"[[a]]"`, 100_000)+`]}`)
+	short := Content{Title: "Me", Kind: KindEntity, Properties: propertiesOf(t, `{"type":"topic","authors":[`+strings.Repeat(`"[[Me]]",`, 60_000)+`"[[Kim]]"]}`)}
+	for _, content := range []Content{itself, short} {
+		started = time.Now()
+		_, err = notebook.Create(t.Context(), Agent("robot", AppendAccess), content, false)
+		elapsed = time.Since(started)
+		t.Logf("links to itself: %v", elapsed)
+		if len(reasonsOf(err)) == 0 || elapsed > 4*time.Second {
+			t.Errorf("links to itself: got %.100v after %v", err, elapsed)
+		}
+	}
+
 	before := longestCheck
 	defer func() { longestCheck = before }()
 	longestCheck = time.Millisecond
@@ -272,6 +438,10 @@ func TestACheckOfRulesHasALimit(t *testing.T) {
 		t.Errorf("a stopped call: got %v", err)
 	}
 	longestCheck = before
+
+	schema, _ := readSchemaOf(t, notebook)
+	_, err = newJudge(schema, nil).problems(stopped, Content{Kind: KindEntity, Properties: propertiesOf(t, `{"type":"topic","rating":1}`)})
+	requireError(t, "a check without any query", err, context.Canceled)
 
 	wrong := strings.Repeat(`"a",`, 50_000)
 	content.Properties = propertiesOf(t, `{"type":"book","authors":[`+wrong+`"b"]}`)
