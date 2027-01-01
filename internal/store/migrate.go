@@ -298,6 +298,18 @@ var migrations = []string{
 	INSERT INTO changes (mark) VALUES (lower(hex(randomblob(8))));
 	INSERT INTO note_sync SELECT n.number, (SELECT max(number) FROM changes), NULL, ''
 		FROM notes n WHERE n.id = '00000000-0000-4000-8000-736368656d61'`,
+
+	// The notes package fills it when it opens the database, because derivedRules has changed with it.
+	`-- The values of the properties, to find notes by them. Derived from the notes, like the tables of links and tags.
+	CREATE TABLE note_properties (
+		note      INTEGER NOT NULL REFERENCES notes(number) ON DELETE CASCADE,
+		name      TEXT    NOT NULL,
+		position  INTEGER NOT NULL, -- In a list of values.
+		value_key TEXT    NOT NULL, -- The text without case and accents, or the key of the title that it links to.
+		is_link   INTEGER NOT NULL CHECK (is_link IN (0, 1)),
+		PRIMARY KEY (note, name, position)
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX note_properties_value ON note_properties(name, value_key, note)`,
 }
 
 // migrate applies the missing changes in one transaction: the database gets all of them or none.

@@ -152,7 +152,7 @@ func TestLinksInPropertiesNeverMakeANoteInvalid(t *testing.T) {
 func TestHostilePropertiesAreReadInStepWithTheirLength(t *testing.T) {
 	links := func(text string) func() {
 		properties := propertiesOf(t, text)
-		return func() { properties.links() }
+		return func() { properties.links(); properties.values() }
 	}
 	requireReadInStep(t, hostileTexts, func(text string) func() {
 		value, err := json.Marshal(map[string]string{"text": strings.ToValidUTF8(text, "")})
@@ -192,7 +192,7 @@ func TestLinksOfPropertiesInAnOlderDatabase(t *testing.T) {
 	before, newest := databaseText(t, old), newestIn(t, old)
 	err := old.store.Write(t.Context(), func(transaction *sql.Tx) error {
 		_, err := transaction.ExecContext(t.Context(), removeSchema+`DELETE FROM note_links WHERE target = 'Paper'; UPDATE derived_versions SET version = '1' || substr(version, 2);
-			DROP TABLE consulted_notes; DROP INDEX notes_live_created; PRAGMA user_version=5`)
+			DROP TABLE consulted_notes; DROP INDEX notes_live_created; DROP TABLE note_properties; PRAGMA user_version=5`)
 		return err
 	})
 	if err := errors.Join(err, old.store.Close()); err != nil {

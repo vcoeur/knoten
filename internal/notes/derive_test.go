@@ -15,10 +15,10 @@ import (
 	"github.com/vcoeur/knoten/internal/store"
 )
 
-// If this fails, a change to this package or to a library finds other links, tags or words in the same text. Raise
+// If this fails, a change to this package or to a library finds other links, tags, words or values of properties in the same text. Raise
 // derivedRules, so that existing databases are updated, and then change the expected value.
 func TestDerivedDataIsAsInItsVersion(t *testing.T) {
-	const wantRules, want = 2, "9308400aa6bc6861776a422d307b335b2eceeb1ec94da896da5c0320ff8193c8"
+	const wantRules, want = 3, "27f755752f2979ac002828718bb06c44b8cdc447885bdd239ed95e1d9a784a81"
 	var found strings.Builder
 	for _, body := range append(ordinaryPieces, strings.Join(ordinaryPieces, ""), strings.Join(ordinaryPieces, " "),
 		"Œuvre ẞ ΟΔΟΣ İ ǅ \u212b e\u0301 한국 हिन्दी ½ ᵃ #Œuvre #ΟΔΟΣ #İ [[Straße]] [[ΟΔΟΣ]] [[\u212b]] [[İ]]", strings.Repeat("> ", 60)+"#deep",
@@ -29,6 +29,8 @@ func TestDerivedDataIsAsInItsVersion(t *testing.T) {
 	properties, err := ParseProperties([]byte(`{"z": ["[[Straße#Teil|text]] [[Œuvre]]", {"b": "[[2]]", "a": "\u005b[ΟΔΟΣ]]"}], "a": "<!-- [[In HTML]] --> \\[[Plan [draft]]]"}`))
 	reading := readContent(Content{Properties: must(t, properties, err)})
 	fmt.Fprintf(&found, "%q %q\n", reading.links, reading.linkKeys)
+	values := propertiesOf(t, `{"Type": ["Œuvre", "[[Straße#Teil|text]]", " ẞ ", 1.50, true, null, "", ["x"], {"a": "b"}], "type": "ΟΔΟΣ", "a": "x [[y]]", "date": "2023-05-14"}`)
+	fmt.Fprintf(&found, "%+v\n", readContent(Content{Properties: values}).values)
 	digest := sha256.Sum256([]byte(found.String()))
 	if got := hex.EncodeToString(digest[:]); got != want || derivedRules != wantRules {
 		t.Errorf("rules %d give %s", derivedRules, got)
@@ -48,11 +50,11 @@ func outdatedNotebook(t *testing.T) (path string, key store.Key) {
 	notebook := openNotebook(t, path, key, store.Create)
 	for number := range 60 {
 		note := createNote(t, notebook, fmt.Sprint("Note ", number), fmt.Sprintf("[[Note %d]] #tag word%d", number+1, number))
-		edit(t, notebook, note.ID, Change{Title: pointer(fmt.Sprint("Renamed ", number))})
+		edit(t, notebook, note.ID, Change{Title: pointer(fmt.Sprint("Renamed ", number)), Properties: pointer(propertiesOf(t, `{"mood":"good"}`))})
 	}
 	for _, statement := range []string{
 		`UPDATE derived_versions SET version = 'other'`, `UPDATE notes SET title_key = title_key || 'x'`, `UPDATE note_links SET target_key = 'x'`,
-		`UPDATE note_aliases SET alias_key = 'x'`, `UPDATE note_tags SET tag = 'x'`, `UPDATE search_owner SET body = 'x'`,
+		`UPDATE note_aliases SET alias_key = 'x'`, `UPDATE note_tags SET tag = 'x'`, `UPDATE note_properties SET value_key = 'x'`, `UPDATE search_owner SET body = 'x'`,
 	} {
 		executeSQL(t, notebook, statement)
 	}

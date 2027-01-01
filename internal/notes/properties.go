@@ -2,6 +2,7 @@ package notes
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,6 +146,77 @@ func (p Properties) links() []noteLink {
 		return nil // They are damaged, which Check finds by the hash of the revision.
 	}
 	return appendLinks(nil, values)
+}
+
+// propertyValue is a value as a filter compares it: a text, a number or a boolean, alone or directly in a list.
+type propertyValue struct {
+	name     string
+	position int // In the list.
+	key      string
+	isLink   bool // The value is one [[link]] and nothing else, and key is that of its target.
+}
+
+// values returns what a filter can find, by name and position. The type comes first and then the other names in their sorted order, until
+// there are MaxPropertyValues: so every device leaves out the same ones, and never the type. A name or a value that is too long is left
+// out too.
+func (p Properties) values() []propertyValue {
+	if p.canonical == "" {
+		return nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(p.canonical))
+	decoder.UseNumber()
+	var stored map[string]any
+	if decoder.Decode(&stored) != nil {
+		return nil // They are damaged, as in links.
+	}
+	names := slices.Sorted(maps.Keys(stored))
+	if position := slices.Index(names, propertyType); position > 0 {
+		names = slices.Insert(slices.Delete(names, position, position+1), 0, propertyType)
+	}
+	var found []propertyValue
+	for _, name := range names {
+		list, isList := stored[name].([]any)
+		if !isList {
+			list = []any{stored[name]}
+		}
+		if len(name) > MaxNameSize {
+			continue
+		}
+		for position, value := range list {
+			key, isLink := valueKey(value)
+			if key == "" {
+				continue
+			}
+			if len(found) == MaxPropertyValues {
+				break
+			}
+			found = append(found, propertyValue{name, position, key, isLink})
+		}
+	}
+	slices.SortFunc(found, func(a, b propertyValue) int { return cmp.Or(strings.Compare(a.name, b.name), a.position-b.position) })
+	return found
+}
+
+// valueKey returns an empty key for what no filter can find.
+func valueKey(value any) (key string, isLink bool) {
+	switch value := value.(type) {
+	case string:
+		if len(value) > MaxNameSize {
+			return "", false
+		}
+		if key, isLink := keyOfLink(value); isLink {
+			return key, true
+		}
+		if key = fold(strings.TrimSpace(value)); len(key) > MaxNameSize {
+			return "", false
+		}
+		return key, false
+	case json.Number:
+		return valueKey(value.String())
+	case bool:
+		return strconv.FormatBool(value), false
+	}
+	return "", false
 }
 
 func appendLinks(found []noteLink, value any) []noteLink {

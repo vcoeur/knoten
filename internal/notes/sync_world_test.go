@@ -398,6 +398,7 @@ func databaseText(t *testing.T, notebook *Notebook) (text string) {
 			UNION ALL SELECT json_array('alias', n.id, a.alias_key, a.since) FROM note_aliases a JOIN notes n ON n.number = a.note
 			UNION ALL SELECT json_array('link', n.id, l.position, l.target, l.target_key, l.heading, l.label) FROM note_links l JOIN notes n ON n.number = l.note
 			UNION ALL SELECT json_array('tag', n.id, g.tag) FROM note_tags g JOIN notes n ON n.number = g.note
+			UNION ALL SELECT json_array('value', n.id, p.name, p.position, p.value_key, p.is_link) FROM note_properties p JOIN notes n ON n.number = p.note
 			UNION ALL SELECT json_array('search', n.id, o.title, o.aliases, o.body) FROM search_owner o JOIN notes n ON n.number = o.rowid
 			UNION ALL SELECT json_array('agents', n.id, o.title, o.aliases, o.body) FROM search_agents o JOIN notes n ON n.number = o.rowid
 			) ORDER BY line`)
@@ -520,7 +521,8 @@ func TestRandomChangesOnDevices(t *testing.T) {
 	for _, event := range []string{"merges", "conflict notes", "hidden with their origin", "joined without a common revision", "full comparisons", "stops",
 		"stops inside a call", "repeated calls", "restores", "restores in a round", "copied devices", "wide notes", "equal titles", "wrong clocks", "missing files",
 		"writes in a round", "rounds in a round", "backups in a round", "several newest shared revisions", "lines switched",
-		"revisions with an id", "inbox entries with an id", "schema changes", "conflicts in the schema", "refused by the schema", "notes sorted"} {
+		"revisions with an id", "inbox entries with an id", "schema changes", "conflicts in the schema", "refused by the schema", "notes sorted",
+		"renames", "notes changed by a rename"} {
 		if did[event] == 0 {
 			t.Errorf("it never came to this: %s", event)
 		}
@@ -859,9 +861,24 @@ func (m *syncModel) changeSchema(place *syncPlace) {
 	must(m.t, 0, err)
 	word, position := m.word(), slices.Index(m.places(), place)
 	name := fmt.Sprint("type ", m.random.IntN(3))
-	switch choice := m.random.IntN(8); {
+	_, hasType := schema.Types[name]
+	switch choice := m.random.IntN(11); {
 	case m.orderly:
 		name = fmt.Sprint("type of ", position)
+		other := name + " renamed"
+		if _, exists := schema.Types[other]; exists {
+			name, other = other, name
+		}
+		if rule, exists := schema.Types[name]; exists && choice < 3 {
+			_, notes, err := place.RenameType(ctx, Owner(), revisionID, name, other)
+			must(m.t, notes, err)
+			m.renamed(notes, err)
+			if m.defined[name] == rule.MeantFor { // Otherwise the last one is in a conflict note, which keeps its name.
+				delete(m.defined, name)
+			}
+			m.defined[other] = rule.MeantFor
+			return
+		}
 		schema.Types[name] = TypeRule{Kind: KindNote, MeantFor: word}
 		m.defined[name] = word
 	case choice == 0:
@@ -872,9 +889,16 @@ func (m *syncModel) changeSchema(place *syncPlace) {
 		form := forms[m.random.IntN(len(forms))]
 		schema.Properties[fmt.Sprint("list", m.random.IntN(2))] = PropertyRule{Form: form, Several: true}
 	case choice == 3:
-		if _, exists := schema.Types[name]; exists {
+		if hasType {
 			schema.Today = name
 		}
+	case choice == 4 && hasType:
+		_, notes, err := place.RenameType(ctx, Owner(), revisionID, name, fmt.Sprint("type ", m.random.IntN(3)))
+		m.renamed(notes, err)
+		return
+	case choice == 5 || choice == 6:
+		m.renameProperty(place)
+		return
 	default:
 		schema.Types[name] = TypeRule{Kind: []string{KindNote, KindEntity}[m.random.IntN(2)], MeantFor: word, Suggests: []string{"url"}}
 	}
@@ -889,6 +913,38 @@ func (m *syncModel) changeSchema(place *syncPlace) {
 		word = ""
 	}
 	m.wroteByRules(word, err)
+}
+
+// renameProperty takes a property that a note has, if it finds one, and defines it before if the schema does not know it.
+func (m *syncModel) renameProperty(place *syncPlace) {
+	ctx := m.t.Context()
+	from, to := fmt.Sprint("list", m.random.IntN(3)), fmt.Sprint("list", m.random.IntN(3))
+	for range 5 {
+		note, _ := m.pick(place, Owner(), false)
+		if found := regexp.MustCompile(`"(list\d)":`).FindStringSubmatch(note.Properties.String()); found != nil {
+			from = found[1]
+			break
+		}
+	}
+	schema, revisionID, err := place.Schema(ctx, Owner())
+	must(m.t, 0, err)
+	if _, exists := schema.Properties[from]; !exists {
+		schema.Properties[from] = PropertyRule{Form: FormText, Several: true}
+		if revisionID, err = place.SaveSchema(ctx, Owner(), revisionID, schema); err != nil {
+			m.wroteByRules("", err)
+			return
+		}
+	}
+	_, notes, err := place.RenameProperty(ctx, Owner(), revisionID, from, to)
+	m.renamed(notes, err)
+}
+
+// renamed counts what a rename did. It writes no new words.
+func (m *syncModel) renamed(notes int, err error) {
+	m.t.Helper()
+	m.did["renames"]++
+	m.did["notes changed by a rename"] += notes
+	m.wroteByRules("", err)
 }
 
 // wroteByRules is wrote for a change that the schema can refuse.

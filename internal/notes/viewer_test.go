@@ -144,6 +144,37 @@ var steps = []step{
 	{"Tags", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Tags(ctx, v, WholeList)
 	}},
+
+	// Filters by properties. Does a hidden note have this value, or does a link lead to one?
+	filteredList(Filter{Type: "thing"}),
+	filteredList(Filter{Type: "person"}),
+	filteredList(havingPlan("Open plan")),
+	filteredList(havingPlan("Secret plan")),
+	filteredList(havingPlan("Shared alias")),
+	filteredList(havingPlan("Secret alias")),
+	filteredList(havingPlan("Secret alias", "Open plan")),
+	filteredSearch(Filter{Type: "person"}),
+	filteredSearch(havingPlan("Shared alias")),
+	filteredSearch(havingPlan("Secret alias")),
+	{"ListByCreation", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.ListByCreation(ctx, v, havingPlan("Secret alias"), Page{})
+	}},
+
+	{"Misfits", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { // For the owner, its source exists.
+		return n.Misfits(ctx, v, Page{})
+	}},
+	{"NewMisfits", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		schema, _, err := schemaWithout(ctx, n, v, "thing")
+		if err != nil {
+			return nil, err
+		}
+		schema.Types["web"] = TypeRule{Kind: KindSource, Requires: []string{"date"}}
+		schema.Properties["plans"] = PropertyRule{Form: FormLink, Several: true, To: &Destination{Kind: KindSource}}
+		return n.NewMisfits(ctx, v, schema, Page{})
+	}},
+	{"CountBySchema", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.CountBySchema(ctx, v)
+	}},
 	{"Revisions", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Revisions(ctx, v, e.visible.ID, Page{Limit: 2})
 	}},
@@ -320,6 +351,7 @@ var steps = []step{
 	{"Links", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		return n.Links(ctx, v, e.linking.ID)
 	}},
+	filteredList(havingPlan("Secret plan")), // Now an agent sees a note with this title.
 
 	// The rules of the schema.
 	{"Schema", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
@@ -385,6 +417,25 @@ var steps = []step{
 		}
 		return n.Delete(ctx, v, note.ID, note.RevisionID)
 	}},
+	{"Misfits", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Misfits(ctx, v, Page{})
+	}},
+	{"RenameType", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		_, revisionID, err := n.Schema(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		_, notes, err := n.RenameType(ctx, v, revisionID, "thing", "object")
+		return notes, err
+	}},
+	{"RenameProperty", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		_, revisionID, err := n.Schema(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		_, notes, err := n.RenameProperty(ctx, v, revisionID, "authors", "writers")
+		return notes, err
+	}},
 
 	// Last, because for the owner they can make what has the id of the hidden note or of its revision. Is this id taken?
 	{"Edit", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
@@ -398,6 +449,25 @@ var steps = []step{
 		note, isNew, err := n.CaptureAs(ctx, v, e.hidden.ID, "alpha", "alpha")
 		return []any{note, isNew}, err
 	}},
+}
+
+func filteredList(filter Filter) step {
+	return step{"List", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.List(ctx, v, filter, Page{})
+	}}
+}
+
+func filteredSearch(filter Filter) step {
+	return step{"Search", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.Search(ctx, v, "alpha", filter, Page{})
+	}}
+}
+
+func havingPlan(titles ...string) (filter Filter) {
+	for _, title := range titles {
+		filter.Properties = append(filter.Properties, PropertyFilter{"plans", title})
+	}
+	return filter
 }
 
 var hiddenDay = time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
@@ -495,6 +565,10 @@ func twoNotebooks(t *testing.T) (without, with *Notebook, e example) {
 		createNote(t, without, fmt.Sprint("Filler ", number), strings.Repeat("alpha ", number)+strings.Repeat("gamma ", number*number*3))
 	}
 	e.source = createAs(t, without, Owner(), Content{Title: "Open source", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
+	orphan := linkingTo(KindLiterature, "source", "Secret source")
+	orphan.Title = "Old literature"
+	imported, err := without.Import(t.Context(), Owner(), Imported{ID: "00000000-0000-4000-8000-000000000003", Created: time.UnixMilli(1), Updated: time.UnixMilli(2), Content: orphan})
+	must(t, imported, err)
 	e.trashed = deleteNote(t, without, createNote(t, without, "Trashed", "alpha").ID)
 
 	copied := filepath.Join(folder, "with.db")
@@ -506,7 +580,7 @@ func twoNotebooks(t *testing.T) (without, with *Notebook, e example) {
 	e.hiddenFile = addFile(with, "secret.pdf", hiddenContent)
 	addFile(with, "unused.txt", "content that no note refers to")
 	ofPerson, err := properties.With(map[string]json.RawMessage{propertyType: jsonText("person")}, nil)
-	e.hidden = createAs(t, with, Owner(), Content{Title: "Secret plan", Kind: KindEntity, Aliases: []string{"Shared alias"}, Properties: must(t, ofPerson, err),
+	e.hidden = createAs(t, with, Owner(), Content{Title: "Secret plan", Kind: KindEntity, Aliases: []string{"Shared alias", "Secret alias"}, Properties: must(t, ofPerson, err),
 		Body: "alpha beta secret #secret #common [[Open plan]] [[Nowhere]] attachment:" + e.hiddenFile}, true)
 	createAs(t, with, Owner(), Content{Title: "Hidden twin"}, true)
 	createAs(t, with, Owner(), Content{Title: "Secret source", Kind: KindSource, Properties: e.source.Properties}, true)
@@ -603,7 +677,7 @@ func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
 	needs := map[string]role{"Consult": owner, "Consulted": owner, "Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
-		"OpenConflicts": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "MisfitImports": owner, "SaveSchema": owner, "Today": agentAppending, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
+		"OpenConflicts": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "MisfitImports": owner, "SaveSchema": owner, "RenameType": owner, "RenameProperty": owner, "Today": agentAppending, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
 		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner,
 		"SharedFile": owner, "MissingFiles": owner, "WantedFiles": owner, "FilesToSend": owner, "ReceiveFile": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {

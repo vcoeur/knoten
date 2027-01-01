@@ -22,6 +22,7 @@ type derived struct {
 	links        []noteLink
 	linkKeys     []string
 	tags         []string
+	values       []propertyValue
 	inOwnerTable *searchDocument // Nil for a note in the trash.
 	inAgentTable *searchDocument // Nil for a hidden note too.
 }
@@ -29,13 +30,13 @@ type derived struct {
 func (d derived) equal(other derived) bool {
 	return maps.Equal(d.aliasesSince, other.aliasesSince) && slices.Equal(d.links, other.links) &&
 		slices.Equal(d.linkKeys, other.linkKeys) &&
-		slices.Equal(d.tags, other.tags) && d.inOwnerTable.equal(other.inOwnerTable) && d.inAgentTable.equal(other.inAgentTable)
+		slices.Equal(d.tags, other.tags) && slices.Equal(d.values, other.values) && d.inOwnerTable.equal(other.inOwnerTable) && d.inAgentTable.equal(other.inAgentTable)
 }
 
-// derivedRules must be raised when a change to this package, or to a library, makes it find other links, tags or words
-// in the same note, or look up titles differently. TestDerivedDataIsAsInItsVersion fails when that happens. Raise the
+// derivedRules must be raised when a change to this package, or to a library, makes it find other links, tags, words or values of
+// properties in the same note, or look up titles differently. TestDerivedDataIsAsInItsVersion fails when that happens. Raise the
 // schema version with it: docs/internals.md says why.
-const derivedRules = 2
+const derivedRules = 3
 
 // derivedVersion also changes by itself with the Unicode tables of Go and of golang.org/x/text.
 var derivedVersion = fmt.Sprintf("%d, Unicode %s and %s", derivedRules, unicode.Version, norm.Version)
@@ -48,6 +49,7 @@ type reading struct {
 	linkKeys         []string   // One for each link.
 	bodyLinks        int        // How many of the links are in the body. Only these count for MaxEntries.
 	tags             []string
+	values           []propertyValue
 	foldedBody       string
 	attachments      []string
 	// How many words the body has, and how many different ones. Both are 0 for a body that is too short to have too many.
@@ -61,6 +63,7 @@ func readContent(content Content) *reading {
 	result.addLinks(found.links, len(found.links))
 	result.bodyLinks = len(result.links)
 	result.addLinks(content.Properties.links(), MaxPropertyLinks)
+	result.values = content.Properties.values()
 	result.tags = slices.DeleteFunc(found.tags, func(tag string) bool { return len(tag) > MaxNameSize })
 	if len(content.Body) > MaxWords {
 		result.totalWords, result.words = countWords(result.foldedBody)
@@ -119,7 +122,7 @@ func (s *session) readingOf(content Content) *reading {
 
 func (s *session) derive(note Note, aliasesSince map[string]int64) derived {
 	found := s.readingOf(note.content())
-	result := derived{aliasesSince: aliasesSince, links: found.links, linkKeys: found.linkKeys, tags: found.tags}
+	result := derived{aliasesSince: aliasesSince, links: found.links, linkKeys: found.linkKeys, tags: found.tags, values: found.values}
 	if !note.InTrash() {
 		result.inOwnerTable = &searchDocument{fold(note.Title), fold(strings.Join(note.Aliases, "\n")), found.foldedBody}
 		if !note.Hidden {
@@ -363,7 +366,7 @@ func (s *session) indexRevision(sequence int64, hashes []string) error {
 		func(position int) []any { return []any{sequence, hashes[position]} })
 }
 
-var derivedTables = []string{"note_aliases", "note_links", "note_tags"}
+var derivedTables = []string{"note_aliases", "note_links", "note_tags", "note_properties"}
 
 // storeDerived writes only what is not there yet. Nobody else can save meanwhile, and a note can have thousands of links and aliases.
 func (s *session) storeDerived(number int64, values derived) error {
@@ -378,6 +381,9 @@ func (s *session) storeDerived(number int64, values derived) error {
 		return err
 	}
 	if err := s.storeTags(number, stored.tags, values.tags); err != nil {
+		return err
+	}
+	if err := s.storeValues(number, stored.values, values.values); err != nil {
 		return err
 	}
 	if err := s.storeSearchDocument(ownerSearchTable, number, stored.inOwnerTable, values.inOwnerTable); err != nil {
@@ -434,6 +440,26 @@ func (s *session) storeTags(number int64, stored, wanted []string) error {
 		func(position int) []any { return []any{number, wanted[position]} })
 }
 
+func (s *session) storeValues(number int64, stored, wanted []propertyValue) error {
+	without := func(values, others []propertyValue) []propertyValue {
+		isThere := make(map[propertyValue]bool, len(others))
+		for _, value := range others {
+			isThere[value] = true
+		}
+		return slices.DeleteFunc(slices.Clone(values), func(value propertyValue) bool { return isThere[value] })
+	}
+	outdated, missing := without(stored, wanted), without(wanted, stored)
+	err := s.executeEach(len(outdated), `DELETE FROM note_properties WHERE note = ? AND name = ? AND position = ?`,
+		func(position int) []any { return []any{number, outdated[position].name, outdated[position].position} })
+	if err != nil {
+		return err
+	}
+	return s.executeEach(len(missing), `INSERT INTO note_properties VALUES (?, ?, ?, ?, ?)`, func(position int) []any {
+		value := missing[position]
+		return []any{number, value.name, value.position, value.key, value.isLink}
+	})
+}
+
 func (s *session) storeSearchDocument(table string, number int64, stored, wanted *searchDocument) error {
 	if stored.equal(wanted) {
 		return nil
@@ -459,6 +485,13 @@ func (s *session) loadDerived(number int64) (found derived, err error) {
 		return derived{}, err
 	}
 	if found.tags, err = queryAll(s, scanText, `SELECT tag FROM note_tags WHERE note = ? ORDER BY tag`, number); err != nil {
+		return derived{}, err
+	}
+	found.values, err = queryAll(s, func(row scanner) (value propertyValue, err error) {
+		err = row.Scan(&value.name, &value.position, &value.key, &value.isLink)
+		return value, err
+	}, `SELECT name, position, value_key, is_link FROM note_properties WHERE note = ? ORDER BY name, position`, number)
+	if err != nil {
 		return derived{}, err
 	}
 	if found.inOwnerTable, err = s.loadSearchDocument(ownerSearchTable, number); err != nil {

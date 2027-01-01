@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Filter limits a list or a search. The zero Filter keeps every live note.
@@ -17,7 +18,21 @@ type Filter struct {
 	Kind string
 	// Tag keeps the notes that have a tag, written with or without its # sign.
 	Tag string
+	// Type keeps the notes of one type. It is the same as the property "type" with this value.
+	Type string
+	// Properties keeps the notes that have all of these, at most MaxFilterProperties.
+	Properties []PropertyFilter
 }
+
+// PropertyFilter keeps the notes in which a property has a value, alone or in a list. Case and accents do not count.
+//
+// A link is found by the title and by each alias of the note that it leads to, or by what is written in it if it leads nowhere. Accents
+// count there, as in every title. A year or a month also finds the dates in it: 2023 finds 2023-05-14. Of a note with very many values,
+// those over MaxPropertyValues are not found, nor is a value longer than MaxNameSize.
+type PropertyFilter struct{ Name, Value string }
+
+// MaxFilterProperties is the most properties in one Filter. More are refused with ErrTooLong.
+const MaxFilterProperties = 20
 
 // Page chooses a part of a long result. Results have a fixed order, so pages do not overlap while nothing changes.
 type Page struct {
@@ -267,7 +282,10 @@ var (
 // listNotes reads more columns after those of a summary.
 func listNotes[T any](ctx context.Context, n *Notebook, viewer Viewer, order listOrder, condition string, filter Filter, page Page, more string,
 	read func(scanner) (T, error)) (found []T, total int, err error) {
-	filterCondition, arguments := filter.condition()
+	filterCondition, arguments, err := filter.condition(viewer)
+	if err != nil {
+		return nil, 0, err
+	}
 	from := ` FROM notes n` + order.index + ` WHERE ` + condition + ` AND ` + viewer.sees("n") + filterCondition
 	limit, offset := page.limitAndOffset()
 	err = n.readBriefly(ctx, viewer, func(s *session) error {
@@ -284,19 +302,55 @@ func listNotes[T any](ctx context.Context, n *Notebook, viewer Viewer, order lis
 func readSummary(row scanner) (Summary, error) { return scanSummary(row) }
 
 // condition returns SQL that continues a WHERE clause about notes under the alias n, and its arguments.
-func (f Filter) condition() (condition string, arguments []any) {
+func (f Filter) condition(viewer Viewer) (condition string, arguments []any, err error) {
 	if f.Kind != "" {
 		condition += ` AND n.kind = ?`
 		arguments = append(arguments, f.Kind)
 	}
 	if len(f.Tag) > MaxNameSize+len("#") {
-		return ` AND false`, nil
+		return ` AND false`, nil, nil
 	}
 	if f.Tag != "" {
 		condition += ` AND n.number IN (SELECT note FROM note_tags WHERE tag = ?)`
 		arguments = append(arguments, cleanTag(strings.TrimPrefix(f.Tag, "#")))
 	}
-	return condition, arguments
+	properties := f.Properties
+	if len(properties) > MaxFilterProperties {
+		return "", nil, fmt.Errorf("%w: a filter can have at most %d properties", ErrTooLong, MaxFilterProperties)
+	}
+	if f.Type != "" {
+		properties = append([]PropertyFilter{{propertyType, f.Type}}, properties...)
+	}
+	for _, property := range properties {
+		having, more := property.condition(viewer)
+		condition += having
+		arguments = append(arguments, more...)
+	}
+	return condition, arguments, nil
+}
+
+// condition looks every value up in an index. An agent gets the same for a link to a hidden note as for one that leads nowhere.
+func (p PropertyFilter) condition(viewer Viewer) (condition string, arguments []any) {
+	value := strings.TrimSpace(p.Value)
+	if value == "" || len(value) > MaxNameSize {
+		return ` AND false`, nil
+	}
+	const having = `SELECT note FROM note_properties INDEXED BY note_properties_value WHERE name = ? AND `
+	folded, title := fold(value), titleKey(value)
+	found := []string{having + `is_link = 0 AND value_key = ?`, having + `is_link = 1 AND value_key = ?`,
+		having + `is_link = 1 AND value_key IN (SELECT k.key FROM (
+				SELECT number AS note, title_key AS key FROM notes UNION ALL SELECT note, alias_key FROM note_aliases) k
+			WHERE k.note IN (SELECT m.number FROM notes m WHERE m.deleted_at IS NULL AND ` + viewer.sees("m") + ` AND m.number IN (
+					SELECT number FROM notes WHERE deleted_at IS NULL AND title_key = ? UNION ALL SELECT note FROM note_aliases WHERE alias_key = ?))
+				AND ` + viewer.resolved("k.key") + ` = k.note)`}
+	arguments = []any{p.Name, folded, p.Name, title, p.Name, title, title}
+	if len(value) < len(time.DateOnly) && isDate(value) {
+		// After "-" comes ".", so this is the part of the index with the texts that start like this.
+		found = append(found, having+`is_link = 0 AND value_key > ? || '-' AND value_key < ? || '.'
+			AND (value_key GLOB ? || '-[0-9][0-9]' OR value_key GLOB ? || '-[0-9][0-9]-[0-9][0-9]')`)
+		arguments = append(arguments, p.Name, value, value, value, value)
+	}
+	return ` AND n.number IN (` + strings.Join(found, ` UNION ALL `) + `)`, arguments
 }
 
 // Link is a [[Target#Heading|Text]] in a note.

@@ -67,6 +67,8 @@ func TestCheckFindsDamage(t *testing.T) {
 		"wrong title key":            {`UPDATE notes SET title_key = 'x' WHERE id = ?`, "look up the title", true},
 		"missing tag":                {`DELETE FROM note_tags WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
 		"altered link":               {`UPDATE note_links SET target_key = 'x' WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
+		"altered value":              {`UPDATE note_properties SET value_key = 'x' WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
+		"missing value":              {`DELETE FROM note_properties WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
 		"altered alias date":         {`UPDATE note_aliases SET since = 1 WHERE note = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
 		"missing search entry":       {`DELETE FROM search_agents WHERE rowid = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
 		"altered search entry":       {`UPDATE search_owner SET body = 'x' WHERE rowid = (SELECT number FROM notes WHERE id = ?)`, "do not match the note", true},
@@ -79,7 +81,7 @@ func TestCheckFindsDamage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			notebook := newNotebook(t)
 			note := createNote(t, notebook, "First title", "attachment:"+strings.Repeat("a", 64))
-			edit(t, notebook, note.ID, Change{Title: pointer("Second title"), Body: pointer("#tag [[Neighbour]] old")})
+			edit(t, notebook, note.ID, Change{Title: pointer("Second title"), Body: pointer("#tag [[Neighbour]] old"), Properties: pointer(propertiesOf(t, `{"mood":"good"}`))})
 			edit(t, notebook, note.ID, Change{Body: pointer("#tag [[Neighbour]] new")})
 			createNote(t, notebook, "Neighbour", "[[First title]]")
 			requireHealthy(t, notebook)

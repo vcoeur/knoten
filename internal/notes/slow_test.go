@@ -103,10 +103,20 @@ func TestCallsWithALimitOfTime(t *testing.T) {
 			_, err := notebook.ListByCreation(ctx, Owner(), Filter{}, Page{})
 			return err
 		},
-		"Consulted": func(ctx context.Context) error { _, err := notebook.Consulted(ctx, Owner(), Page{}); return err },
-		"Inbox":     func(ctx context.Context) error { _, err := notebook.List(ctx, Owner(), Inbox, Page{}); return err },
-		"Trash":     func(ctx context.Context) error { _, err := notebook.Trash(ctx, Owner(), Page{}); return err },
-		"Kinds":     func(ctx context.Context) error { _, err := notebook.Kinds(ctx, Owner(), Page{}); return err },
+		"List by a property": func(ctx context.Context) error {
+			_, err := notebook.List(ctx, Owner(), havingPlan("Tree"), Page{})
+			return err
+		},
+		"Misfits": func(ctx context.Context) error { _, err := notebook.Misfits(ctx, Owner(), Page{}); return err },
+		"NewMisfits": func(ctx context.Context) error {
+			_, err := notebook.NewMisfits(ctx, Owner(), Schema{}, Page{})
+			return err
+		},
+		"CountBySchema": func(ctx context.Context) error { _, err := notebook.CountBySchema(ctx, Owner()); return err },
+		"Consulted":     func(ctx context.Context) error { _, err := notebook.Consulted(ctx, Owner(), Page{}); return err },
+		"Inbox":         func(ctx context.Context) error { _, err := notebook.List(ctx, Owner(), Inbox, Page{}); return err },
+		"Trash":         func(ctx context.Context) error { _, err := notebook.Trash(ctx, Owner(), Page{}); return err },
+		"Kinds":         func(ctx context.Context) error { _, err := notebook.Kinds(ctx, Owner(), Page{}); return err },
 		"OpenConflicts": func(ctx context.Context) error {
 			_, err := notebook.OpenConflicts(ctx, Owner(), "", Page{})
 			return err
@@ -338,6 +348,10 @@ func TestAListKeepsOnlyItsPageInMemory(t *testing.T) {
 		"kinds": func() (int, int, error) {
 			found, err := notebook.Kinds(t.Context(), agent, page)
 			return len(found.Items), found.Total - long - 1, err
+		},
+		"misfits": func() (int, int, error) { // Each has a kind of its own, which is unknown and long.
+			found, err := notebook.Misfits(t.Context(), agent, page)
+			return len(found.Items), found.Total - long, err
 		},
 		"close titles": func() (int, int, error) {
 			found, err := notebook.CloseTitles(t.Context(), agent, filler)

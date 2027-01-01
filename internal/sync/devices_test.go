@@ -1203,6 +1203,7 @@ const everythingIn = `SELECT * FROM (
 	UNION ALL SELECT json_array('alias', n.id, a.alias_key, a.since) FROM note_aliases a JOIN notes n ON n.number = a.note
 	UNION ALL SELECT json_array('link', n.id, l.position, l.target, l.target_key, l.heading, l.label) FROM note_links l JOIN notes n ON n.number = l.note
 	UNION ALL SELECT json_array('tag', n.id, g.tag) FROM note_tags g JOIN notes n ON n.number = g.note
+	UNION ALL SELECT json_array('value', n.id, p.name, p.position, p.value_key, p.is_link) FROM note_properties p JOIN notes n ON n.number = p.note
 	UNION ALL SELECT json_array('search', n.id, o.title, o.aliases, o.body) FROM search_owner o JOIN notes n ON n.number = o.rowid
 	UNION ALL SELECT json_array('agents', n.id, o.title, o.aliases, o.body) FROM search_agents o JOIN notes n ON n.number = o.rowid
 	) ORDER BY line`

@@ -44,6 +44,8 @@ const (
 	ReasonRepeated        = "repeated"
 	ReasonInUse           = "in_use"
 	ReasonSimilarName     = "similar_name"
+	// ReasonHasBoth refuses a new name for a property that a note has already, besides the one to rename.
+	ReasonHasBoth = "has_both"
 )
 
 // reasonTexts say what each reason means, after the name of the property.
@@ -69,6 +71,7 @@ var reasonTexts = map[string]string{
 	ReasonRepeated:        "it is named twice",
 	ReasonInUse:           "notes have this type",
 	ReasonSimilarName:     "another one has the same name, apart from capitals and accents",
+	ReasonHasBoth:         "this note has a property with each of the two names, and one value would be lost",
 }
 
 // BrokenRule is one thing in a note, or in a schema, that the rules do not allow.
@@ -124,16 +127,18 @@ var ErrBreaksRules = errors.New("the rules for notes do not allow this")
 
 // BrokenRulesError refuses a change and lists what it would make wrong. It matches ErrBreaksRules.
 type BrokenRulesError struct {
-	Problems []BrokenRule // The first 100.
+	Problems []BrokenRule // The first ones, see mostRefused.
 }
+
+// mostRefused is how many problems an error lists: a note has room for very many wrong values.
+const mostRefused = 100
 
 // refuseBroken returns nil if there is no problem.
 func refuseBroken(problems []BrokenRule) error {
-	const most = 100 // A note has room for very many wrong values.
 	if len(problems) == 0 {
 		return nil
 	}
-	return &BrokenRulesError{problems[:min(most, len(problems))]}
+	return &BrokenRulesError{problems[:min(mostRefused, len(problems))]}
 }
 
 func (e *BrokenRulesError) Error() string {
@@ -181,23 +186,43 @@ type linkedNote struct {
 // linkFinder returns the note that a link with this key leads to, or false.
 type linkFinder func(key string) (found linkedNote, exists bool, err error)
 
-// linkFinder returns the one for the notes that the viewer can see.
+// linkFinder returns the one for the notes that the viewer can see. It remembers each note that it has read: one with long properties
+// takes long to read, and can have thousands of aliases.
 func (s *session) linkFinder() linkFinder {
-	var statement *sql.Stmt // Prepared once, because a note can have very many links. It ends with the transaction.
+	type target struct {
+		linkedNote
+		titleKey string
+	}
+	known := map[int64]target{}
+	var resolve, read *sql.Stmt // Prepared once, because a note can have very many links. They end with the transaction.
 	return func(key string) (found linkedNote, exists bool, err error) {
-		if statement == nil {
-			statement, err = s.transaction.PrepareContext(s.ctx, `SELECT n.id, n.kind, `+typeOf("n")+`, n.title_key <> ?1 FROM notes n WHERE n.number = `+s.viewer.resolved("?1"))
-			if err != nil {
+		if resolve == nil {
+			if resolve, err = s.transaction.PrepareContext(s.ctx, `SELECT `+s.viewer.resolved("?1")); err != nil {
+				return linkedNote{}, false, err
+			}
+			if read, err = s.transaction.PrepareContext(s.ctx, `SELECT n.id, n.kind, `+typeOf("n")+`, n.title_key FROM notes n WHERE n.number = ?`); err != nil {
 				return linkedNote{}, false, err
 			}
 		}
-		var typeName sql.NullString
-		err = statement.QueryRowContext(s.ctx, key).Scan(&found.id, &found.kind, &typeName, &found.byAlias)
-		if errors.Is(err, sql.ErrNoRows) {
-			return linkedNote{}, false, nil
+		var number sql.NullInt64
+		if err = resolve.QueryRowContext(s.ctx, key).Scan(&number); err != nil || !number.Valid {
+			return linkedNote{}, false, err
 		}
-		found.typeName = typeName.String
-		return found, err == nil, err
+		note, isKnown := known[number.Int64]
+		if !isKnown {
+			var typeName sql.NullString
+			if err = read.QueryRowContext(s.ctx, number.Int64).Scan(&note.id, &note.kind, &typeName, &note.titleKey); err != nil {
+				return linkedNote{}, false, err
+			}
+			note.typeName = Shorten(typeName.String) // No type has such a long name, and many of these are remembered.
+			if len(known) == mostRemembered {
+				clear(known)
+			}
+			known[number.Int64] = note
+		}
+		found = note.linkedNote
+		found.byAlias = note.titleKey != key
+		return found, true, nil
 	}
 }
 
@@ -208,6 +233,9 @@ type judge struct {
 	schema Schema
 	find   linkFinder
 }
+
+// mostRemembered is how many links a judge remembers, and how many notes a linkFinder. Agents choose how many there are.
+const mostRemembered = 10_000
 
 // newJudge remembers where each link leads, because many notes link to the same ones.
 func newJudge(schema Schema, find linkFinder) judge {
@@ -222,6 +250,9 @@ func newJudge(schema Schema, find linkFinder) judge {
 		}
 		found, exists, err := find(key)
 		if err == nil {
+			if len(known) == mostRemembered {
+				clear(known)
+			}
 			known[key] = answer{found, exists}
 		}
 		return found, exists, err

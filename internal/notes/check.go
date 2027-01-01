@@ -26,8 +26,8 @@ type Problem struct {
 // be finished. Only the owner may do it.
 //
 // It checks the database file, then that every revision matches its hash and has its parents, that each note is
-// equal to its latest revision, that the schema is there, that attachments match their hash, and that search, links, tags and the numbers for sync
-// match the notes.
+// equal to its latest revision, that the schema is there, that attachments match their hash, and that search, links, tags, the values of
+// properties and the numbers for sync match the notes.
 //
 // An attachment that a note refers to and that is not stored is no problem: it can still come from another device, and a text can
 // give any hash as an example. WantedFiles lists these.
@@ -105,11 +105,11 @@ func (c checker) note(id string) error {
 	}
 	found, err := c.loadDerived(number)
 	if err != nil {
-		c.report(id, true, "the links, the tags or the search entry cannot be read: %v", err)
+		c.report(id, true, "the links, the tags, the property values or the search entry cannot be read: %v", err)
 		return nil
 	}
 	if !found.equal(c.derive(note, history.aliasesSince)) {
-		c.report(id, true, "the links, the tags or the search entry do not match the note")
+		c.report(id, true, "the links, the tags, the property values or the search entry do not match the note")
 	}
 	var isCurrent bool
 	err = c.queryRow(`SELECT EXISTS (SELECT 1 FROM derived_versions WHERE note = ? AND version = ?)`, number, c.version).Scan(&isCurrent)
@@ -117,7 +117,7 @@ func (c checker) note(id string) error {
 		return err
 	}
 	if !isCurrent {
-		c.report(id, true, "the links, the tags and the search entry are not marked as made by this version of knoten")
+		c.report(id, true, "the links, the tags, the property values and the search entry are not marked as made by this version of knoten")
 	}
 	return c.sync(id, number)
 }
@@ -322,9 +322,9 @@ func (c checker) reportAttachment(contentHash string, damage error) error {
 	return nil
 }
 
-// Repair computes again everything that is derived from the notes: search, links, tags and the lists of attachments. A note
-// without a valid number for sync gets a new one. The list of consulted notes stays: nothing else tells what was in it.
-// It never changes a note, a revision or an attachment. Only the owner may do it.
+// Repair computes again everything that is derived from the notes: search, links, tags, the values of properties and the lists of
+// attachments. A note without a valid number for sync gets a new one. The list of consulted notes stays: nothing else tells what was
+// in it. It never changes a note, a revision or an attachment. Only the owner may do it.
 //
 // It works in steps, so other programs can write meanwhile, but until it returns a search can miss notes. If it is stopped,
 // New does the rest. A note that is too damaged is left as it is, and the error names it.
@@ -335,6 +335,7 @@ func (n *Notebook) Repair(ctx context.Context, viewer Viewer) error {
 			`DELETE FROM note_aliases WHERE note NOT IN (SELECT number FROM notes)`,
 			`DELETE FROM note_links WHERE note NOT IN (SELECT number FROM notes)`,
 			`DELETE FROM note_tags WHERE note NOT IN (SELECT number FROM notes)`,
+			`DELETE FROM note_properties WHERE note NOT IN (SELECT number FROM notes)`,
 			`DELETE FROM revision_attachments WHERE revision NOT IN (SELECT sequence FROM revisions)`,
 			`DELETE FROM consulted_notes WHERE note NOT IN (SELECT number FROM notes)`,
 			`DELETE FROM note_sync WHERE note NOT IN (SELECT number FROM notes) OR change_number NOT IN (SELECT number FROM changes)`,

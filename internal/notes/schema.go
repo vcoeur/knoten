@@ -237,10 +237,17 @@ func similarNames(names []string) func(name string) bool {
 	return func(name string) bool { return count[key(name)] > 1 }
 }
 
+// isSimilar is similarNames for the properties, with those that knoten uses itself, or for the types.
+func (s Schema) isSimilar(entry string) func(name string) bool {
+	if entry == typeEntry {
+		return similarNames(slices.Collect(maps.Keys(s.Types)))
+	}
+	return similarNames(slices.AppendSeq(slices.Collect(maps.Keys(s.Properties)), maps.Keys(fixedProperties)))
+}
+
 // problems returns what is wrong with a schema by itself. The property of each is the entry that has it.
 func (s Schema) problems() (problems []BrokenRule) {
-	isSimilarProperty := similarNames(slices.AppendSeq(slices.Collect(maps.Keys(s.Properties)), maps.Keys(fixedProperties)))
-	isSimilarType := similarNames(slices.Collect(maps.Keys(s.Types)))
+	isSimilarProperty, isSimilarType := s.isSimilar(propertyEntry), s.isSimilar(typeEntry)
 	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
 		add := func(reason, value string) {
 			problems = append(problems, newBrokenRule(propertyEntry+name, reason, value))

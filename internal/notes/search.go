@@ -154,9 +154,12 @@ func (n *Notebook) Search(ctx context.Context, viewer Viewer, query string, filt
 	if viewer.isOwner() {
 		table = ownerSearchTable
 	}
-	filterCondition, filterArguments := filter.condition()
+	filterCondition, filterArguments, err := filter.condition(viewer)
+	if err != nil {
+		return found, err
+	}
 	limit, offset := page.limitAndOffset()
-	err := n.readBriefly(ctx, viewer, func(s *session) error {
+	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		if len(terms) == 0 {
 			return nil
 		}

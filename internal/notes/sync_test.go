@@ -1023,7 +1023,7 @@ func TestDatabasesFromBeforeSync(t *testing.T) {
 		_, err := transaction.ExecContext(t.Context(), removeSchema+`DROP TABLE note_sync; DROP TABLE changes; DROP TABLE waiting_revisions; DROP TABLE sync_state;
 			DROP TABLE sync_wanted; DROP INDEX revisions_conflict; UPDATE revisions SET unsent = 1;
 			DROP TABLE access_devices; DROP TABLE access_pairing_codes; DROP TABLE access_identity;
-			DROP TABLE consulted_notes; DROP INDEX notes_live_created;
+			DROP TABLE consulted_notes; DROP INDEX notes_live_created; DROP TABLE note_properties;
 			PRAGMA user_version=3`)
 		return err
 	})

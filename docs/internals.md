@@ -96,11 +96,24 @@ So changes of different definitions on two devices are merged, and two changes o
 
 **Its first revision is the same in every database, byte for byte.** A migration inserts it, with a fixed id, date and hash. So two databases that changed their schema before their first sync have a common start, which a merge needs. It can never change after a release: a later version changes the schema with a revision, or not at all.
 
-**No list, search, link, count or export shows this note**, and no call can read, change, hide or delete it by its id: `Viewer.sees` leaves it out, for the owner too. Only `Schema`, `CheckSchema` and `SaveSchema` reach it, and what works on whole databases: sync, `Check` and `Repair`. The state of sync does not count it among the notes to send. A conflict note of it is an ordinary note, which the owner sees among the conflicts. A device or a server refuses a revision of this note that is hidden, deleted or of another kind.
+**No list, search, link, count or export shows this note**, and no call can read, change, hide or delete it by its id: `Viewer.sees` leaves it out, for the owner too. Only `Schema`, `CheckSchema`, `SaveSchema`, `RenameType` and `RenameProperty` reach it, and what works on whole databases: sync, `Check` and `Repair`. The state of sync does not count it among the notes to send. A conflict note of it is an ordinary note, which the owner sees among the conflicts. A device or a server refuses a revision of this note that is hidden, deleted or of another kind.
 
 `type`, `source`, `date` and `files` are not in the schema, because knoten uses them itself. `source` leads to a note of the kind `source`, `date` is a date, and `files` holds files.
 
 `SaveSchema` refuses a schema with an unknown form, kind, type or property in it, and one that takes a type away from its kind while a note of this kind has it. It also refuses two types, or two properties, whose names differ only in case, accents or Unicode form, such as `book` and `Book`. Sync can still bring such a pair. What was wrong before stops no other change. It changes no note.
+
+#### A new name for a type or a property
+
+`RenameType` and `RenameProperty` in `rename.go` change the name in the schema and in every note, in one transaction: everything is renamed or nothing. Only the owner can do it.
+
+- **Each note gets a revision**, with the old one as its parent. So the history and the links stay, and sync takes the new name to the other devices as any other change.
+- In the schema, the definition moves with all its fields, also those that this version does not know. The lists `requires` and `suggests`, the `types` of a link and `today` follow.
+- **Hidden notes, notes in the inbox and notes in the trash are renamed too**, or they would come back with a name that nothing knows. A note in the trash keeps the date of its deletion.
+- A new name is refused if another definition has it, or one that differs only in case, accents or Unicode form. `type`, `source`, `date` and `files` keep their names.
+- **A property is not renamed if a note has both names**, because one value would be lost. The error names these notes. In the trash, such a note stays as it is.
+- If a note would go over a limit with the new name, nothing is renamed.
+- If another device makes a note with the old name before it knows of the new one, sync does not change this note. It is then among the notes that do not fit the schema. If two devices give the same thing two different new names, each note becomes a conflict.
+- **Nobody else can save during a rename**, and it takes 1 to 3 ms for each note: 6 to 15 seconds for 5,000 notes. Another program waits 10 seconds for its turn, and then its save fails with an error.
 
 #### The rules for a note
 
@@ -119,6 +132,14 @@ So changes of different definitions on two devices are merged, and two changes o
 **An agent gets the same answer for a link to a hidden note as for one that leads nowhere.** It can delete a source whose literature notes are all hidden: a refusal would tell that they exist.
 
 All checks of one save have 5 seconds together, because they hold the lock for writing. Then the save is given up with `ErrTooSlow`.
+
+#### Notes that do not fit
+
+`Misfits` in `misfits.go` lists the notes that break a rule, page by page, the last created first. Sync, an import and a change of the schema can leave such notes, and so can a change of another note: a literature note is in the list as soon as its source is gone, also if only an alias was removed. Nothing is stored about it: each call judges all notes again. A page has at most 20 problems of each note, and the number of the others. Notes in the inbox and in the trash are not in it.
+
+`NewMisfits` does the same for a schema that is not saved yet, and lists only what the change would make wrong.
+
+An agent sees only the notes that it can read, and a link to a hidden note counts as one that leads nowhere.
 
 ### Links and tags
 
@@ -227,6 +248,17 @@ The part of a text that a result shows is its start if looking for the words in 
 
 Words are separated by spaces and punctuation, so in Chinese, Japanese or Thai only the start of a run of characters is found.
 
+### Filters by properties
+
+A list and a search can keep the notes of a type, and those with certain properties, up to 20 together. All must match. The table `note_properties` has one row for each value, so a filter looks up an index.
+
+- A value is a text, a number or `true` and `false`, alone or directly in a list. Objects and lists in lists are not found. A number is compared as it is written: `4.5` does not find `4.50`.
+- **Case and accents do not count in a value**, but they do in the name of the property.
+- **A link is found by the title and by every alias of the note that it leads to**, or by what is written in it if it leads nowhere. Accents count there, as in every title. Only a value that is one link and nothing else is a link here.
+- **A year or a month also finds the dates in it**: `2023` finds `2023-05-14`.
+- The first 5,000 values of a note are recorded, `type` first and then in the order of the sorted names. A name or a value of more than 1,000 bytes is left out. No note is refused because of this.
+- A link to a hidden note is for an agent the same as one that leads nowhere, so it finds such a link only by what is written in it.
+
 ### Attachments
 
 A note refers to an attachment by writing `attachment:<hash>` anywhere in its body or properties, usually as `![A map](attachment:<hash>)`. The hash is the SHA-256 of the content. This was preferred to `![[file name]]` because it is standard Markdown, two files can have the same name, and a hash still means the same file on another device.
@@ -262,10 +294,10 @@ The web pages tell the server which notes you open. The table `consulted_notes` 
 
 ### Checking and repairing
 
-`Check` tests the database file, then compares every note with its latest revision, every revision and attachment with its hash, and search, links, tags and the numbers for sync with the notes. It names the note that each problem belongs to. `Repair` rebuilds search, links and tags in short steps, so other programs can work, but a search can miss notes until it is done. It never changes a note, a revision or an attachment, so it cannot bring back damaged content: that needs a backup. An attachment that a note mentions and that is not there is no problem for either: it can still come from another device, and a text can give any hash as an example.
+`Check` tests the database file, then compares every note with its latest revision, every revision and attachment with its hash, and search, links, tags, the values of properties and the numbers for sync with the notes. It names the note that each problem belongs to. `Repair` rebuilds search, links, tags and the values of properties in short steps, so other programs can work, but a search can miss notes until it is done. It never changes a note, a revision or an attachment, so it cannot bring back damaged content: that needs a backup. An attachment that a note mentions and that is not there is no problem for either: it can still come from another device, and a text can give any hash as an example.
 
 - If `Check` reports damage in `search_owner` or `search_agents`, run `Repair` and then `Check` again.
-- Search, links and tags are marked with the version of the rules that made them. When a new version of knoten has other rules, it rebuilds them as it opens the database.
+- Search, links, tags and the values of properties are marked with the version of the rules that made them. When a new version of knoten has other rules, it rebuilds them as it opens the database.
 - If a program saves a note before its turn in a rebuild, the rebuild still does that note.
 - If the whole file is replaced by an older copy, `Check` finds nothing wrong.
 
@@ -372,7 +404,7 @@ Run the full gate after any change to `internal/store/`, to how `internal/notes/
 
 ### Changing the rules for search, links and tags
 
-When a change makes knoten find other links, tags or words in the same text, or compare titles differently, two versions must be raised together:
+When a change makes knoten find other links, tags, words or values of properties in the same text, or compare titles differently, two versions must be raised together:
 
 1. `derivedRules` in `internal/notes/index.go`, so that existing databases are updated when they are opened.
 2. The schema version, by adding a migration in `internal/store/migrate.go`. If the tables do not change, the migration can be `SELECT 1`.

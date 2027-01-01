@@ -261,7 +261,11 @@ func TestSearch(t *testing.T) {
 			t.Errorf("%q: got %q, want %q", query, got, want)
 		}
 	}
-	for filter, want := range map[Filter]int{{Kind: KindEntity}: 1, {Tag: "#ART"}: 2, {Tag: "art", Kind: KindInbox}: 2, {Tag: "ar"}: 0} {
+	for _, test := range []struct {
+		filter Filter
+		want   int
+	}{{Filter{Kind: KindEntity}, 1}, {Filter{Tag: "#ART"}, 2}, {Filter{Tag: "art", Kind: KindInbox}, 2}, {Filter{Tag: "ar"}, 0}} {
+		filter, want := test.filter, test.want
 		found, err := notebook.Search(t.Context(), Owner(), "coeur", filter, Page{})
 		listed, listErr := notebook.List(t.Context(), Owner(), filter, Page{})
 		if must(t, found, errors.Join(err, listErr)).Total != want || listed.Total != want {

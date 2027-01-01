@@ -54,6 +54,8 @@ const (
 	MaxEntries = 20_000
 	// MaxPropertyLinks is how many links of the properties are recorded. Further ones are left out, and no note is refused for them.
 	MaxPropertyLinks = 5000
+	// MaxPropertyValues is how many values of the properties can be searched for. Further ones are left out, and no note is refused for them.
+	MaxPropertyValues = 5000
 	// MaxWords is the most different words that the body can have. SQLite holds them in memory while it adds them to search.
 	MaxWords = 100_000
 	// MaxTotalWords is the most words that the body can have, repeated ones included. The time to save a note follows it.
