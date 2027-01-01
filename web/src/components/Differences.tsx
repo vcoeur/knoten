@@ -59,7 +59,7 @@ function Row({ row, texts }: { row: DifferenceRow; texts: Texts }) {
 }
 
 /** Writes line breaks, control and direction signs visibly. Otherwise the name of a property could show a line that is not true. */
-const inOneLine = (text: string) =>
+export const inOneLine = (text: string) =>
   text.replace(
     /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu,
     (sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, "0")}`,
@@ -103,11 +103,12 @@ export function NoteDifferences({
 const pauseInTyping = 600;
 
 /** Follows a value that changes with each key, but only once the user pauses. */
-export function useSettled<Value>(value: Value): Value {
+export function useSettled<Value>(value: Value, pause = pauseInTyping): Value {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), pauseInTyping);
+    const timer = setTimeout(() => setSettled(value), pause);
     return () => clearTimeout(timer);
-  }, [value]);
+  }, [value, pause]);
+
   return settled;
 }

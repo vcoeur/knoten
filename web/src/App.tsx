@@ -12,6 +12,9 @@ import { HistoryPage } from "./pages/HistoryPage";
 import { InboxPage } from "./pages/InboxPage";
 import { ListPage } from "./pages/ListPage";
 import { NotePage } from "./pages/NotePage";
+import { ProblemsPage } from "./pages/ProblemsPage";
+import { SchemaHistoryPage } from "./pages/SchemaHistoryPage";
+import { SchemaPage } from "./pages/SchemaPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { HomePage } from "./pages/StartPage";
 import { TrashPage } from "./pages/TrashPage";
@@ -31,7 +34,11 @@ const router = createBrowserRouter([
       { path: "/trash", element: <TrashPage /> },
       { path: "/conflicts", element: <ConflictsPage /> },
       { path: "/conflicts/:id", element: <ConflictPage /> },
+      { path: "/problems", element: <ProblemsPage /> },
+      { path: "/schema", element: <SchemaPage /> },
+      { path: "/schema/history", element: <SchemaHistoryPage /> },
       { path: "/settings", element: <SettingsPage /> },
+
       { path: "*", element: <Unknown /> },
     ],
   },

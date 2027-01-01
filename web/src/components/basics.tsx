@@ -8,9 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { describeFailure } from "../failures";
+import { describeFailure, problemsIn } from "../failures";
 import { withoutDirectionSigns } from "../names";
 import { useTexts } from "../preferences";
+import { ProblemList } from "./Problems";
 
 /** Shows `code` between backquotes as such. Only for the texts of the pages, never for those of notes. */
 export function Rich({ text }: { text: string }) {
@@ -27,11 +28,13 @@ export function Rich({ text }: { text: string }) {
   );
 }
 
-export function Failure({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+export function Failure({ error, onRetry }: { error: unknown; onRetry?: (() => void) | undefined }) {
   const texts = useTexts();
+  const problems = problemsIn(error);
   return (
     <div role="alert" className="notice-bad">
       <Rich text={describeFailure(texts, error)} />
+      {problems.length > 0 && <ProblemList problems={problems} />}
       {onRetry && (
         <button type="button" onClick={onRetry} className="button button-plain ml-2">
           {texts.common.tryAgain}

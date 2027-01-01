@@ -7,10 +7,6 @@ const english = {
   noAnswer: "The server does not answer. Try again.",
   missingFile: "This file is not here",
   foreignImage: "This image is on another site and is not loaded",
-  kind: { note: "note", source: "source", person: "person", topic: "topic", journal: "journal" } as Record<
-    string,
-    string
-  >,
   task: "Done",
   diagram: "Diagram",
   pictureTooSlow: (seconds: number) => `Drawing this took longer than ${seconds} seconds, so it was stopped.`,
@@ -65,7 +61,6 @@ const french: EditorTexts = {
   noAnswer: "Le serveur ne répond pas. Réessayez.",
   missingFile: "Ce fichier est absent",
   foreignImage: "Cette image est sur un autre site et n’est pas chargée",
-  kind: { note: "note", source: "source", person: "personne", topic: "sujet", journal: "journal" },
   task: "Fait",
   diagram: "Diagramme",
   pictureTooSlow: (seconds) => `Le tracé prenait plus de ${seconds} secondes et a été arrêté.`,

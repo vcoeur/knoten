@@ -104,7 +104,7 @@ describe("an error of the server", () => {
       expect(say(fr, kind, message)).toBe(french);
     }
     expect(say(en, "invalid", 'not a valid kind: use lowercase letters, digits and hyphens: "A b"')).toContain(
-      "my-recipe",
+      "literature",
     );
   });
 });

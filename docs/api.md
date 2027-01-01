@@ -95,6 +95,9 @@ These addresses are for browsers. A page holds no notes: its script asks for the
 | `GET /conflicts` | The conflicts of sync that are not settled |
 | `GET /conflicts/{id}` | The two versions of a conflict, by the id of its conflict note |
 | `GET /settings` | The settings |
+| `GET /schema` | The types and properties of notes |
+| `GET /schema/history` | The versions of the schema |
+| `GET /problems` | The notes that do not fit the schema |
 | `GET /assets/{name}` | A file of the pages with a hash in its name. Browsers keep it for good |
 | `GET /static/{name}` | Another file of the pages |
 

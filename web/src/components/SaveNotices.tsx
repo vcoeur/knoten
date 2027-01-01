@@ -2,14 +2,16 @@ import { type ReactNode, type RefObject, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ApiError, api } from "../api/client";
 import type { NoteEditorHandle } from "../editor/NoteEditor";
-import { describeFailure } from "../failures";
+import { describeFailure, problemsIn } from "../failures";
 import type { NoteContent } from "../notes/content";
 import { createWithContent } from "../notes/create";
 import type { EditingView, NoteEditing } from "../notes/editing";
 import { useTexts } from "../preferences";
+import { useKnownSchema } from "../schema/useSchema";
 import { ConfirmButton, Failure, Rich, useFocusBack } from "./basics";
 import { NoteDifferences, useSettled } from "./Differences";
 import { Sentence } from "./Name";
+import { ProblemList } from "./Problems";
 import { Choices, useWaiting } from "./Waiting";
 
 /** Says what keeps a note from being saved, and what the user can do. */
@@ -40,7 +42,18 @@ export function SaveNotices({
     />
   );
   const retry = decision ? undefined : () => editing.save();
-  const failure = activity.step === "failed" && <FailedSave error={activity.error} kept={kept} onRetry={retry} />;
+  const putInInbox = async () => {
+    editing.edit({ kind: "inbox" });
+    await editing.save();
+  };
+  const failure = activity.step === "failed" && (
+    <FailedSave
+      error={activity.error}
+      kept={kept}
+      onRetry={retry}
+      onInbox={decision || draft.kind === "inbox" ? undefined : putInInbox}
+    />
+  );
   switch (decision?.kind) {
     case "conflict":
       return (
@@ -157,14 +170,33 @@ function LiveDifferences({ before, draft }: { before: NoteContent; draft: NoteCo
   return <NoteDifferences before={before} after={useSettled(draft)} longest={longestWhileTyping} />;
 }
 
-function FailedSave({ error, kept, onRetry }: { error: unknown; kept: string; onRetry: (() => void) | undefined }) {
+function FailedSave({
+  error,
+  kept,
+  onRetry,
+  onInbox,
+}: {
+  error: unknown;
+  kept: string;
+  onRetry: (() => void) | undefined;
+  /** For a note that the schema does not allow: no rule holds in the inbox. */
+  onInbox: (() => void) | undefined;
+}) {
   const texts = useTexts();
+  const schema = useKnownSchema();
+  const problems = problemsIn(error);
   const holder = error instanceof ApiError ? error.document.taken_by : undefined;
   return (
     <div role="alert" className="notice-bad flex flex-wrap items-center gap-2">
       <span className="min-w-0 break-words">
-        {texts.saving.failed} <Rich text={describeFailure(texts, error)} /> {kept}
+        {texts.saving.failed} <Rich text={describeFailure(texts, error)} /> {problems.length === 0 && kept}
       </span>
+      {problems.length > 0 && (
+        <div className="basis-full space-y-1">
+          <ProblemList problems={problems} schema={schema} />
+          <p>{kept}</p>
+        </div>
+      )}
       {onRetry && (
         <button type="button" onClick={onRetry} className="button button-plain">
           {texts.common.tryAgain}
@@ -174,6 +206,14 @@ function FailedSave({ error, kept, onRetry }: { error: unknown; kept: string; on
         <Link to={`/notes/${holder}`} className="link">
           {texts.saving.holder}
         </Link>
+      )}
+      {problems.length > 0 && onInbox && (
+        <>
+          <button type="button" onClick={onInbox} className="button button-plain">
+            {texts.note.toInbox}
+          </button>
+          <span className="text-sm">{texts.note.toInboxHelp}</span>
+        </>
       )}
     </div>
   );
@@ -206,6 +246,11 @@ function SaveAsNew({ editing }: { editing: NoteEditing }) {
         {texts.saving.saveAsNew}
       </button>
       {error !== null && <Failure error={error} />}
+      {problemsIn(error).length > 0 && (
+        <button type="button" className="button button-plain" onClick={() => editing.edit({ kind: "inbox" })}>
+          {texts.note.toInbox}
+        </button>
+      )}
     </>
   );
 }

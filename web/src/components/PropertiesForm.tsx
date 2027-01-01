@@ -1,6 +1,7 @@
-import { ExternalLink, Pencil, X } from "lucide-react";
-import { type FormEvent, useId, useMemo, useRef, useState } from "react";
+import { Pencil, X } from "lucide-react";
+import { type FormEvent, useId, useMemo, useState } from "react";
 import { api } from "../api/client";
+import type { Problem, Schema, SchemaProperty } from "../api/documents";
 import { named } from "../names";
 import { fileInfo } from "../noteFiles";
 import type { NoteLinks } from "../noteLinks";
@@ -8,44 +9,80 @@ import { isJson, type Property } from "../notes/content";
 import { converted, jsonFor, type PropertyType, propertyTypes, textFor, typeOf } from "../notes/propertyTypes";
 import { useTexts } from "../preferences";
 import { readTextPieces } from "../propertyLinks";
+import { jsonOf, textsIn } from "../schema/fit";
+import { propertiesIn, propertyNamed, rulesFor, typeProperty } from "../schema/rules";
 import { Failure, useIsShown } from "./basics";
+import { ProblemText } from "./Problems";
 import { PropertyLinks, type Targets } from "./PropertyLinks";
+import { Mistake, TextsField } from "./TextsField";
 import { sparingly, useLookup } from "./useLookup";
+import { type AttachFile, OpenAddress, ValueField } from "./ValueField";
 
 const rowsAtOnce = 100;
+const problemsAtOnce = 10;
+const noRules = { requires: [] as string[], suggests: [] as string[] };
 const webAddress = /^https?:\/\/\S+$/i;
 
 export type OpenLink = (target: { id: string } | { missingTitle: string }, newTab: boolean) => void;
 
 /**
- * The properties of a note, each with a field for its type. Those with links show them first. With `isReadOnly`, all of them can still be
- * read, so this must not be in a disabled fieldset, which would stop "Show more" too.
+ * The properties of a note: first those that its type requires and suggests, also without a value, then the others. Those with links show
+ * them first. With `isReadOnly`, all of them can still be read, so this must not be in a disabled fieldset, which would stop "Show more"
+ * too.
  */
 export function PropertiesForm({
   properties,
+  schema,
+  kind,
+  type,
+  problems,
   isReadOnly,
   onChange,
   links,
   openLink,
+  attachFile,
 }: {
   properties: Property[];
+  /** Null if it could not be read. Each property then has the field for any value. */
+  schema: Schema | null;
+  kind: string;
+  /** The type, for which the page has a field elsewhere, or null if the value is no type. */
+  type: string | null;
+  problems: Problem[];
   isReadOnly: boolean;
   onChange: (properties: Property[]) => void;
   links: NoteLinks;
   openLink: OpenLink;
+  attachFile: AttachFile;
 }) {
   const texts = useTexts();
+  const id = useId();
   const { targets, error } = useTargets(links, openLink);
   const [name, setName] = useState("");
   const [shown, setShown] = useState(rowsAtOnce);
+  const values = new Map(properties);
+  const { requires, suggests } = schema ? rulesFor(schema, kind, type ?? "") : noRules;
+  const isForField = (name: string) => name !== typeProperty || type === null;
+  const ofType = [...requires, ...suggests].filter((name) => isForField(name) && (!isReadOnly || values.has(name)));
+  const others = properties.map(([name]) => name).filter((name) => isForField(name) && !ofType.includes(name));
+  const rows = [...ofType, ...others];
   const newName = name.trim();
-  const isTaken = properties.some(([other]) => other === newName);
+  const isTaken = rows.includes(newName) || values.has(newName);
+  const known = schema ? propertiesIn(schema).flatMap(([name]) => (rows.includes(name) ? [] : [name])) : [];
+
+  const set = (name: string, json: string) =>
+    onChange(
+      values.has(name)
+        ? properties.map((one) => (one[0] === name ? [name, json] : one))
+        : [...properties, [name, json]],
+    );
+  const remove = (name: string) => onChange(properties.filter(([other]) => other !== name));
 
   const add = (event: FormEvent) => {
     event.preventDefault();
     if (newName === "" || isTaken) return;
     onChange([...properties, [newName, '""']]);
-    setShown(Math.max(shown, properties.length + 1));
+    setShown(Math.max(shown, rows.length + 1));
     setName("");
   };
 
@@ -53,21 +90,53 @@ export function PropertiesForm({
     <section>
       <h2 className="heading-small">{texts.properties.title}</h2>
       {error !== null && <Failure error={error} />}
-      {properties.length === 0 && <p className="text-sm text-muted-foreground">{texts.properties.none}</p>}
+      {rows.length === 0 && <p className="text-sm text-muted-foreground">{texts.properties.none}</p>}
       <div className="space-y-2">
-        {properties.slice(0, shown).map(([name, json]) => (
-          <PropertyRow
-            key={name}
-            name={name}
-            json={json}
-            isReadOnly={isReadOnly}
-            targets={targets}
-            onChange={(json) => onChange(properties.map((other) => (other[0] === name ? [name, json] : other)))}
-            onRemove={() => onChange(properties.filter(([other]) => other !== name))}
-          />
-        ))}
+        {rows.slice(0, shown).map((name) => {
+          const json = values.get(name) ?? null;
+          const rule = schema ? propertyNamed(schema, name) : undefined;
+          const shownValues = rule ? textsIn(rule, json) : null;
+          const isOfType = ofType.includes(name);
+          const common = {
+            name,
+            isReadOnly,
+            targets,
+            problems: problems.filter(({ property }) => property === name),
+          };
+          if (schema && rule && shownValues) {
+            const change = (values: string[]) => {
+              const next = jsonOf(rule, values);
+              // An empty field of the type stays by itself. Another property would take its row with it.
+              if (next === null && isOfType) remove(name);
+              else set(name, next ?? '""');
+            };
+            return (
+              <RuledRow
+                key={name}
+                {...common}
+                rule={rule}
+                schema={schema}
+                values={shownValues}
+                isRequired={requires.includes(name)}
+                attachFile={attachFile}
+                onChange={change}
+                onRemove={isOfType ? null : () => remove(name)}
+              />
+            );
+          }
+          return (
+            <PropertyRow
+              key={name}
+              {...common}
+              json={json ?? '""'}
+              schema={schema}
+              onChange={(json) => set(name, json)}
+              onRemove={() => remove(name)}
+            />
+          );
+        })}
       </div>
-      {properties.length > shown && (
+      {rows.length > shown && (
         <button type="button" className="button button-plain mt-2" onClick={() => setShown(shown + rowsAtOnce)}>
           {texts.common.more}
         </button>
@@ -80,8 +149,15 @@ export function PropertiesForm({
           onChange={(event) => setName(event.target.value)}
           placeholder={texts.properties.name}
           aria-label={texts.properties.name}
+          list={`${id}-known`}
+          autoComplete="off"
           className="field flex-1"
         />
+        <datalist id={`${id}-known`}>
+          {known.map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
         <button type="submit" className="button button-plain" disabled={isReadOnly || newName === "" || isTaken}>
           {texts.common.add}
         </button>
@@ -115,12 +191,6 @@ function useTargets(links: NoteLinks, openLink: OpenLink): { targets: Targets; e
   return { targets, error };
 }
 
-const Mistake = ({ text }: { text: string }) => (
-  <p role="alert" className="mt-1 text-xs text-destructive">
-    {text}
-  </p>
-);
-
 /** The texts in which links are looked for. A web address has a button of its own. */
 function textsWithLinks(type: PropertyType, json: string): string[] {
   if (type !== "text" && type !== "list") return [];
@@ -128,18 +198,155 @@ function textsWithLinks(type: PropertyType, json: string): string[] {
   return Array.isArray(value) ? value : typeof value === "string" && !webAddress.test(value) ? [value] : [];
 }
 
+/** What is wrong with a property, beside its field. */
+export function RowProblems({ id, problems, schema }: { id?: string; problems: Problem[]; schema: Schema | null }) {
+  if (problems.length === 0) return null;
+  return (
+    <ul id={id} className="mt-1 space-y-0.5 text-xs text-destructive">
+      {problems.slice(0, problemsAtOnce).map((problem, position) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: two problems can be equal, and they hold no state
+        <li key={position} className="break-words">
+          <ProblemText problem={problem} schema={schema} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Shows texts with their links until the user wants to change them. */
+function useLinkLines(withLinks: string[], isReadOnly: boolean) {
+  const lines = useMemo(() => withLinks.filter((text) => text.trim() !== "").map(readTextPieces), [withLinks]);
+  const hasLinks = lines.some((line) => line.some((piece) => piece.kind !== "text"));
+  // Only the pencil goes back to the links, so nothing changes under the cursor when a link is typed or comes from elsewhere.
+  const [isOpen, setIsOpen] = useState(false);
+  return { lines, hasLinks, showsLinks: hasLinks && (!isOpen || isReadOnly), isOpen, setIsOpen };
+}
+
+function EditButton({
+  name,
+  isOpen,
+  isReadOnly,
+  onClick,
+}: {
+  name: string;
+  isOpen: boolean;
+  isReadOnly: boolean;
+  onClick: () => void;
+}) {
+  const texts = useTexts();
+  return (
+    <button
+      type="button"
+      className="button-icon"
+      title={texts.properties.edit}
+      aria-label={`${texts.properties.edit}: ${named(name)}`}
+      aria-pressed={isOpen}
+      disabled={isReadOnly}
+      onClick={onClick}
+    >
+      <Pencil size={14} />
+    </button>
+  );
+}
+
+const noTexts: string[] = [];
+
+/** A property that the schema knows, with the fields of its form. */
+function RuledRow({
+  name,
+  rule,
+  schema,
+  values,
+  isRequired,
+  isReadOnly,
+  targets,
+  problems,
+  attachFile,
+  onChange,
+  onRemove,
+}: {
+  name: string;
+  rule: SchemaProperty;
+  schema: Schema;
+  values: string[];
+  isRequired: boolean;
+  isReadOnly: boolean;
+  targets: Targets;
+  problems: Problem[];
+  attachFile: AttachFile;
+  onChange: (values: string[]) => void;
+  /** Null for a row that stays when the property is gone. */
+  onRemove: (() => void) | null;
+}) {
+  const texts = useTexts();
+  const id = useId();
+  const canHaveLinks = rule.form === "text" || rule.form === "link";
+  const { lines, hasLinks, showsLinks, isOpen, setIsOpen } = useLinkLines(canHaveLinks ? values : noTexts, isReadOnly);
+  const isOneField = !rule.several && rule.form !== "file" && !showsLinks;
+  return (
+    <div>
+      <div className="flex min-h-6 items-center gap-1">
+        <label htmlFor={isOneField ? id : undefined} className="min-w-0 flex-1 truncate font-mono text-xs" title={name}>
+          <bdi>{name}</bdi>
+          {isRequired && <span className="ml-2 font-sans text-muted-foreground">{texts.properties.required}</span>}
+        </label>
+        {hasLinks && (
+          <EditButton name={name} isOpen={!showsLinks} isReadOnly={isReadOnly} onClick={() => setIsOpen(!isOpen)} />
+        )}
+        {onRemove && (
+          <button
+            type="button"
+            className="button-icon"
+            aria-label={texts.common.remove(name)}
+            disabled={isReadOnly}
+            onClick={onRemove}
+          >
+            <X size={14} />
+          </button>
+        )}
+      </div>
+      {showsLinks ? (
+        <PropertyLinks name={name} lines={lines} targets={targets} />
+      ) : (
+        // biome-ignore lint/a11y/noStaticElementInteractions: it only notes that one of the fields in it is in use
+        <div onFocus={() => setIsOpen(true)}>
+          <ValueField
+            id={id}
+            name={name}
+            rule={rule}
+            schema={schema}
+            values={values}
+            isReadOnly={isReadOnly}
+            isInvalid={problems.length > 0}
+            describedBy={problems.length > 0 ? `${id}-problems` : undefined}
+            onChange={onChange}
+            onFound={(title) => void targets.notes.lookup.refresh(title).catch(() => {})}
+            attachFile={attachFile}
+          />
+        </div>
+      )}
+      <RowProblems id={`${id}-problems`} problems={problems} schema={schema} />
+    </div>
+  );
+}
+
+/** A property that the schema does not know, or with a value that the fields of its form would change. */
 function PropertyRow({
   name,
   json,
+  schema,
   isReadOnly,
   targets,
+  problems,
   onChange,
   onRemove,
 }: {
   name: string;
   json: string;
+  schema: Schema | null;
   isReadOnly: boolean;
   targets: Targets;
+  problems: Problem[];
   onChange: (json: string) => void;
   onRemove: () => void;
 }) {
@@ -170,17 +377,8 @@ function PropertyRow({
   };
   const isWrong = type !== "list" && jsonFor(type, text) === null;
   const isAddress = type === "text" && webAddress.test(text);
-  const lines = useMemo(
-    () =>
-      textsWithLinks(type, field.json)
-        .filter((text) => text.trim() !== "")
-        .map(readTextPieces),
-    [type, field.json],
-  );
-  const hasLinks = lines.some((line) => line.some((piece) => piece.kind !== "text"));
-  // Only the pencil goes back to the links, so nothing changes under the cursor when a link is typed or comes from elsewhere.
-  const [isOpen, setIsOpen] = useState(false);
-  const showsLinks = hasLinks && (!isOpen || isReadOnly);
+  const withLinks = useMemo(() => textsWithLinks(type, field.json), [type, field.json]);
+  const { lines, hasLinks, showsLinks, isOpen, setIsOpen } = useLinkLines(withLinks, isReadOnly);
 
   return (
     <div>
@@ -192,30 +390,9 @@ function PropertyRow({
         >
           <bdi>{name}</bdi>
         </label>
-        {isAddress && (
-          <a
-            href={text}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={texts.properties.openAddress}
-            aria-label={`${texts.properties.openAddress}: ${named(name)}`}
-            className="button-icon"
-          >
-            <ExternalLink size={14} />
-          </a>
-        )}
+        {isAddress && <OpenAddress name={name} address={text} />}
         {hasLinks && (
-          <button
-            type="button"
-            className="button-icon"
-            title={texts.properties.edit}
-            aria-label={`${texts.properties.edit}: ${named(name)}`}
-            aria-pressed={!showsLinks}
-            disabled={isReadOnly}
-            onClick={() => setIsOpen(!isOpen)}
-          >
-            <Pencil size={14} />
-          </button>
+          <EditButton name={name} isOpen={!showsLinks} isReadOnly={isReadOnly} onClick={() => setIsOpen(!isOpen)} />
         )}
         <select
           value={type}
@@ -286,6 +463,7 @@ function PropertyRow({
         </div>
       )}
       {isWrong && <Mistake text={isJson(json) ? texts.properties.doesNotFit : texts.properties.unfinished} />}
+      <RowProblems problems={problems} schema={schema} />
     </div>
   );
 }
@@ -313,76 +491,5 @@ function ListField({
       label={(position) => texts.properties.item(name, position)}
       newLabel={texts.properties.newItem}
     />
-  );
-}
-
-/** Several short texts, and an empty field after them that becomes one more as soon as something is typed there. */
-export function TextsField({
-  texts: items,
-  isReadOnly,
-  onChange,
-  label,
-  newLabel,
-}: {
-  texts: string[];
-  isReadOnly: boolean;
-  onChange: (texts: string[]) => void;
-  label: (position: number) => string;
-  newLabel: string;
-}) {
-  const texts = useTexts();
-  const [shown, setShown] = useState(rowsAtOnce);
-  const areAllShown = items.length <= shown;
-  const edited = useRef(-1);
-
-  const edit = (position: number, text: string) => {
-    edited.current = position;
-    setShown(Math.max(shown, position + 1));
-    onChange(position < items.length ? items.with(position, text) : [...items, text]);
-  };
-  // An entry that the user has emptied is gone. One that was empty before stays.
-  const leave = (position: number) => {
-    if (edited.current === position && items[position]?.trim() === "") onChange(items.toSpliced(position, 1));
-    edited.current = -1;
-  };
-
-  return (
-    <div className="space-y-1">
-      {[...items.slice(0, shown), ...(areAllShown ? [""] : [])].map((item, position) => {
-        const isNew = position === items.length;
-        const name = isNew ? newLabel : label(position + 1);
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: two entries can be equal, and the fields hold no state
-          <div key={position} className="flex gap-1">
-            <input
-              type="text"
-              value={item}
-              disabled={isReadOnly}
-              onChange={(event) => edit(position, event.target.value)}
-              onBlur={() => leave(position)}
-              placeholder={isNew ? newLabel : undefined}
-              aria-label={name}
-              className="field flex-1"
-            />
-            {!isNew && (
-              <button
-                type="button"
-                className="button-icon"
-                aria-label={texts.common.remove(name)}
-                disabled={isReadOnly}
-                onClick={() => onChange(items.toSpliced(position, 1))}
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
-        );
-      })}
-      {!areAllShown && (
-        <button type="button" className="button button-plain" onClick={() => setShown(shown + rowsAtOnce)}>
-          {texts.common.more}
-        </button>
-      )}
-    </div>
   );
 }

@@ -15,18 +15,6 @@ const colours = {
     border: "border-blue-200 dark:border-blue-400/20",
     fill: "fill-blue-600",
   },
-  indigo: {
-    background: "bg-indigo-50 dark:bg-indigo-400/5",
-    text: "text-indigo-700 dark:text-indigo-300",
-    border: "border-indigo-200 dark:border-indigo-400/20",
-    fill: "fill-indigo-600",
-  },
-  violet: {
-    background: "bg-violet-50 dark:bg-violet-400/5",
-    text: "text-violet-700 dark:text-violet-300",
-    border: "border-violet-200 dark:border-violet-400/20",
-    fill: "fill-violet-600",
-  },
   slate: {
     background: "bg-slate-100 dark:bg-slate-400/5",
     text: "text-slate-600 dark:text-slate-400",
@@ -45,12 +33,6 @@ const colours = {
     border: "border-amber-200 dark:border-amber-400/20",
     fill: "fill-amber-700",
   },
-  orange: {
-    background: "bg-orange-50 dark:bg-orange-400/5",
-    text: "text-orange-700 dark:text-orange-300",
-    border: "border-orange-200 dark:border-orange-400/20",
-    fill: "fill-orange-700",
-  },
   fuchsia: {
     background: "bg-fuchsia-50 dark:bg-fuchsia-400/5",
     text: "text-fuchsia-700 dark:text-fuchsia-300",
@@ -66,18 +48,15 @@ const colours = {
 } satisfies Record<string, Colours>;
 
 const coloursOfKinds = new Map<string, Colours>([
-  ["note", colours.emerald],
   ["source", colours.amber],
-  ["person", colours.blue],
-  ["topic", colours.violet],
-  ["journal", colours.fuchsia],
-  ["fleeting", colours.slate],
-  ["organization", colours.indigo],
-  ["literature", colours.orange],
+  ["literature", colours.fuchsia],
+  ["note", colours.emerald],
+  ["entity", colours.blue],
+  ["inbox", colours.slate],
 ]);
 
-/** The kinds that knoten knows. A note can have any other word too. */
-export const usualKinds = ["note", "source", "person", "topic", "journal"];
+/** All kinds of version 2. A note that sync has brought can have another one, which is then a problem to repair. */
+export const allKinds = ["source", "literature", "note", "entity", "inbox"];
 
 export const coloursOf = (kind: string): Colours => coloursOfKinds.get(kind) ?? colours.gray;
 

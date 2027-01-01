@@ -27,7 +27,7 @@ describe("[[", () => {
       await vi.waitFor(() => expect(currentCompletions(editor.view.state)).toHaveLength(1), 5_000);
       await editor.settle(150); // CodeMirror ignores a choice made right after the list appears.
       expect(suggest.suggestTitles).toHaveBeenLastCalledWith("Ét");
-      expect(currentCompletions(editor.view.state)[0]).toMatchObject({ label: "Été [1]", detail: "sujet" });
+      expect(currentCompletions(editor.view.state)[0]).toMatchObject({ label: "Été [1]", detail: "topic" });
       act(() => void acceptCompletion(editor.view));
       expect(editor.text).toBe("a [[Été [1]]]\r\n");
       expect(editor.view.state.selection.main.head).toBe(13);

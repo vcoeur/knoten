@@ -1,16 +1,25 @@
 import { useDeferredValue, useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router";
-import { api, attachmentAddress } from "../api/client";
-import type { Attachment, NoteSummary, Page } from "../api/documents";
+import { api } from "../api/client";
+import type { NoteSummary, Page, Problem, Schema } from "../api/documents";
 import { fullDate } from "../dates";
-import { fileInfo, filesIn, showSize } from "../noteFiles";
+import { problemsIn } from "../failures";
+import { filesIn } from "../noteFiles";
 import type { NoteLinks } from "../noteLinks";
 import type { NoteContent } from "../notes/content";
 import type { EditingView, NoteEditing } from "../notes/editing";
 import { usePreferences, useTexts } from "../preferences";
+import { problemsOf } from "../schema/fit";
+import { typeProperty } from "../schema/rules";
+import { useSchema } from "../schema/useSchema";
 import { Failure, Loading } from "./basics";
-import { coloursOf, KindBadge, usualKinds } from "./kinds";
-import { type OpenLink, PropertiesForm, TextsField } from "./PropertiesForm";
+import { FileLine } from "./FileLine";
+import { EditTypes, KindSelect, TypeSelect, typeForKind, typeIn, withTypeName } from "./KindAndType";
+import { allKinds, coloursOf, KindBadge } from "./kinds";
+import { type OpenLink, PropertiesForm, RowProblems } from "./PropertiesForm";
+import { TextsField } from "./TextsField";
+import { useRenewal } from "./useAnswer";
+import type { AttachFile } from "./ValueField";
 
 /** Everything about a note beside its title and its text. */
 export function NoteDetails({
@@ -19,21 +28,53 @@ export function NoteDetails({
   isReadOnly,
   links,
   openLink,
+  attachFile,
 }: {
   editing: NoteEditing;
   view: EditingView;
   isReadOnly: boolean;
   links: NoteLinks;
   openLink: OpenLink;
+  attachFile: AttachFile;
 }) {
   const texts = useTexts();
   const { language } = usePreferences();
   const { draft, base, activity, decision } = view;
   /** During a question, saving can leave the note as it is. */
   const canSaveAgain = !isReadOnly && activity.step !== "saving" && (!decision || decision.kind === "unfinished");
+  const refused = useRefused(view);
+  const found = useSchema(String(refused.count)); // What was refused can be a rule that this page does not know yet.
+  useRenewal(found, null);
+  const { schema } = found;
+  const problems = schema && !isReadOnly ? problemsWith(problemsOf(schema, draft), refused.problems) : [];
+  const type = typeIn(draft.properties);
+  const hasTypeField = type !== null && (draft.kind !== "inbox" || type === "");
   return (
     <aside aria-label={texts.note.details} className="space-y-5">
-      <KindField kind={draft.kind} isReadOnly={isReadOnly} onChange={(kind) => editing.edit({ kind })} />
+      <section className="space-y-3">
+        <KindField
+          kind={draft.kind}
+          schema={schema}
+          problems={problems.filter(({ property }) => property === "kind")}
+          isReadOnly={isReadOnly}
+          onChange={(kind) => {
+            const next = type === null ? null : typeForKind(schema, kind, type);
+            const properties =
+              next === null || next === type ? {} : { properties: withTypeName(draft.properties, next) };
+            editing.edit({ kind, ...properties });
+          }}
+        />
+        {type !== null && draft.kind !== "inbox" && (
+          <TypeField
+            schema={schema}
+            kind={draft.kind}
+            type={type}
+            problems={problems.filter(({ property }) => property === typeProperty)}
+            isReadOnly={isReadOnly}
+            onChange={(type) => editing.edit({ properties: withTypeName(draft.properties, type) })}
+          />
+        )}
+      </section>
       <section>
         <h2 className="heading-small">{texts.note.aliases}</h2>
         <TextsField
@@ -44,13 +85,22 @@ export function NoteDetails({
           newLabel={texts.note.newAlias}
         />
       </section>
-      <PropertiesForm
-        properties={draft.properties}
-        isReadOnly={isReadOnly}
-        onChange={(properties) => editing.edit({ properties })}
-        links={links}
-        openLink={openLink}
-      />
+      {schema || found.error !== null ? (
+        <PropertiesForm
+          properties={draft.properties}
+          schema={schema}
+          kind={draft.kind}
+          type={hasTypeField ? type : null}
+          problems={problems}
+          isReadOnly={isReadOnly}
+          onChange={(properties) => editing.edit({ properties })}
+          links={links}
+          openLink={openLink}
+          attachFile={attachFile}
+        />
+      ) : (
+        <Loading />
+      )}
       <section>
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -85,44 +135,87 @@ export function NoteDetails({
   );
 }
 
-function KindField({
-  kind,
-  isReadOnly,
-  onChange,
-}: {
+const valueIn = ({ properties }: NoteContent, name: string) => properties.find(([other]) => other === name)?.[1];
+
+/**
+ * What the server has refused at the last save, as long as it is still so: a problem goes away when the user changes what it is about. The
+ * next save then tells more.
+ */
+function useRefused({ activity, draft }: EditingView): { problems: Problem[]; count: number } {
+  const [refused, setRefused] = useState<{ error: unknown; draft: NoteContent; count: number }>({
+    error: null,
+    draft,
+    count: 0,
+  });
+  const error = activity.step === "failed" ? activity.error : activity.step === "idle" ? null : refused.error;
+  if (error !== refused.error) {
+    setRefused({ error, draft, count: refused.count + (problemsIn(error).length > 0 ? 1 : 0) });
+  }
+  const isSame = ({ property }: Problem) =>
+    refused.draft.kind === draft.kind &&
+    [typeProperty, property].every((name) => valueIn(refused.draft, name) === valueIn(draft, name));
+  return { problems: problemsIn(refused.error).filter(isSame), count: refused.count };
+}
+
+/** Adds what only the server knows, such as where a link leads. */
+const problemsWith = (found: Problem[], refused: Problem[]): Problem[] => [
+  ...found,
+  ...refused.filter(({ property, reason }) => !found.some((one) => one.property === property && one.reason === reason)),
+];
+
+interface ChoiceProps {
+  schema: Schema | null;
   kind: string;
+  problems: Problem[];
   isReadOnly: boolean;
-  onChange: (kind: string) => void;
-}) {
+  onChange: (chosen: string) => void;
+}
+
+function KindField({ schema, kind, problems, isReadOnly, onChange }: ChoiceProps) {
   const texts = useTexts();
   const id = useId();
-  const [kinds, setKinds] = useState(usualKinds);
-  useEffect(() => {
-    api.kinds().then(
-      ({ data }) => setKinds([...new Set([...usualKinds, ...data.map(({ kind }) => kind)])]),
-      () => {}, // The usual ones are enough to go on.
-    );
-  }, []);
   return (
-    <section>
+    <div>
       <label htmlFor={id} className="heading-small block">
         {texts.note.kind}
       </label>
-      <input
+      <KindSelect
         id={id}
-        type="text"
-        list={`${id}-kinds`}
-        value={kind}
-        disabled={isReadOnly}
-        onChange={(event) => onChange(event.target.value)}
-        className={`field w-full font-mono ${coloursOf(kind).text}`}
+        kind={kind}
+        kinds={allKinds}
+        isReadOnly={isReadOnly}
+        isInvalid={problems.length > 0}
+        describedBy={problems.length > 0 ? `${id}-problems` : undefined}
+        onChange={onChange}
       />
-      <datalist id={`${id}-kinds`}>
-        {kinds.map((kind) => (
-          <option key={kind} value={kind} />
-        ))}
-      </datalist>
-    </section>
+      <RowProblems id={`${id}-problems`} problems={problems} schema={schema} />
+    </div>
+  );
+}
+
+function TypeField({ schema, kind, type, problems, isReadOnly, onChange }: ChoiceProps & { type: string }) {
+  const texts = useTexts();
+  const id = useId();
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-2">
+        <label htmlFor={id} className="heading-small block">
+          {texts.note.type}
+        </label>
+        <EditTypes schema={schema} type={type} />
+      </div>
+      <TypeSelect
+        id={id}
+        schema={schema}
+        kind={kind}
+        type={type}
+        isReadOnly={isReadOnly}
+        isInvalid={problems.length > 0}
+        describedBy={problems.length > 0 ? `${id}-problems` : undefined}
+        onChange={onChange}
+      />
+      <RowProblems id={`${id}-problems`} problems={problems} schema={schema} />
+    </div>
   );
 }
 
@@ -139,7 +232,9 @@ function Files({ content }: { content: NoteContent }) {
       <h2 className="heading-small">{texts.note.attachments}</h2>
       <ul className="space-y-1 text-sm">
         {hashes.slice(0, shown).map((hash) => (
-          <FileLine key={hash} hash={hash} />
+          <li key={hash}>
+            <FileLine hash={hash} />
+          </li>
         ))}
       </ul>
       {hashes.length > shown && (
@@ -148,40 +243,6 @@ function Files({ content }: { content: NoteContent }) {
         </button>
       )}
     </section>
-  );
-}
-
-function FileLine({ hash }: { hash: string }) {
-  const texts = useTexts();
-  const { language } = usePreferences();
-  const [file, setFile] = useState<Attachment | null | undefined>(undefined);
-  const [error, setError] = useState<unknown>(null);
-  useEffect(() => {
-    let isCurrent = true;
-    fileInfo(hash).then(
-      (file) => isCurrent && setFile(file),
-      (failure) => isCurrent && setError(failure),
-    );
-    return () => {
-      isCurrent = false;
-    };
-  }, [hash]);
-  if (error !== null) return <Failure error={error} />;
-  if (file === undefined) return <li className="text-muted-foreground">…</li>;
-  if (file === null) {
-    return (
-      <li className="truncate text-destructive" title={hash}>
-        {texts.note.missingFile} <span className="font-mono text-xs">{hash.slice(0, 12)}…</span>
-      </li>
-    );
-  }
-  return (
-    <li className="flex min-w-0 gap-2">
-      <a href={attachmentAddress(hash)} target="_blank" rel="noopener noreferrer" className="link truncate">
-        <bdi>{file.name}</bdi>
-      </a>
-      <span className="shrink-0 text-muted-foreground">{showSize(file.size, language)}</span>
-    </li>
   );
 }
 

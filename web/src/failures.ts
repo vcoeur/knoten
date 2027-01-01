@@ -1,4 +1,6 @@
 import { ApiError, NoAnswer } from "./api/client";
+import type { Problem } from "./api/documents";
+
 import { showSize } from "./noteFiles";
 import type { Texts } from "./texts/en";
 
@@ -28,6 +30,7 @@ const sentences: [said: RegExp, sentence: (texts: Texts, ...found: string[]) => 
   [/^(?:alias: )?not a valid title: it has a line break/, ({ errors }) => errors.titleLineBreak],
   [/^(?:alias: )?not a valid title: a link cannot name it/, ({ errors }) => errors.titleEnd],
   [/^(?:not a valid kind|over a limit: its kind)/, ({ errors }) => errors.kind],
+  [/^the schema has no type for the note of the day/, ({ errors }) => errors.noTodayType],
   [/^not a usable token: .* cannot be the name of an agent$/s, ({ errors }) => errors.tokenName],
   [/^not a usable token: its end/, ({ errors }) => errors.tokenEnd],
   [/^--public-url of this server: not a usable address of a server/, ({ errors }) => errors.pairingAddress],
@@ -53,9 +56,14 @@ const sentences: [said: RegExp, sentence: (texts: Texts, ...found: string[]) => 
   ],
 ];
 
+/** What the schema does not allow in a note, if that is the error. `describeFailure` does not name them. */
+export const problemsIn = (error: unknown): Problem[] =>
+  error instanceof ApiError && error.kind === "invalid" ? (error.document.problems ?? []) : [];
+
 export function describeFailure(texts: Texts, error: unknown): string {
   if (error instanceof NoAnswer) return texts.errors.noAnswer;
   if (!(error instanceof ApiError)) return texts.errors.page;
+  if (problemsIn(error).length > 0) return texts.errors.breaksRules;
   if (error.kind === "too_many_attempts") return texts.errors.too_many_attempts(error.retryAfter);
   for (const [said, sentence] of sentences) {
     const found = said.exec(error.message);

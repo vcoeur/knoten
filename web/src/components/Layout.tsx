@@ -1,8 +1,10 @@
 import { CalendarDays, Files, Inbox, Moon, Search, Settings, Sun, Trash2 } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { Link, Outlet, useLocation } from "react-router";
+import { loginGate } from "../api/loginGate";
 import { chooseTheme, usePreferences, useTexts } from "../preferences";
 import { useRecentNotes } from "../recentNotes";
+import { useSchema } from "../schema/useSchema";
 import { openNotes } from "../session";
 import { showShortcut, useAction, useShortcuts } from "../shortcuts";
 import { Failure } from "./basics";
@@ -14,6 +16,7 @@ import { Name, Sentence, useShownName } from "./Name";
 import { NewNoteWindow } from "./NewNoteWindow";
 import { SearchWindow } from "./SearchWindow";
 import { SyncButton, useSync } from "./Sync";
+import { useRenewal } from "./useAnswer";
 import { useNewNote } from "./useNewNote";
 
 const navigationItem =
@@ -27,10 +30,13 @@ export function Layout() {
   const location = useLocation();
   const [isSearching, setIsSearching] = useState(false);
   const [isNaming, setIsNaming] = useState(false);
-  const { openToday, error } = useNewNote();
+  const { openToday, unfinished, forgetUnfinished, error } = useNewNote();
   const sync = useSync();
   useAction("search", () => setIsSearching(true));
-  useAction("today", openToday);
+  const { schema } = useSchemaOfLayout();
+  /** Without a type for it, the schema does not want such notes. As long as the schema is not known, the server decides. */
+  const hasToday = schema === null || schema.today !== null;
+  useAction("today", () => void (hasToday && openToday()));
   useAction("newNote", () => setIsNaming(true));
   const themeLabel = isDark ? texts.nav.lightMode : texts.nav.darkMode;
 
@@ -72,16 +78,18 @@ export function Layout() {
             <Inbox size={16} />
             <span className="hidden sm:inline">{texts.nav.inbox}</span>
           </Link>
-          <button
-            type="button"
-            onClick={openToday}
-            title={showShortcut(shortcuts.today)}
-            aria-label={texts.nav.today}
-            className={`${navigationItem} bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300 dark:hover:bg-blue-900`}
-          >
-            <CalendarDays size={16} />
-            <span className="hidden sm:inline">{texts.nav.today}</span>
-          </button>
+          {hasToday && (
+            <button
+              type="button"
+              onClick={openToday}
+              title={showShortcut(shortcuts.today)}
+              aria-label={texts.nav.today}
+              className={`${navigationItem} bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300 dark:hover:bg-blue-900`}
+            >
+              <CalendarDays size={16} />
+              <span className="hidden sm:inline">{texts.nav.today}</span>
+            </button>
+          )}
           <SyncButton sync={sync} />
           <button
             type="button"
@@ -115,8 +123,19 @@ export function Layout() {
       </main>
       {isSearching && <SearchWindow onClose={() => setIsSearching(false)} />}
       {isNaming && <NewNoteWindow onClose={() => setIsNaming(false)} />}
+      {unfinished && (
+        <NewNoteWindow start={unfinished} help={texts.note.todayRequires(unfinished.type)} onClose={forgetUnfinished} />
+      )}
     </div>
   );
+}
+
+/** The page asks by itself, so a failure shows nothing and never opens the login. After a login, it asks again. */
+function useSchemaOfLayout() {
+  const isLoginOpen = useSyncExternalStore(loginGate.subscribe, () => loginGate.isClosed);
+  const found = useSchema(String(isLoginOpen), true);
+  useRenewal(found, null);
+  return found;
 }
 
 function RecentNotes() {

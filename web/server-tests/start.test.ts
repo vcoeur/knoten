@@ -89,7 +89,7 @@ describe("a new note", () => {
     expect(await inEditor(page, (view) => view.state.sliceDoc(), null)).toBe("one two three");
     await page.keyboard.press("Alt+c");
     await page.keyboard.type("Rowan");
-    await page.keyboard.press("Enter");
+    await newNote().getByRole("button", { name: "Put in the inbox" }).press("Enter");
     await page.waitForURL("**/notes/*?focus=end");
     await page.locator(".cm-content:focus").waitFor();
     expect(new URL(page.url()).pathname).toBe(addressOf("Rowan"));
@@ -103,7 +103,7 @@ describe("a new note", () => {
     await logIn(page);
     await page.getByRole("button", { name: "New note" }).click();
     await newNote().getByLabel("Title").fill("hornbeam");
-    await newNote().getByRole("button", { name: "Create" }).click();
+    await newNote().getByRole("button", { name: "Put in the inbox" }).click();
     await page.waitForURL("**/notes/*?focus=end");
     expect(new URL(page.url()).pathname).toBe(addressOf("Hornbeam"));
     expect(here.read("Hornbeam").body).toBe("old");
@@ -139,7 +139,6 @@ describe("a property with links", () => {
     await pencil("authors").press("Enter");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
     await page.keyboard.press("End");
     await page.keyboard.type("!");
     await pencil("authors").click();
@@ -147,11 +146,11 @@ describe("a property with links", () => {
     await page.getByText("Saved", { exact: true }).waitFor();
     expect(await pencil("authors").getAttribute("aria-pressed")).toBe("false");
     expect(JSON.parse(here.knoten.run(["read", id, "--json"])).properties.authors).toEqual([
-      "[[Alma Reed]]!",
+      "[[Alma Reed!]]",
       "[[Nobody Yet|a friend]]",
     ]);
     await details().getByRole("link", { name: "a friend" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Create" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Put in the inbox" }).click();
     await page.waitForURL("**/notes/*?focus=end");
     expect(new URL(page.url()).pathname).toBe(addressOf("Nobody Yet"));
     expect(here.problems).toEqual([]);

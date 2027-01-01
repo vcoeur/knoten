@@ -9,7 +9,7 @@ vi.hoisted(() => {
 vi.mock("../session", () => ({ openNotes: {} }));
 vi.mock("../components/ReadOnlyText", () => ({ ReadOnlyText: () => null }));
 
-import { describeAuthor } from "./HistoryPage";
+import { describeAuthor } from "../components/Revisions";
 
 it("names sync and a conflict as the author of a version, without saying whose versions met", () => {
   const asItIs = (name: string) => name;

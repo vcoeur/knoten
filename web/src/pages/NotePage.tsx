@@ -2,13 +2,14 @@ import { Clock, Code, Network, Paperclip, PencilRuler, Save, Trash2 } from "luci
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, api } from "../api/client";
-import { ConfirmButton, Dialog, Failure, Loading, useIsShown, usePageTitle } from "../components/basics";
+import { ConfirmButton, Failure, Loading, useIsShown, usePageTitle } from "../components/basics";
 import { ConflictsOfNote } from "../components/ConflictLinks";
 import { editorQuestions, useUploads } from "../components/editorLinks";
 import { TextsLeftForLostNote, TextsLeftForNote } from "../components/LeftBehind";
+import { NewNoteWindow } from "../components/NewNoteWindow";
 import { NoteDetails } from "../components/NoteDetails";
 import { SaveNotices } from "../components/SaveNotices";
-import { useNewNote } from "../components/useNewNote";
+import type { AttachFile } from "../components/ValueField";
 import { Choices, useWaiting } from "../components/Waiting";
 import { today } from "../dates";
 import { NoteEditor, type NoteEditorHandle } from "../editor/NoteEditor";
@@ -151,6 +152,18 @@ function OpenNote({ editing }: { editing: NoteEditing }) {
       async () => addLink((await api.upload(file)).link),
     ).catch(() => {});
 
+  /** When the user has left the note, its link goes to the end of the text, as that of any other file. */
+  const attachToProperty: AttachFile = (file, isShown, use) =>
+    followUpload(
+      file.name,
+      () => false,
+      async () => {
+        const { hash, link } = await api.upload(file);
+        if (isShown()) use(hash);
+        else await openNotes.append(editing.id, link);
+      },
+    ).catch(() => {});
+
   return (
     <>
       <TextsLeftForNote editing={editing} />
@@ -217,10 +230,23 @@ function OpenNote({ editing }: { editing: NoteEditing }) {
           />
         </div>
         <div className="min-[1200px]:w-80 min-[1200px]:shrink-0">
-          <NoteDetails editing={editing} view={view} isReadOnly={isInTrash} links={links} openLink={openLink} />
+          <NoteDetails
+            editing={editing}
+            view={view}
+            isReadOnly={isInTrash}
+            links={links}
+            openLink={openLink}
+            attachFile={attachToProperty}
+          />
         </div>
       </div>
-      {missingTitle !== null && <CreateMissing title={missingTitle} onClose={() => setMissingTitle(null)} />}
+      {missingTitle !== null && (
+        <NewNoteWindow
+          title={missingTitle}
+          help={texts.note.createMissing(withSigns(missingTitle))}
+          onClose={() => setMissingTitle(null)}
+        />
+      )}
     </>
   );
 }
@@ -407,32 +433,5 @@ function SaveStatus({ view }: { view: EditingView }) {
     >
       {text}
     </span>
-  );
-}
-
-/** Asks before a click on a link makes a note. */
-function CreateMissing({ title, onClose }: { title: string; onClose: () => void }) {
-  const texts = useTexts();
-  const newNote = useNewNote();
-  const { error } = newNote;
-  const [isBusy, setIsBusy] = useState(false);
-  const create = async () => {
-    setIsBusy(true);
-    if (await newNote.create(title)) onClose();
-    else setIsBusy(false);
-  };
-  return (
-    <Dialog label={texts.note.create} onClose={onClose}>
-      <p className="mb-4 break-words">{texts.note.createMissing(withSigns(title))}</p>
-      {error !== null && <Failure error={error} />}
-      <div className="flex justify-end gap-2">
-        <button type="button" className="button button-plain" onClick={onClose}>
-          {texts.common.cancel}
-        </button>
-        <button type="button" className="button button-main" disabled={isBusy} onClick={create}>
-          {texts.note.create}
-        </button>
-      </div>
-    </Dialog>
   );
 }

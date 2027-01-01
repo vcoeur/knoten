@@ -23,12 +23,18 @@ async function open(title: string, body = ""): Promise<void> {
 const found = (title: string) => here.page.getByRole("button", { name: `Create ${title}` }).waitFor();
 const saved = () => here.page.getByText("Saved", { exact: true }).waitFor();
 
+/** The window for a new note asks for its kind and type, unless it goes to the inbox. */
+async function toInbox(): Promise<void> {
+  await here.page.getByRole("dialog").getByRole("button", { name: "Put in the inbox" }).click();
+  await here.page.locator(".cm-content:focus").waitFor();
+}
+
 /** Makes a note as a person does, so that the cursor is in its text. */
 async function make(title: string): Promise<void> {
   await here.page.goto("/notes");
   await search().fill(title);
   await here.page.getByRole("button", { name: `Create ${title}` }).click();
-  await here.page.locator(".cm-content:focus").waitFor();
+  await toInbox();
 }
 
 const put = (at: number) =>
@@ -187,13 +193,13 @@ describe("Enter in the search", () => {
     await found("thorns");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Enter");
-    await isInText();
+    await toInbox();
     expect(here.read("thorns").body).toBe("");
     await page.goto("/notes");
     await search().fill("Nothing like it");
     await page.getByRole("button", { name: "Create Nothing like it" }).waitFor();
     await page.keyboard.press("Enter");
-    await isInText();
+    await toInbox();
     expect(here.read("Nothing like it").body).toBe("");
   });
 
@@ -242,21 +248,21 @@ async function frenchVisitor(address: string): Promise<{ page: Page; close(): Pr
   return { page, close: () => context.close() };
 }
 
-it("says what is wrong with a title, a kind or a file in the language of the page", async () => {
+it("says what is wrong with a title or a type in the language of the page", async () => {
   await open("Named", "x");
   const { id } = here.read("Named");
   const words = {
-    en: ["The title is empty. Give the note a title.", "A title cannot contain |.", "A kind has only small letters"],
+    en: ["The title is empty. Give the note a title.", "A title cannot contain |.", "This is required, and missing."],
     fr: [
       "Le titre est vide. Donnez un titre",
       "Un titre ne peut pas contenir |.",
-      "Un type ne contient que des minuscules",
+      "C’est obligatoire, et cela manque.",
     ],
   };
   const french = await frenchVisitor(`/notes/${id}`);
-  for (const [page, title, [empty, sign, kind]] of [
-    [here.page, "Title", words.en],
-    [french.page, "Titre", words.fr],
+  for (const [page, title, kind, [empty, sign, missing]] of [
+    [here.page, "Title", "Kind", words.en],
+    [french.page, "Titre", "Genre", words.fr],
   ] as const) {
     const said = page.getByRole("alert");
     const field = page.getByLabel(title, { exact: true });
@@ -269,13 +275,9 @@ it("says what is wrong with a title, a kind or a file in the language of the pag
       await said.getByText(sentence).waitFor();
     }
     await field.fill("Named");
-    await page
-      .getByLabel("Type", { exact: true })
-      .or(page.getByLabel("Kind", { exact: true }))
-      .first()
-      .fill("Not one");
+    await page.getByLabel(kind, { exact: true }).selectOption("note");
     await page.keyboard.press("Control+s");
-    await said.getByText(kind).waitFor();
+    await said.getByText(missing).waitFor();
     expect(await said.allInnerTexts()).not.toContainEqual(
       expect.stringMatching(/not a valid|server says|serveur indique/),
     );
@@ -356,7 +358,14 @@ it("has enough contrast in both themes, and lists the keys for formatting", asyn
       "/notes",
       "/notes?q=garden",
       "/notes?q=contrast&kind=note",
+      "/notes?type=idea&property=a%3Db",
       "/settings",
+      "/schema",
+      "/schema?type=book",
+      "/schema?property=authors",
+      "/schema?new=type",
+      "/schema/history",
+      "/problems",
       "/inbox",
       "/trash",
       "/conflicts",

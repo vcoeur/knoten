@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
+
 import { usePageTitle } from "../components/basics";
 import { Devices, Logins, Tokens } from "../components/SettingsAccess";
 import { Appearance, Formatting, Shortcuts } from "../components/SettingsAppearance";
@@ -13,6 +14,17 @@ export function SettingsPage() {
   return (
     <div className="mx-auto max-w-3xl">
       <h1 className="mb-4 text-lg font-semibold">{texts.settings.title}</h1>
+      <Section title={texts.settings.schema}>
+        <p className="mb-2 text-sm text-muted-foreground">{texts.schema.settingsHelp}</p>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/schema" className="button button-plain">
+            {texts.schema.open}
+          </Link>
+          <Link to="/problems" className="button button-plain">
+            {texts.problems.title}
+          </Link>
+        </div>
+      </Section>
       <Section title={texts.settings.appearance}>
         <Appearance />
       </Section>

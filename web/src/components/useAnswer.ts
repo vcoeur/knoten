@@ -74,10 +74,13 @@ export function useConnection() {
   return useAnswer(String(isLoginOpen), api.connection);
 }
 
-const pageSize = 50;
+const usualPageSize = 50;
 
 /** Shows one page of a list. Its number is in the address. */
-export function useListPage<Item>(ask: (offset: number, limit: number) => Promise<Page<Item>>) {
+export function useListPage<Item>(
+  ask: (offset: number, limit: number) => Promise<Page<Item>>,
+  pageSize = usualPageSize,
+) {
   const [parameters, setParameters] = useSearchParams();
   const page = pageOf(parameters);
   const list = useAnswer(String(page), () => ask((page - 1) * pageSize, pageSize));

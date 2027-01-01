@@ -1,5 +1,6 @@
 import { ApiError, type LoadedNote } from "../api/client";
-import type { OpenConflict, Page, SavedNote } from "../api/documents";
+import type { NoteSummary, OpenConflict, Page, SavedNote } from "../api/documents";
+
 import { changesBetween, isUnchanged, type NoteContent } from "./content";
 import { isUncertain, type NoteServer } from "./editing";
 import { newRevisionId } from "./newIds";
@@ -7,11 +8,14 @@ import { Unanswered } from "./unanswered";
 
 /** The two versions as the page shows them. Each choice is about these, and changes nothing if one of them is no longer so. */
 export interface ShownConflict {
-  /** The version of the server: null if the note was removed for good. */
+  /** The version of the server: null if the note was removed for good, and for the schema. */
   first: LoadedNote | null;
   /** The conflict note, with the version of a device. */
   other: LoadedNote;
 }
+
+/** Tells whether this is the conflict note of the schema, which no list has and which is not an ordinary note. */
+export const isOfSchema = ({ kind }: NoteSummary) => kind === "schema";
 
 export interface ConflictServer extends Pick<NoteServer, "read" | "change" | "restore"> {
   conflicts(offset: number, limit: number, note?: string): Promise<Page<OpenConflict>>;

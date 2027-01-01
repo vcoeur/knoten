@@ -4,10 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, NoAnswer } from "../api/client";
-import type { NoteLink, NoteSummary } from "../api/documents";
+import type { NoteLink, NoteSummary, Schema } from "../api/documents";
 import { NoteLinks } from "../noteLinks";
 import type { Property } from "../notes/content";
 import type { EditingView, NoteEditing } from "../notes/editing";
+import { keepSchema } from "../schema/useSchema";
 import { en } from "../texts/en";
 
 vi.hoisted(() => {
@@ -15,8 +16,10 @@ vi.hoisted(() => {
   Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
 });
 
+import { typeIn } from "./KindAndType";
 import { NoteDetails } from "./NoteDetails";
 import { PropertiesForm } from "./PropertiesForm";
+import type { AttachFile } from "./ValueField";
 
 const summary = (id: string, title: string): NoteSummary => ({
   id,
@@ -33,6 +36,9 @@ let root: Root;
 let place: HTMLElement;
 let properties: Property[];
 let isReadOnly: boolean;
+let schema: Schema | null;
+let kind: string;
+const attachFile = vi.fn<AttachFile>();
 const resolve = vi.fn<(title: string) => Promise<NoteSummary | null>>();
 const openLink = vi.fn();
 let links: NoteLinks;
@@ -42,6 +48,11 @@ const link = (target: string, note: NoteSummary | null = null): NoteLink => ({ t
 
 beforeEach(() => {
   isReadOnly = false;
+  schema = null;
+  kind = "note";
+  keepSchema(null);
+  attachFile.mockReset();
+  vi.spyOn(api, "schema").mockImplementation(async () => schema ?? Promise.reject(new NoAnswer("")));
   resolve.mockReset().mockImplementation(async (title) => (title === "Oak" ? summary("oak", "Oak") : null));
   openLink.mockReset();
   listed = [];
@@ -68,6 +79,10 @@ function draw() {
     <MemoryRouter>
       <PropertiesForm
         properties={properties}
+        schema={schema}
+        kind={kind}
+        type={typeIn(properties)}
+        problems={[]}
         isReadOnly={isReadOnly}
         onChange={(next) => {
           properties = next;
@@ -75,6 +90,7 @@ function draw() {
         }}
         links={links}
         openLink={openLink}
+        attachFile={attachFile}
       />
     </MemoryRouter>,
   );
@@ -292,6 +308,7 @@ describe("a note in the trash", () => {
             isReadOnly
             links={new NoteLinks("note")}
             openLink={openLink}
+            attachFile={attachFile}
           />
         </MemoryRouter>,
       ),

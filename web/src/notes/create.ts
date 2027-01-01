@@ -1,17 +1,23 @@
 import { ApiError, api } from "../api/client";
-import { changesBetween, isJson, isUnchanged, type NoteContent } from "./content";
+import { changesBetween, isJson, isUnchanged, type NoteContent, type Property } from "./content";
 import { isUncertain } from "./editing";
+
+export interface NewNote {
+  title: string;
+  kind: string;
+  properties: Property[];
+}
 
 /**
  * Makes a note and returns its id. A note with this title that is there already is opened instead, which also covers an answer
  * that was lost.
  */
-export async function createOrFind(title: string, kind?: string): Promise<string> {
+export async function createOrFind(note: NewNote): Promise<string> {
   try {
-    return (await api.create({ title, ...(kind && { kind }) })).id;
+    return (await api.create(note)).id;
   } catch (error) {
     if (error instanceof ApiError && error.document.taken_by) return error.document.taken_by;
-    const found = isUncertain(error) ? await api.resolve(title) : null;
+    const found = isUncertain(error) ? await api.resolve(note.title) : null;
     if (found) return found.id;
     throw error;
   }

@@ -249,7 +249,7 @@ it("goes on in the new note after a link to a missing one was followed", async (
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Control+Enter");
-  await page.getByRole("dialog").getByRole("button", { name: "Create" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Put in the inbox" }).click();
   await page.getByRole("dialog").waitFor({ state: "detached" });
   await expect.poll(() => page.getByLabel("Title", { exact: true }).inputValue()).toBe("Bark");
 });

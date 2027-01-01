@@ -7,6 +7,8 @@ import { Name, Sentence, useShownName } from "../components/Name";
 import { HiddenMark } from "../components/NoteRow";
 import { Pagination } from "../components/Pagination";
 import { useAnswer, useListPage } from "../components/useAnswer";
+import { isOfSchema } from "../notes/conflicts";
+
 import { useTexts } from "../preferences";
 
 /** The conflicts of sync that are not settled. The address can name a note, and then only its conflicts are listed. */
@@ -53,6 +55,7 @@ function Conflicts({ note }: { note: string | undefined }) {
 function ConflictRow({ open: { conflict, first } }: { open: OpenConflict }) {
   const texts = useTexts();
   const shownName = useShownName();
+  const note = first ? texts.conflicts.firstInTrash : texts.conflicts.firstPurged;
   return (
     <li className="rounded border px-3 py-2">
       <div className="flex items-center gap-2">
@@ -67,9 +70,7 @@ function ConflictRow({ open: { conflict, first } }: { open: OpenConflict }) {
         <KindBadge kind={conflict.kind} />
       </div>
       {(!first || first.deleted) && (
-        <p className="text-xs text-muted-foreground">
-          {first ? texts.conflicts.firstInTrash : texts.conflicts.firstPurged}
-        </p>
+        <p className="text-xs text-muted-foreground">{isOfSchema(conflict) ? texts.schemaConflict.row : note}</p>
       )}
     </li>
   );

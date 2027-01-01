@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import type { OpenLink } from "../components/PropertiesForm";
+import { testSchema } from "../schema/testing/schema";
+
 import { en } from "../texts/en";
 
 const world = vi.hoisted(() => {
@@ -44,12 +46,14 @@ vi.mock("../session", () => ({
 }));
 vi.mock("../api/client", () => ({
   ApiError: class extends Error {},
+  NoAnswer: class extends Error {},
   attachmentAddress: (hash: string) => hash,
   api: {
     upload: () => new Promise((resolve) => (world.finish = resolve)),
     links: async () => ({ data: [], total: 0 }),
     remove: async () => ({}),
     create: () => new Promise((resolve) => (world.created = resolve)),
+    schema: async () => testSchema(),
     consult: async (id: string) => {
       world.consulted.push(id);
       throw new Error("the page must not care");
@@ -177,7 +181,7 @@ it("stays if the user has closed the window that makes a missing note before tha
     [null, "/notes/elm"],
   ] as const) {
     await click(parent, "missing link");
-    await click(parent, en.note.create);
+    await click(parent, en.note.toInbox);
     if (button) await click(parent, button);
     await act(async () => world.created({ id: "elm" }));
     await wait();

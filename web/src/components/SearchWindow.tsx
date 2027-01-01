@@ -6,8 +6,8 @@ import { useTexts } from "../preferences";
 import { readSearchInput } from "../search";
 import { Dialog, Failure } from "./basics";
 import { Name } from "./Name";
+import { NewNoteWindow } from "./NewNoteWindow";
 import { NoteRow, toRead } from "./NoteRow";
-import { useNewNote } from "./useNewNote";
 import { type FoundNotes, useNoteSearch } from "./useNoteSearch";
 
 /** The title of the note that the user could make from the input, or "" if there is one with this title. */
@@ -69,15 +69,13 @@ export function SearchWindow({ onClose }: { onClose: () => void }) {
   const texts = useTexts();
   const navigate = useNavigate();
   const [input, setInput] = useState("");
-  const search = useNoteSearch({ input, kind: "", tag: "", offset: 0, limit: rowsInWindow });
+  const search = useNoteSearch({ input, kind: "", type: "", tag: "", property: [], offset: 0, limit: rowsInWindow });
   const { found, isAsking, askAgain } = search;
-  const newNote = useNewNote();
-  const error = search.error ?? newNote.error;
+  const [isNaming, setIsNaming] = useState(false);
+  const { error } = search;
   const newTitle = titleToCreate(input, found);
   const notes = found?.data ?? [];
-  const create = async () => {
-    if (await newNote.create(newTitle)) onClose();
-  };
+  const create = () => setIsNaming(true);
   const open = (note: NoteSummary, newTab: boolean) => {
     if (newTab) {
       window.open(`/notes/${note.id}`, "_blank", "noopener");
@@ -88,7 +86,8 @@ export function SearchWindow({ onClose }: { onClose: () => void }) {
   };
   const { position, onKeyDown, choose } = useChosenRow(rowsFor(input, found), newTitle, open, create);
 
-  return (
+  const naming = isNaming && <NewNoteWindow title={newTitle} onClose={() => setIsNaming(false)} onCreated={onClose} />;
+  const searching = (
     <Dialog label={texts.nav.search} onClose={onClose} className="max-w-2xl">
       <div className="flex max-h-[70vh] flex-col">
         <input
@@ -127,5 +126,11 @@ export function SearchWindow({ onClose }: { onClose: () => void }) {
         </p>
       </div>
     </Dialog>
+  );
+  return (
+    <>
+      {searching}
+      {naming}
+    </>
   );
 }

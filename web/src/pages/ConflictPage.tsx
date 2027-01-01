@@ -6,10 +6,19 @@ import { NoteDifferences } from "../components/Differences";
 import { Name, Sentence, useShownName } from "../components/Name";
 import { HiddenMark } from "../components/NoteRow";
 import { ReadOnlyText } from "../components/ReadOnlyText";
+import { SchemaConflict } from "../components/SchemaConflict";
 import { useAnswer } from "../components/useAnswer";
 import { Choices, useWaiting } from "../components/Waiting";
 import { fullDate } from "../dates";
-import { type ShownConflict, titleBeforeConflict, titleToAdd, UnsavedText, withOtherVersion } from "../notes/conflicts";
+import {
+  isOfSchema,
+  type ShownConflict,
+  titleBeforeConflict,
+  titleToAdd,
+  UnsavedText,
+  withOtherVersion,
+} from "../notes/conflicts";
+
 import { changesBetween, isUnchanged } from "../notes/content";
 import { isUncertain } from "../notes/editing";
 import { usePreferences, useTexts } from "../preferences";
@@ -26,6 +35,7 @@ export function ConflictPage() {
 interface Settled {
   text: ReactNode;
   noteId: string | undefined;
+  isOfSchema?: boolean;
 }
 
 function Conflict({ id }: { id: string }) {
@@ -59,7 +69,9 @@ function Conflict({ id }: { id: string }) {
         {texts.conflicts.heading}
       </h1>
       {settled ? (
-        <Outcome noteId={settled.noteId}>{settled.text}</Outcome>
+        <Outcome noteId={settled.noteId} isOfSchema={settled.isOfSchema}>
+          {settled.text}
+        </Outcome>
       ) : (
         <>
           {error !== null && <Failure error={error} onRetry={askAgain} />}
@@ -69,14 +81,34 @@ function Conflict({ id }: { id: string }) {
             // Without an answer, only what the page reads after it tells what the server has done.
             <FailedChoice failure={failed.failure} isKnown={!isUncertain(failed.failure) || answer !== failed.before} />
           )}
-          {shown && <Versions shown={shown} attempt={attempt} />}
+          {shown &&
+            (isOfSchema(shown.other.summary) ? (
+              <SchemaConflict
+                shown={shown}
+                onSettled={() => {
+                  keepFocus();
+                  setSettled({ text: texts.schemaConflict.done, noteId: undefined, isOfSchema: true });
+                }}
+                onFailure={askAgain}
+              />
+            ) : (
+              <Versions shown={shown} attempt={attempt} />
+            ))}
         </>
       )}
     </>
   );
 }
 
-function Outcome({ noteId, children }: { noteId: string | undefined; children: ReactNode }) {
+function Outcome({
+  noteId,
+  isOfSchema = false,
+  children,
+}: {
+  noteId: string | undefined;
+  isOfSchema?: boolean | undefined;
+  children: ReactNode;
+}) {
   const texts = useTexts();
   return (
     <>
@@ -87,6 +119,11 @@ function Outcome({ noteId, children }: { noteId: string | undefined; children: R
         {noteId && (
           <Link to={`/notes/${noteId}`} className="button button-plain">
             {texts.conflicts.showNote}
+          </Link>
+        )}
+        {isOfSchema && (
+          <Link to="/schema" className="button button-plain">
+            {texts.schemaConflict.open}
           </Link>
         )}
         <Link to="/conflicts" className="button button-plain">

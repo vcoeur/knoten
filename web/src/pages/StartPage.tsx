@@ -15,7 +15,7 @@ import { fromStart } from "./ListPage";
 
 const notesInList = 10;
 const pause = 30_000;
-const parametersOfList = ["q", "kind", "tag", "page"];
+const parametersOfList = ["q", "kind", "type", "tag", "property", "page"];
 
 /** The list of all notes was at this address once, so an old address of a search goes on to the list. */
 export function HomePage() {

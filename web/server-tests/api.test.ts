@@ -138,6 +138,29 @@ describe.each([
     await api.purge(leaf.id, (await api.remove(summary.id, last)).revision);
     expect((await recorded("Page<OpenConflict>", api.conflicts(0, 50))).data[0]?.first).toBe(null);
     expect((await recorded("Device", api.removeDevice(paired.id))).removed).not.toBe(null);
+    await api.create({ title: "Bark", kind: "entity", properties: [["type", '"topic"']] });
+    const schema = await recorded("Schema", api.schema());
+    const withUrl = { ...schema, today: null };
+    for (const { types } of withUrl.kinds)
+      for (const type of types) if (type.type === "topic") Object.assign(type, { requires: ["url"], suggests: [] });
+    const check = await recorded("SchemaCheck", api.checkSchema(withUrl, 0, 10));
+    expect(check).toMatchObject({ problems: [], data: [{ title: "Bark" }], total: 1 });
+    await recorded("SavedSchema", api.saveSchema(schema.revision, withUrl));
+    expect((await recorded("Page<Misfit>", api.misfits(0, 10))).data[0].problems).toMatchObject([
+      { property: "url", reason: "missing" },
+    ]);
+    const { revision: second, today } = await recorded("Schema", api.schema());
+    expect(today).toBe(null);
+    await expect(api.today("2027-01-02")).rejects.toMatchObject({ kind: "invalid" });
+    await recorded("RenamedInSchema", api.renameInSchema("type", second, "topic", "theme"));
+    await expect(api.saveSchema(second, schema)).rejects.toMatchObject({ kind: "conflict" });
+    const { data: schemas } = await recorded("Page<RevisionSummary>", api.schemaRevisions(0));
+    expect(schemas).toHaveLength(3);
+    const first = await recorded("SchemaRevision", api.schemaRevision(schemas[2].revision));
+    await api.saveSchema((await api.schema()).revision, { ...first.schema, kinds: (await api.schema()).kinds });
+    const day = await recorded("SavedNote", api.today("2027-01-02"));
+    expect((await api.today("2027-01-02")).id).toBe(day.id);
+
     await recorded("Health", api.check(new AbortController().signal));
     await recorded("Page<Session>", api.sessions());
 

@@ -14,7 +14,10 @@ export interface TrashedSummary extends NoteSummary {
   revision: string;
 }
 
-/** `conflict` keeps the version of `first` that sync could not merge. `first` is null if it was removed for good. */
+/**
+ * `conflict` keeps the version of `first` that sync could not merge. `first` is null if it was removed for good, or if the conflict is
+ * about the schema: `conflict` then has the kind `schema`.
+ */
 export interface OpenConflict {
   conflict: NoteSummary;
   first: NoteSummary | null;
@@ -217,12 +220,80 @@ export interface Health {
   total: number;
 }
 
+/** Something that the schema does not allow. `reason` is a code, `value` is empty if something is missing, and `message` is for programs. */
+export interface Problem {
+  /** The name of a property, or `kind`. In a schema, it is `type` or `property` with a name after it, or `today`. */
+  property: string;
+  reason: string;
+  value: string;
+  message: string;
+}
+
+/** A note that does not fit the schema, with its first problems. */
+export interface Misfit extends NoteSummary {
+  problems: Problem[];
+  more_problems: number;
+}
+
+export interface SchemaType {
+  type: string;
+  meant_for: string;
+  requires: string[];
+  suggests: string[];
+  /** Null in an older version of the schema, and if counting takes too long. */
+  notes: number | null;
+}
+
+export interface SchemaKind {
+  kind: string;
+  notes: number | null;
+  requires: string[];
+  suggests: string[];
+  types: SchemaType[];
+}
+
+export interface SchemaProperty {
+  form: string;
+  several: boolean;
+  /** Where its links may lead. Without types, every type of the kind is allowed, and null allows any note. */
+  to: { kind: string; types: string[] } | null;
+  /** knoten uses it itself, so it cannot be changed. */
+  fixed: boolean;
+}
+
+export interface Schema {
+  revision: string;
+  /** The type of the note of the day. */
+  today: string | null;
+  kinds: SchemaKind[];
+  properties: Record<string, SchemaProperty>;
+}
+
+export interface SchemaRevision extends RevisionSummary {
+  schema: Schema;
+}
+
+export interface SavedSchema {
+  revision: string;
+  changed: boolean;
+}
+
+export interface RenamedInSchema extends SavedSchema {
+  notes: number;
+}
+
+/** What a change of the schema would do. It can be saved if there are no problems. `data` has the notes that would get one. */
+export interface SchemaCheck extends Page<Misfit> {
+  problems: Problem[];
+  more_problems: number;
+}
+
 export interface ErrorDocument {
   error: string;
   message: string;
   id?: string;
   current_revision?: string;
   taken_by?: string;
-  /** What is wrong with a note or the schema. `reason` is a code, `value` is empty if something is missing, and `message` is for programs. */
-  problems?: { property: string; reason: string; value: string; message: string }[];
+  /** What is wrong with a note or the schema. */
+  problems?: Problem[];
 }

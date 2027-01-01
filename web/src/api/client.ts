@@ -11,6 +11,7 @@ import type {
   Health,
   KindCount,
   Limits,
+  Misfit,
   NewToken,
   NoteDocument,
   NoteLink,
@@ -20,10 +21,15 @@ import type {
   PairingCode,
   Presence,
   PurgedNote,
+  RenamedInSchema,
   ResolvedTitle,
   RevisionDocument,
   RevisionSummary,
   SavedNote,
+  SavedSchema,
+  Schema,
+  SchemaCheck,
+  SchemaRevision,
   SearchResult,
   Session,
   Status,
@@ -158,10 +164,13 @@ async function askToChange<Answer>(method: string, path: string, options?: Optio
   }
 }
 
-function withQuery(path: string, parameters: Record<string, string | number | undefined>): string {
+/** A list gives its parameter several times. */
+function withQuery(path: string, parameters: Record<string, string | number | string[] | undefined>): string {
   const query = new URLSearchParams();
   for (const [name, value] of Object.entries(parameters)) {
-    if (value !== undefined && value !== "") query.set(name, String(value));
+    for (const one of Array.isArray(value) ? value : [value]) {
+      if (one !== undefined && one !== "") query.append(name, String(one));
+    }
   }
   return query.size > 0 ? `${path}?${query}` : path;
 }
@@ -177,7 +186,10 @@ function readContent<Document extends NoteDocument | RevisionDocument>(json: str
 
 export interface NoteChoice {
   kind?: string | undefined;
+  type?: string | undefined;
   tag?: string | undefined;
+  /** Each is `NAME=VALUE`, and a note must have them all. */
+  property?: string[] | undefined;
   order?: "updated" | "created";
   limit?: number;
   offset?: number;
@@ -267,6 +279,31 @@ export const api = {
     ask<Page<RevisionSummary>>("GET", withQuery(`${notePath(id)}/revisions`, { limit: 50, offset })),
   revision: async (revision: string): Promise<{ summary: RevisionSummary; content: NoteContent }> =>
     readContent<RevisionDocument>(await request("GET", `/api/v2/revisions/${encodeURIComponent(revision)}`)),
+
+  schema: (asking?: Asking) => ask<Schema>("GET", "/api/v2/schema", asking),
+
+  saveSchema: (from: string, schema: Schema) =>
+    askToChange<SavedSchema>("PUT", "/api/v2/schema", { json: JSON.stringify({ from, schema }) }),
+  checkSchema: (schema: Schema, offset: number, limit: number, signal?: AbortSignal) =>
+    ask<SchemaCheck>("POST", withQuery("/api/v2/schema/check", { offset, limit }), {
+      json: JSON.stringify({ schema }),
+      signal,
+    }),
+  /** Changes every note that has the type or the property, so it can take minutes. */
+  renameInSchema: (entry: "type" | "property", from: string, name: string, newName: string) =>
+    askToChange<RenamedInSchema>("POST", `/api/v2/schema/${entry === "type" ? "types" : "properties"}/rename`, {
+      json: JSON.stringify({ from, name, new_name: newName }),
+      mayTakeLong: true,
+    }),
+  schemaRevisions: (offset: number) =>
+    ask<Page<RevisionSummary>>("GET", withQuery("/api/v2/schema/revisions", { limit: 50, offset })),
+  /** Also reads the version that a conflict of the schema keeps. */
+  schemaRevision: (revision: string) =>
+    ask<SchemaRevision>("GET", `/api/v2/schema/revisions/${encodeURIComponent(revision)}`),
+  misfits: (offset: number, limit: number) =>
+    ask<Page<Misfit>>("GET", withQuery("/api/v2/problems", { offset, limit })),
+  /** Finds the note of a day, or makes it. */
+  today: (day: string) => askToChange<SavedNote>("POST", "/api/v2/today", { json: JSON.stringify({ day }) }),
 
   upload: (file: File) => {
     const form = new FormData();

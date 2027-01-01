@@ -8,7 +8,7 @@ import {
 import type { Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { isLiteral } from "./commands";
-import { hostFacet, lookFacet } from "./host";
+import { hostFacet } from "./host";
 import { readNoteLink } from "./inlineReader";
 import { withSigns } from "./signs";
 
@@ -40,14 +40,13 @@ export async function suggestTitles(context: CompletionContext): Promise<Complet
   const before = state.sliceDoc(Math.max(state.doc.lineAt(pos).from, pos - longestPrefix), pos);
   const prefix = /\[\[([^[\]|#]*)$/.exec(before)?.[1];
   if (prefix === undefined || isLiteral(state, pos)) return null;
-  const { texts } = state.facet(lookFacet);
   try {
     const found = await state.facet(hostFacet).props.suggestTitles(prefix);
     if (context.aborted) return null;
     const options = found.filter(canBeLinked).map(({ title, kind }) => ({
       label: title,
       displayLabel: withSigns(title),
-      detail: texts.kind[kind] ?? kind,
+      detail: withSigns(kind),
       apply: insertTitle,
     }));
     return options.length === 0 ? null : { from: pos - prefix.length, options, filter: false };

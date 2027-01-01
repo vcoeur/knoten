@@ -7,6 +7,9 @@ import { ApiError, api, NoAnswer } from "../api/client";
 import type { NoteSummary, SavedNote, SyncState } from "../api/documents";
 import { loginGate } from "../api/loginGate";
 import type { Sync } from "../components/Sync";
+import { testSchema } from "../schema/testing/schema";
+import { keepSchema } from "../schema/useSchema";
+
 import { en } from "../texts/en";
 
 vi.hoisted(() => {
@@ -58,6 +61,8 @@ beforeEach(() => {
   vi.spyOn(api, "connection").mockRejectedValue(new NoAnswer("not asked for here"));
   vi.spyOn(api, "kinds").mockResolvedValue({ data: [], total: 0 });
   vi.spyOn(api, "tags").mockResolvedValue({ data: [], total: 0 });
+  keepSchema(null);
+  vi.spyOn(api, "schema").mockImplementation(async () => testSchema());
   place = document.body.appendChild(document.createElement("div"));
   root = createRoot(place);
 });
@@ -104,6 +109,14 @@ async function fill(input: HTMLInputElement | null | undefined, value: string) {
     input?.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+/** Chooses in the list behind a label. */
+const choose = (label: string, value: string) =>
+  act(async () => {
+    const labels = [...place.querySelectorAll("label")];
+    const list = labels.find((one) => one.textContent === label)?.control as HTMLSelectElement;
+    list.value = value;
+    list.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 const pass = (time: number) => act(async () => void (await vi.advanceTimersByTimeAsync(time)));
 function turn(hidden: boolean) {
   isHidden = hidden;
@@ -337,11 +350,84 @@ it("makes a note from the button", async () => {
   const field = dialog()?.querySelector("input");
   expect(document.activeElement).toBe(field);
   await submit(field);
-  expect(create).not.toHaveBeenCalled();
   await fill(field, "  Walnut ");
+  await submit(field); // It has no type yet.
+  expect(create).not.toHaveBeenCalled();
+  await choose(en.note.type, "idea");
   await submit(field);
-  expect(create.mock.calls).toEqual([[{ title: "Walnut" }]]);
+  expect(create.mock.calls).toEqual([[{ title: "Walnut", kind: "note", properties: [["type", '"idea"']] }]]);
   expect(addressOf(router)).toBe("/notes/new?focus=end");
+});
+
+it("puts a note with a title alone in the inbox, also when the schema cannot be read", async () => {
+  vi.mocked(api.schema).mockRejectedValue(new NoAnswer("cut"));
+  const create = vi.spyOn(api, "create").mockResolvedValue({ id: "new" } as SavedNote);
+  const router = await open(["/"]);
+  await act(async () => buttonNamed(en.note.new)?.click());
+  expect(dialog()?.querySelector("[role=alert]")?.textContent).toContain(en.errors.noAnswer);
+  expect(buttonNamed(en.note.toInbox)?.disabled).toBe(true);
+  await fill(dialog()?.querySelector("input"), "Walnut");
+  await act(async () => buttonNamed(en.note.toInbox)?.click());
+  expect(create.mock.calls).toEqual([[{ title: "Walnut", kind: "inbox", properties: [] }]]);
+  expect(addressOf(router)).toBe("/notes/new?focus=end");
+});
+
+describe("the note of the day", () => {
+  const needsMore = { property: "rating", reason: "missing", value: "", message: "" };
+  const withProblems = new ApiError(400, { error: "invalid", message: "", problems: [needsMore] }, 0);
+  const todayButton = () =>
+    [...place.querySelectorAll("button")].find((one) => one.textContent?.includes(en.nav.today));
+
+  it("is made by the server for the date of the browser", async () => {
+    vi.setSystemTime(new Date(2027, 0, 2, 0, 30));
+    const made = vi.spyOn(api, "today").mockResolvedValue({ id: "day" } as SavedNote);
+    const router = await open(["/"], <Layout />);
+    await act(async () => todayButton()?.click());
+    expect(made.mock.calls).toEqual([["2027-01-02"]]);
+    expect(addressOf(router)).toBe("/notes/day?focus=end");
+  });
+
+  it("is asked for in the window, filled in, if its type requires more than the date", async () => {
+    vi.setSystemTime(new Date(2027, 0, 2));
+    vi.spyOn(api, "today").mockRejectedValue(withProblems);
+    vi.mocked(api.schema).mockResolvedValue(
+      testSchema({
+        kinds: testSchema().kinds.map((kind) => ({
+          ...kind,
+          types: kind.types.map((type) => (type.type === "journal" ? { ...type, requires: ["rating"] } : type)),
+        })),
+      }),
+    );
+    const create = vi.spyOn(api, "create").mockResolvedValue({ id: "day" } as SavedNote);
+    const router = await open(["/"], <Layout />);
+    await act(async () => todayButton()?.click());
+    const fields = [...(dialog()?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select") ?? [])];
+    expect(fields.map(({ value }) => value)).toEqual(["2027-01-02", "note", "journal", "", "2027-01-02"]);
+    expect(dialog()?.textContent).toContain(en.note.todayRequires("journal"));
+    await fill(fields[3] as HTMLInputElement, "4");
+    await submit(fields[3]);
+    const properties = [["type", '"journal"'], ["date", '"2027-01-02"'], ["rating", "4"]]; // biome-ignore format: a list
+    expect(create.mock.calls[0][0]).toMatchObject({ title: "2027-01-02", kind: "note" });
+    expect(create.mock.calls[0][0].properties?.toSorted()).toEqual(properties.toSorted());
+    expect(addressOf(router)).toBe("/notes/day?focus=end");
+  });
+
+  it("is only an error for any other refusal", async () => {
+    vi.spyOn(api, "today").mockRejectedValue(new NoAnswer("cut"));
+    await open(["/"], <Layout />);
+    await act(async () => todayButton()?.click());
+    expect(dialog()).toBeNull();
+    expect(place.textContent).toContain(en.errors.noAnswer);
+  });
+
+  it("is not offered if the schema has no type for it", async () => {
+    vi.mocked(api.schema).mockResolvedValue(testSchema({ today: null }));
+    const made = vi.spyOn(api, "today");
+    await open(["/"], <Layout />);
+    expect(todayButton()).toBeUndefined();
+    await press({ key: "n", altKey: true });
+    expect(made).not.toHaveBeenCalled();
+  });
 });
 
 it("opens the note that has the title already, and stays open after a failure", async () => {
@@ -352,6 +438,7 @@ it("opens the note that has the title already, and stays open after a failure", 
   const router = await open(["/"]);
   await act(async () => buttonNamed(en.note.new)?.click());
   await fill(dialog()?.querySelector("input"), "Oak");
+  await choose(en.note.type, "idea");
   await submit(dialog()?.querySelector("input"));
   expect(dialog()?.textContent).toContain(en.errors.invalid);
   expect(dialog()?.querySelector("input")?.value).toBe("Oak");
@@ -370,7 +457,7 @@ describe("a window that was closed while it made a note", () => {
     const router = await open(["/notes/oak"], <Layout />);
     await press(altC);
     await fill(dialog()?.querySelector("input"), "Walnut");
-    await submit(dialog()?.querySelector("input"));
+    await act(async () => buttonNamed(en.note.toInbox)?.click());
     await act(async () => buttonNamed(en.common.cancel)?.click());
     await press(altC);
     await end();
@@ -384,6 +471,8 @@ describe("a window that was closed while it made a note", () => {
     await fill(dialog()?.querySelector("input"), "Walnut");
     await act(() => new Promise((done) => setTimeout(done, 200)));
     await press({ key: "Enter" });
+    expect(dialog()?.querySelector("input")?.value).toBe("Walnut");
+    await act(async () => buttonNamed(en.note.toInbox)?.click());
     expect(api.create).toHaveBeenCalledTimes(1);
     await act(async () => void dialog()?.dispatchEvent(new Event("cancel", { cancelable: true })));
     expect(dialog()).toBeNull();

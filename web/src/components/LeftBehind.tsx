@@ -12,6 +12,7 @@ import { NoteDifferences } from "./Differences";
 import { Choices, useWaiting } from "./Waiting";
 
 const never = async () => false;
+const inbox = "inbox";
 
 /**
  * The texts that closed tabs left behind in this browser.
@@ -121,17 +122,20 @@ export function TextsLeftForLostNote({ id }: { id: string }) {
   );
 }
 
-/** Hidden, because nobody knows any more whether agents could see the lost note. */
+/**
+ * Hidden, because nobody knows any more whether agents could see the lost note. In the inbox, because nobody can edit the text before it is
+ * saved, and no rule of the schema may keep it from that.
+ */
 const emptyNote = (title: string): NoteContent => ({
   title,
-  kind: "note",
+  kind: inbox,
   body: "",
   aliases: [],
   hidden: true,
   properties: [],
 });
 
-const asNewNote = ({ title, changes }: UnsavedText) => applyChanges(emptyNote(title), changes);
+const asNewNote = ({ title, changes }: UnsavedText) => ({ ...applyChanges(emptyNote(title), changes), kind: inbox });
 
 /**
  * Offers one text.
