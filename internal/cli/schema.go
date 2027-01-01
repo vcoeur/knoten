@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/vcoeur/knoten/internal/exchange"
+	"github.com/vcoeur/knoten/internal/notes"
 )
 
 // schemaCommand is about the notes, and its child about the commands.
@@ -103,16 +104,22 @@ func (p *program) problemsCommand() *cobra.Command {
 			}
 			var text strings.Builder
 			for _, misfit := range found.Items {
-				text.WriteString(summaryLine(misfit.Summary))
-				for _, problem := range misfit.Problems {
-					fmt.Fprintf(&text, "    %s\n", problem)
-				}
-				if misfit.MoreProblems > 0 {
-					fmt.Fprintf(&text, "    and %d more\n", misfit.MoreProblems)
-				}
+				text.WriteString(misfitText(misfit))
 			}
 			return result{data: exchange.PageOf(found, exchange.NewMisfit), text: text.String() + pageLine(len(found.Items), found.Total, page)}, nil
 		})
 	pages.addTo(command.Flags())
 	return command
+}
+
+func misfitText(misfit notes.Misfit) string {
+	var text strings.Builder
+	text.WriteString(summaryLine(misfit.Summary))
+	for _, problem := range misfit.Problems {
+		fmt.Fprintf(&text, "    %s\n", problem)
+	}
+	if misfit.MoreProblems > 0 {
+		fmt.Fprintf(&text, "    and %d more\n", misfit.MoreProblems)
+	}
+	return text.String()
 }

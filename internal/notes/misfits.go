@@ -23,7 +23,10 @@ const mostListed = 20
 func (n *Notebook) Misfits(ctx context.Context, viewer Viewer, page Page) (PageOf[Misfit], error) {
 	return n.misfits(ctx, viewer, page, func(s *session) (findProblems, error) {
 		schema, err := s.loadSchema()
-		return newJudge(schema, s.linkFinder()).problems, err
+		now := newJudge(schema, s.linkFinder())
+		return func(ctx context.Context, note Summary, properties Properties) ([]BrokenRule, error) {
+			return now.problems(ctx, Content{Kind: note.Kind, Properties: properties})
+		}, err
 	})
 }
 
@@ -37,7 +40,8 @@ func (n *Notebook) NewMisfits(ctx context.Context, viewer Viewer, schema Schema,
 		}
 		now := newJudge(saved, s.linkFinder())
 		then := judge{schema, now.find}
-		return func(ctx context.Context, content Content) ([]BrokenRule, error) {
+		return func(ctx context.Context, note Summary, properties Properties) ([]BrokenRule, error) {
+			content := Content{Kind: note.Kind, Properties: properties}
 			after, err := then.problems(ctx, content)
 			if err != nil || len(after) == 0 {
 				return nil, err
@@ -48,8 +52,8 @@ func (n *Notebook) NewMisfits(ctx context.Context, viewer Viewer, schema Schema,
 	})
 }
 
-// findProblems is judge.problems, or a part of what it finds.
-type findProblems func(context.Context, Content) ([]BrokenRule, error)
+// findProblems returns what judge.problems finds in a note, or a part of it.
+type findProblems func(context.Context, Summary, Properties) ([]BrokenRule, error)
 
 func (n *Notebook) misfits(ctx context.Context, viewer Viewer, page Page, with func(*session) (findProblems, error)) (found PageOf[Misfit], err error) {
 	limit, offset := page.limitAndOffset()
@@ -65,7 +69,7 @@ func (n *Notebook) misfits(ctx context.Context, viewer Viewer, page Page, with f
 			if err != nil {
 				return false, err
 			}
-			problems, err := problemsOf(s.ctx, Content{Kind: note.Kind, Properties: storedProperties(properties)})
+			problems, err := problemsOf(s.ctx, note, storedProperties(properties))
 			if err != nil || len(problems) == 0 {
 				return err == nil, err
 			}

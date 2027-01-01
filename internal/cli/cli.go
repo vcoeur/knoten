@@ -172,7 +172,7 @@ func (p *program) commands() *cobra.Command {
 	add(groupHistory, "History", p.historyCommand(), p.revertCommand())
 	add(groupFiles, "Files", p.uploadCommand(), p.downloadCommand(), p.attachmentsCommand())
 	add(groupInbox, "Capture", p.inboxCommand())
-	add(groupSafety, "Safety", p.backupCommand(), p.checkCommand(), p.repairCommand(), p.compactCommand())
+	add(groupSafety, "Safety", p.backupCommand(), p.checkCommand(), p.repairCommand(), p.compactCommand(), p.convertCommand())
 	add(groupMarkdown, "Markdown", p.exportCommand(), p.importCommand())
 	add(groupAgents, "Agents", p.skillCommand())
 	add(groupServer, "Server", p.serveCommand(), p.openCommand(), p.passwordCommand(), p.tokenCommand(), p.deviceCommand())

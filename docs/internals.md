@@ -117,6 +117,18 @@ So changes of different definitions on two devices are merged, and two changes o
 - **If another device changes the same definition meanwhile, one of the two schemas wins as a whole**, as in any conflict. If that is the one with the old name, all renamed notes are among those that do not fit. The same rename once more, on this schema, mends that and changes no note.
 - **Nobody else can save during a rename**, and it takes 1 to 2 ms for each note: 4 to 9 seconds for 5,000 notes. Another program waits 10 seconds for its turn, and then its save fails with an error.
 
+#### The notes of version 1
+
+`Convert` in `convert.go` gives them a kind and a type of this version, and `PlanConversion` says what it would do. Only the owner can use them. [From knoten 1 to knoten 2](update-to-2.md#converting-the-notes) has the table of the kinds.
+
+- **Each note gets a revision**, and keeps the date of its last change, as in a rename. So sync takes the result to the other devices. Hidden notes and notes in the trash are converted too, or a restore would bring back a kind that does not exist.
+- **The result follows only from the note and the schema.** If two devices convert before they sync, both versions have the same content, and there is no conflict.
+- Entities come first, because a source can only name an entity as its author.
+- **It holds the lock for writing for about a quarter of a second at a time.** In a test with 5,000 notes, it took 6.4 seconds, and another save waited 0.4 seconds at most. Each step looks at its notes again, so a change in between is not lost, and a stopped conversion goes on with what is left.
+- A type that was renamed is found in the history of the schema: in one revision, its name goes and another one has the same definition. If the type was removed, its notes go to the inbox with `old-kind`.
+- It checks no rule, as sync does: a note that lacks something gets its kind all the same, and `Misfits` lists it. A note that would be over a limit stays as it was, and is reported.
+- **It counts as a change of the note.** If another device has deleted the note and has not synced yet, the note comes out of the trash.
+
 #### The rules for a note
 
 - **A note in the inbox has no rules.**

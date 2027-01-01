@@ -6,6 +6,7 @@ This guide goes through it in the order in which you need it. [Installing knoten
 
 - [The first start](#the-first-start)
 - [Writing, linking and finding notes](#writing-linking-and-finding-notes)
+- [Sorting notes](#sorting-notes)
 - [Agents](#agents)
 - [Backups](#backups)
 - [Encryption and the key](#encryption-and-the-key)
@@ -33,13 +34,13 @@ Some buttons are only a picture. Their name appears when the mouse rests on them
 
 knoten opens with the start page. It has the search, the notes that were added last and those that you consulted last. "All notes" has the whole list.
 
-- **A new note:** press Alt+C on any page, or the button "New note" on the start page, and type its title. You can choose other keys in the settings. The search box of "All notes" does it too: type a new title there and press Enter. If notes were found, Enter opens the first one: choose "Create" then.
+- **A new note:** press Alt+C on any page, or the button "New note" on the start page. Type a title, and choose what the note is, or "Put in the inbox" to decide later: see [Sorting notes](#sorting-notes). You can choose other keys in the settings. The search box of "All notes" does it too: type a new title there and press Enter. If notes were found, Enter opens the first one: choose "Create" then.
 - **Saving:** Ctrl+S, or Cmd+S on a Mac, or the button "Save". Text that is not saved yet is not in your notes. The browser keeps it, so that a crash does not lose it.
 - **A link:** type `[[` and the first letters of a title, and choose one. `[[Water]]` can also name a note that does not exist yet. Click on it, and knoten offers to create it. On the page of a note, "Links to this note" lists the notes that lead there.
-- **A link in a property:** write `[[Ann]]` as the value of a property, such as `author`, or as an entry of a list. The page shows it as a link, and it counts like one in the text. The pencil beside it changes the value.
+- **A link in a property:** write `[[Ann]]` as the value of a property, such as `authors`, or as an entry of a list. The page shows it as a link, and it counts like one in the text. The pencil beside it changes the value.
 - **A tag:** write `#garden` anywhere in the text.
-- **Finding:** type words in the search box. Every word must be in the note, and the last one may be incomplete. With "Filters" in "All notes" you can also choose a kind or a tag.
-- **A quick thought:** "Inbox" keeps it, to sort later. "Today" opens a note with the date of today as its title.
+- **Finding:** type words in the search box. Every word must be in the note, and the last one may be incomplete. With "Filters" in "All notes" you can also choose a kind, a type, a tag or the value of a property. The address of the page then has all of it, so you can keep it as a bookmark.
+- **A quick thought:** "Inbox" keeps it, to sort later. "Today" opens a note with the date of today as its title: see [The note of the day](sorting.md#the-note-of-the-day).
 - **An earlier version:** "History" on the page of a note shows all of them and what each one changed, and brings one back.
 
 The settings list the keys, and how to write bold text, tasks and diagrams.
@@ -71,6 +72,18 @@ knoten history "Oak"
 
 [Commands](commands.md) has all of them. Both ways work on the same notes, also at the same time.
 
+## Sorting notes
+
+Each note has a kind: a **source**, such as a book, **literature**, which is what one source says, a **note** of your own, or an **entity**, such as a person or a topic. Whatever is not sorted yet is in the **inbox**, where no rule applies. Types such as `book`, `idea` or `person` say more, and each type has the properties that such a note needs:
+
+```bash
+knoten create "Ann Example" --kind entity --set-property type=person
+knoten create "The Garden Book" --kind source --set-property type=book --set-property authors="[[Ann Example]]"
+knoten list --type book --property authors="Ann Example"
+```
+
+You can begin without all of this, and sort later. [Kinds, types and properties](sorting.md) has an example from a source to an idea, and shows how to add types of your own.
+
 ## Agents
 
 An agent, such as a coding assistant, uses knoten through the same commands as you. Instructions tell it how:
@@ -79,7 +92,7 @@ An agent, such as a coding assistant, uses knoten through the same commands as y
 knoten skill install
 ```
 
-This puts them in `~/.config/agents/skills/knoten/`, where several agents look for them. `--claude` puts them where Claude Code looks. If the agent does not find them there, [Commands](commands.md#agents) shows how to choose another place.
+They also tell the agent to read your types first, so that it sorts new notes as you do. The command puts them in `~/.config/agents/skills/knoten/`, where several agents look for them. `--claude` puts them where Claude Code looks. If the agent does not find them there, [Commands](commands.md#agents) shows how to choose another place.
 
 **What an agent must not see, hide:**
 
@@ -207,6 +220,8 @@ knoten search conflict
 ```
 
 There, read both, put what you want to keep into the first note, and delete the other one.
+
+Two devices can also change your types differently. "Conflicts" shows that too: see [If two devices have changed the schema](sorting.md#if-two-devices-have-changed-the-schema).
 
 ### Stopping, and a lost device
 

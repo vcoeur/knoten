@@ -7,6 +7,8 @@
 - [Overview](https://knoten.vcoeur.com/): what knoten is, for whom, and what it does not do.
 - [Install](https://knoten.vcoeur.com/install/): from PyPI, from source, as a container, with systemd; updating and removing.
 - [Guide](https://knoten.vcoeur.com/guide/): from the first note to a second device.
+- [Kinds, types and properties](https://knoten.vcoeur.com/sorting/): the four kinds and the inbox, an example from a source to an idea, and the schema, which holds the types of the owner.
+- [From knoten 1 to knoten 2](https://knoten.vcoeur.com/update-to-2/): the order of the update, and `knoten convert`.
 - [Commands](https://knoten.vcoeur.com/commands/): every command, flag, JSON field, exit code and error.
 - [Notes as Markdown files](https://knoten.vcoeur.com/markdown/): export and import.
 - [Server](https://knoten.vcoeur.com/server/): `knoten serve`, tokens for agents, devices, HTTPS, limits, and what is not protected.
@@ -15,7 +17,9 @@
 
 ## For agents
 
-- `knoten schema commands --json` lists commands, flags, errors, limits and environment variables. One call is enough to begin.
+- Start with `knoten schema --json`: the kinds of notes, the owner's types and properties, and what each type requires. Read it before you search or write, and never guess a type.
+- Narrow a search with it: `knoten list --type book --property authors="Kim Scott" --json`. The error `invalid` lists what does not fit the schema, and `knoten problems --json` the notes that do not.
+- `knoten schema commands --json` lists commands, flags, errors, limits and environment variables. In version 1, this was the answer of `knoten schema --json`.
 - `knoten skill install` copies instructions for agents to `~/.config/agents/skills/knoten/`.
 - Every command takes `--json`. An error is `{"error": "<kind>", "message": "...", "code": n}`: decide by `error`.
 - Set `KNOTEN_AGENT` to a name. The agent then does not see hidden notes, and the history shows the owner what it changed. `KNOTEN_AGENT_ACCESS` is `read`, `append` or `write`.

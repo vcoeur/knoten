@@ -172,7 +172,9 @@ func (s *session) renameInNotes(names renaming) (changed int, err error) {
 		if len(haveBoth) > 0 || hasBoth || properties == current.Properties {
 			continue
 		}
-		if err := s.replaceProperties(current, properties); err != nil {
+		next := current.state()
+		next.Properties = properties
+		if err := s.replaceQuietly(current, next); err != nil {
 			return 0, err
 		}
 		changed++
@@ -217,11 +219,9 @@ func (r renaming) inNote(stored Properties) (renamed Properties, hasBoth bool, e
 	return renamed, false, err
 }
 
-// replaceProperties adds a revision with other properties. The date of the last change stays: nobody has worked on the note, and in the trash
-// this date says when it was deleted.
-func (s *session) replaceProperties(current Note, properties Properties) error {
-	next := current.state()
-	next.Properties = properties
+// replaceQuietly adds a revision to one of many notes that change together, without the rules of the schema. The date of the last change stays:
+// nobody has worked on the note, and in the trash this date says when it was deleted.
+func (s *session) replaceQuietly(current Note, next state) error {
 	next, err := next.after(current)
 	if err == nil {
 		err = s.readingOf(next.Content).checkCounts(len(next.Aliases))

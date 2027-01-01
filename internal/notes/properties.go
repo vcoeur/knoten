@@ -112,21 +112,28 @@ func (p Properties) With(values map[string]json.RawMessage, removed []string) (P
 	return ParseProperties(text)
 }
 
+const oldPrefix = "old-"
+
 // OldKind is the property that keeps the kind of a note that went to the inbox because it did not fit.
-const OldKind = "old-kind"
+const OldKind = oldPrefix + propertyKind
 
 // WithOldKind returns the object with the kind that the note had. If OldKind has another value already, the name gets a number.
 func (p Properties) WithOldKind(kind string) (Properties, error) {
-	var values map[string]any
-	if err := decodeAny(p.String(), &values); err != nil {
+	return p.withOld(propertyKind, jsonText(kind))
+}
+
+// withOld keeps a value that something else replaces, under a name that starts with old- and has no other value.
+func (p Properties) withOld(replaced string, value json.RawMessage) (Properties, error) {
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(p.String()), &values); err != nil {
 		return Properties{}, err
 	}
-	name := OldKind
-	for number := 2; values[name] != kind; number++ {
+	name := oldPrefix + replaced
+	for number := 2; !bytes.Equal(values[name], value); number++ {
 		if _, isTaken := values[name]; !isTaken {
-			return p.With(map[string]json.RawMessage{name: jsonText(kind)}, nil)
+			return p.With(map[string]json.RawMessage{name: value}, nil)
 		}
-		name = fmt.Sprintf("%s-%d", OldKind, number)
+		name = fmt.Sprintf("%s%s-%d", oldPrefix, replaced, number)
 	}
 	return p, nil
 }

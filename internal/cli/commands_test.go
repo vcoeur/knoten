@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vcoeur/knoten/internal/notes"
 )
@@ -74,6 +76,9 @@ var commandCases = []commandCase{
 	{"backup restore", fixed("copy.db", "--yes"), "To undo this", map[string]string{"encrypted": "true", "key_changed": "false"}},
 	{"check", fixed(), "No problem", map[string]string{"ok": "true", "total": "0"}},
 	{"repair", fixed(), "built again", map[string]string{"ok": "true"}},
+	{"convert", func(h *home) []string { h.importOld("Kim Scott", "person"); return nil }, "  person → entity of the type person\n", map[string]string{
+		"complete": "true", "dry_run": "false", "notes": "1", "changes.0.old_kind": "person", "changes.0.kind": "entity", "changes.0.type": "person", "changes.0.notes": "1",
+		"to_repair.total": "1", "to_repair.data.0.title": "Oak", "to_repair.data.0.problems.0.property": "url"}},
 	{"compact", fixed(), "The database had", map[string]string{}},
 	{"skill install", fixed("--project"), "Installed", map[string]string{"replaced": "false"}},
 	{"skill status", fixed(), "current", map[string]string{"data.0.installed": "false", "data.1.current": "true", "total": "3"}},
@@ -130,6 +135,42 @@ func (h *home) createMisfit(title string, flags ...string) {
 	setForm(notes.FormText)
 	h.create(append([]string{title, "--kind", "source", "--set-property", "type=web", "--set-property", "url=oak"}, flags...)...)
 	setForm(notes.FormURL)
+}
+
+func (h *home) removeType(name string) {
+	h.Helper()
+	opened := h.openStore()
+	defer opened.Close()
+	notebook, err := notes.New(h.Context(), opened)
+	if err != nil {
+		h.Fatal(err)
+	}
+	schema, revision, err := notebook.Schema(h.Context(), notes.Owner())
+	if err != nil {
+		h.Fatal(err)
+	}
+	delete(schema.Types, name)
+	if _, err := notebook.SaveSchema(h.Context(), notes.Owner(), revision, schema); err != nil {
+		h.Fatal(err)
+	}
+}
+
+// importOld makes a note as version 1 left it. Its id comes from the title.
+func (h *home) importOld(title, kind string) {
+	h.Helper()
+	opened := h.openStore()
+	defer opened.Close()
+	notebook, err := notes.New(h.Context(), opened)
+	if err != nil {
+		h.Fatal(err)
+	}
+	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	hash := sha256.Sum256([]byte(title))
+	_, err = notebook.Import(h.Context(), notes.Owner(), notes.Imported{ID: fmt.Sprintf("00000000-0000-4000-8000-%x", hash[:6]), Created: day, Updated: day,
+		Content: notes.Content{Title: title, Kind: kind, Body: "A text."}})
+	if err != nil {
+		h.Fatal(err)
+	}
 }
 
 func TestCommandsForPeople(t *testing.T) {

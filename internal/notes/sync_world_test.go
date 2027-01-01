@@ -522,7 +522,7 @@ func TestRandomChangesOnDevices(t *testing.T) {
 		"stops inside a call", "repeated calls", "restores", "restores in a round", "copied devices", "wide notes", "equal titles", "wrong clocks", "missing files",
 		"writes in a round", "rounds in a round", "backups in a round", "several newest shared revisions", "lines switched",
 		"revisions with an id", "inbox entries with an id", "schema changes", "conflicts in the schema", "refused by the schema", "notes sorted",
-		"renames", "notes changed by a rename", "notes with a new name at the end"} {
+		"renames", "notes changed by a rename", "notes with a new name at the end", "notes converted"} {
 		if did[event] == 0 {
 			t.Errorf("it never came to this: %s", event)
 		}
@@ -718,7 +718,7 @@ func (m *syncModel) accidents(action func(context.Context) error) error {
 const mostStatements = 30
 
 func (m *syncModel) rareEvent() {
-	event := m.random.IntN(7)
+	event := m.random.IntN(8)
 	if m.orderly {
 		event = min(event, 2) // The others contradict what a device did, or write no lines.
 	}
@@ -742,6 +742,10 @@ func (m *syncModel) rareEvent() {
 			m.did["wrong clocks"]++
 			place.ahead = 400*24*time.Hour + m.ownMilliseconds(place)
 		}
+	case 7:
+		done, err := m.places()[m.random.IntN(4)].Convert(m.t.Context(), Owner())
+		must(m.t, done, err)
+		m.did["notes converted"] += done.Notes
 	case 4: // Two such values are over a limit, so two devices can each have one.
 		device := m.devices[m.random.IntN(3)]
 		if note, isThere := m.pick(device, Owner(), false); isThere {

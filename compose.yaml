@@ -10,7 +10,7 @@
 
 services:
   knoten:
-    image: ghcr.io/vcoeur/knoten:1.1.1
+    image: ghcr.io/vcoeur/knoten:2.0.0
     command: [serve, --listen, "0.0.0.0:7979", --public-url, "https://notes.example.org", --trusted-proxy, 172.30.79.0/24]
     volumes:
       - data:/data

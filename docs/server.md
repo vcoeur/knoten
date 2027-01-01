@@ -1,6 +1,6 @@
 # The server of knoten
 
-`knoten serve` offers your notes over HTTP: to you in a browser, and to agents with a token. The web pages have a start page with the notes that were added last and those that you consulted last, the list of all notes with the search, each note with its history and its graph, the inbox, the trash and the settings. [The HTTP API](api.md) describes every call.
+`knoten serve` offers your notes over HTTP: to you in a browser, and to agents with a token. The web pages have a start page with the notes that were added last and those that you consulted last, the list of all notes with the search, each note with its history and its graph, the inbox, the trash, [the schema](sorting.md#your-own-types-the-schema) with its history, the notes [to repair](sorting.md#to-repair), and the settings. [The HTTP API](api.md) describes every call.
 
 It works on the same database as the commands, and you can use both at the same time. Only one server can use a database.
 

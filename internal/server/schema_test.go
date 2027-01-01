@@ -119,6 +119,20 @@ func TestTheSchemaOfTheOwner(t *testing.T) {
 	}
 }
 
+func TestAPreviewCountsTheProblemsThatItDoesNotList(t *testing.T) {
+	r := newServer(t)
+	schema := r.schemaAs(r.logIn())
+	unknown := make([]string, exchange.MostProblems+50)
+	for number := range unknown {
+		unknown[number] = fmt.Sprint("unknown ", number)
+	}
+	schema.Properties["about"] = exchange.SchemaProperty{Form: "link", To: &exchange.SchemaDestination{Kind: "entity", Types: unknown}}
+	checked := r.asOwner("POST", "/api/v2/schema/check", inJSON(map[string]any{"schema": schema})).require(http.StatusOK, `"more_problems":50,`)
+	if listed := strings.Count(checked.body, `"reason":"unknown_type"`); listed != exchange.MostProblems {
+		t.Errorf("%d problems are listed", listed)
+	}
+}
+
 // The pages find the field of a refused save by its property, so an error has it whole. In a list, there can be thousands.
 func TestOnlyAnErrorHasLongNames(t *testing.T) {
 	r := newServer(t)
@@ -149,7 +163,7 @@ func TestTodayIsSentWithTheSchema(t *testing.T) {
 
 // Agents can write notes that take long to count, and nobody can write without the schema.
 func TestTheSchemaWithoutNumbers(t *testing.T) {
-	r := newServer(t, func(s *settings) { s.limits.agentSearch = 300 * time.Millisecond })
+	r := newServer(t, func(s *settings) { s.limits.agentSearch = 50 * time.Millisecond })
 	agent := r.token("helper", notes.ReadAccess)
 	r.schemaAs(agent) // So that the next call only has to count.
 	err := r.Store.Write(t.Context(), func(transaction *sql.Tx) error {

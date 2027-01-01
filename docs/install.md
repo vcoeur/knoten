@@ -20,7 +20,7 @@ pipx install knoten
 uvx knoten version      # Runs it without installing it
 ```
 
-`knoten version` then shows 1.0.0 or later. If the command is not found, `uv tool update-shell` or `pipx ensurepath` puts its folder in your `PATH`, for new terminals.
+`knoten version` then shows 2.0.0 or later. If the command is not found, `uv tool update-shell` or `pipx ensurepath` puts its folder in your `PATH`, for new terminals.
 
 - There are packages for Linux, for macOS 12 or later, and for Windows, each for x86_64 and arm64. On Windows, knoten needs Windows 10 version 1703, Windows Server 2019, or a later one. Each package is installed and tried on its system before it is published. For a new version, those for macOS can come some hours later than the others: until then, `pip` and `uv` stop on a Mac, and an installed knoten stays as it is.
 - **The programs for macOS and Windows are not signed** by a known developer, so these systems can warn about them or refuse them.
@@ -167,7 +167,7 @@ Make backups on the server too, and keep them on another computer. [Backups](ser
 
 ### As a container
 
-The image is `ghcr.io/vcoeur/knoten`, for x86_64 and arm64, with the version as its tag: `ghcr.io/vcoeur/knoten:1.1.1`. The repo has an example for it, `compose.yaml`. You need Docker with Compose. Make a folder for the example, and fetch it:
+The image is `ghcr.io/vcoeur/knoten`, for x86_64 and arm64, with the version as its tag: `ghcr.io/vcoeur/knoten:2.0.0`. The repo has an example for it, `compose.yaml`. You need Docker with Compose. Make a folder for the example, and fetch it:
 
 ```bash
 mkdir knoten
@@ -193,7 +193,7 @@ docker compose cp knoten:/key/knoten.key ~
 - **The health check asks the server whether it answers.** `docker compose ps` shows the result.
 - **To update**, run `docker compose exec knoten knoten check`, and [do not go on if it reports damage](#updating). Make a backup as below, write the new version into `compose.yaml`, after `image:`, and run `docker compose up --detach`. It fetches the new image. To go back, write the old version there again. If that one refuses the database, restore the backup.
 - **The volumes stay when you update.** `docker compose down --volumes` deletes them, with all notes.
-- **To build the image yourself**, get the source with `git clone --branch v1.1.1 https://github.com/vcoeur/knoten.git`, and run `docker build --build-arg VERSION=1.1.1 --tag ghcr.io/vcoeur/knoten:1.1.1 .` in it. All three numbers are the version that `compose.yaml` names. This needs neither Go nor Node.
+- **To build the image yourself**, get the source with `git clone --branch v2.0.0 https://github.com/vcoeur/knoten.git`, and run `docker build --build-arg VERSION=2.0.0 --tag ghcr.io/vcoeur/knoten:2.0.0 .` in it. All three numbers are the version that `compose.yaml` names. This needs neither Go nor Node.
 
 A backup is made in the volume, and then copied out of it. Its name has the date and the time, because a backup never replaces a file:
 
@@ -236,6 +236,8 @@ docker compose up --detach
 The other files beside the database belong to it. Do not move or delete them while knoten runs. There is no settings file.
 
 ## Updating
+
+**From version 1 to version 2, follow [From knoten 1 to knoten 2](update-to-2.md)**: it has the order, and one more step that converts your notes. The commands are those below.
 
 **The same first number means that a server and its devices understand each other.** So 2.0 syncs with 2.1, but not with 1.1. With different first numbers, no note moves, and the device says which side must be updated. Its changes wait and are not lost.
 
@@ -306,11 +308,11 @@ A new version can change the database, and an older program then refuses it with
     knoten skill install --force
     ```
 
-**To go back**, stop knoten and install the version that you had, here 1.0.0:
+**To go back**, stop knoten and install the version that you had, here 1.1.1:
 
 ```bash
-uv tool install --force knoten==1.0.0
-pipx install --force knoten==1.0.0
+uv tool install --force knoten==1.1.1
+pipx install --force knoten==1.1.1
 ```
 
 uv then stays with this version. To update again later, use `uv tool install --force knoten`.

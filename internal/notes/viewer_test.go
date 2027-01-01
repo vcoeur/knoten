@@ -448,6 +448,10 @@ var steps = []step{
 		_, notes, err := n.RenameProperty(ctx, v, revisionID, "authors", "writers")
 		return notes, err
 	}},
+	{"PlanConversion", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
+		return n.PlanConversion(ctx, v)
+	}},
+	{"Convert", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) { return n.Convert(ctx, v) }},
 
 	// Last, because for the owner they can make what has the id of the hidden note or of its revision. Is this id taken?
 	{"Edit", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
@@ -689,7 +693,7 @@ func TestAccessLevels(t *testing.T) {
 	_, notebook, e := twoNotebooks(t)
 	needs := map[string]role{"Consult": owner, "Consulted": owner, "Append": agentAppending, "Create": agentAppending, "Capture": agentAppending, "AddAttachment": agentAppending,
 		"Edit": agentWriting, "Delete": agentWriting, "Restore": agentWriting, "Revert": agentWriting,
-		"OpenConflicts": owner, "SchemaRevisions": owner, "SchemaRevision": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "MisfitImports": owner, "SaveSchema": owner, "RenameType": owner, "RenameProperty": owner, "Today": agentAppending, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
+		"OpenConflicts": owner, "SchemaRevisions": owner, "SchemaRevision": owner, "Purge": owner, "RemoveUnusedAttachments": owner, "Check": owner, "Repair": owner, "Import": owner, "CheckImport": owner, "MisfitImports": owner, "SaveSchema": owner, "RenameType": owner, "RenameProperty": owner, "PlanConversion": owner, "Convert": owner, "Today": agentAppending, "CaptureAs": owner, "Changes": owner, "RevisionsAfter": owner, "Unsent": owner, "SyncState": owner, "TakeChanges": owner, "Wanted": owner, "SetProblem": owner, "SetSendProblem": owner, "Receive": owner,
 		"Accept": owner, "Merge": owner, "Confirm": owner, "CompareAll": owner,
 		"SharedFile": owner, "MissingFiles": owner, "WantedFiles": owner, "FilesToSend": owner, "ReceiveFile": owner}
 	for _, access := range []Access{ReadAccess, AppendAccess, WriteAccess} {

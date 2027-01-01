@@ -77,7 +77,7 @@ Text for people never contains control characters from notes: they are shown as 
  "properties": {"authors": {"form": "link", "several": true, "to": {"kind": "entity", "types": ["person", "organization"]}, "fixed": false}}}
 ```
 
-[The API](api.md#get-apiv2schema) describes each field. An agent gets only the numbers of the notes that it can see. If counting takes too long, `notes` is `null` everywhere, and the schema is still there. No command changes the schema.
+[The API](api.md#get-apiv2schema) describes each field. An agent gets only the numbers of the notes that it can see. If counting takes too long, `notes` is `null` everywhere, and the schema is still there. No command changes the schema: [the web pages](sorting.md#your-own-types-the-schema) do.
 
 `knoten problems` shows only the first 100 bytes of each text in a problem: read the note for the rest.
 
@@ -153,8 +153,15 @@ A file is recognised because it exists, and a web address by `http://` or `https
 | `knoten check` | Reads everything and reports damage. The exit code is 2 if there is any |
 | `knoten repair` | Builds search, links and tags again |
 | `knoten compact` | Gives free space back to the disk |
+| `knoten convert` | Gives the notes of knoten 1 the kinds and types of knoten 2, once and on one device. `--dry-run` only reports what would happen |
 
 `purge`, `backup restore`, `attachments clean` and [`connect`](#sync) ask first, and [`disconnect`](#sync) sometimes does. Without a terminal, or with `--json`, they then need `--yes`.
+
+### Converting the notes of knoten 1
+
+[From knoten 1 to knoten 2](update-to-2.md) says when to run `knoten convert`, and what each old kind becomes. It changes a part of the notes at a time, so that others can save meanwhile. If it is stopped, run it again. If nothing is left to convert, it says so, and the exit code is 0. It is 1 if a note could not be converted, because it would be over a limit. The others are converted.
+
+With `--json`, `notes` counts the notes that changed, or would change with `--dry-run`. `hidden`, `in_trash` and `old_values` count some of these: `old_values` those with a type or a date that did not fit, which is kept as `old-type` or `old-date`. `changes` counts them by `old_kind`, and `type` is `null` in the inbox. `missing_types` has the types that you have removed from the schema, so that their notes go to the inbox. `not_converted` has each note that stays as it was, with the `reason`. `to_repair` has all notes that do not fit the schema afterwards, as `knoten problems` lists them.
 
 ## Markdown files
 
@@ -180,7 +187,7 @@ With `--json`, `knoten export --watch` prints **one document on each line**: the
 | `KNOTEN_AGENT` or `--agent NAME` | Every command runs as this agent: it does not see hidden notes, and the history tells the owner what it changed |
 | `KNOTEN_AGENT_ACCESS` or `--access` | `read`, `append` or `write`, which is the usual one |
 
-A flag can lower what the environment gives, never raise it, and nothing turns an agent back into the owner. Only the owner can use `init`, `hide`, `unhide`, `purge`, `attachments clean`, `backup`, `backup restore`, `check`, `repair`, `compact`, `import` and the commands of the [server](#server) and of [sync](#sync), and `--include-hidden` of `export`. An `export` of an agent has only the notes that this agent can see.
+A flag can lower what the environment gives, never raise it, and nothing turns an agent back into the owner. Only the owner can use `init`, `hide`, `unhide`, `purge`, `attachments clean`, `backup`, `backup restore`, `check`, `repair`, `compact`, `convert`, `import` and the commands of the [server](#server) and of [sync](#sync), and `--include-hidden` of `export`. An `export` of an agent has only the notes that this agent can see.
 
 **This is a rule of good conduct, not protection.** A program that runs as you can read the key, and then every note.
 

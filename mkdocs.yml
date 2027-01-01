@@ -76,6 +76,8 @@ nav:
   - Overview: index.md
   - Installing knoten: install.md
   - Guide: guide.md
+  - Kinds, types and properties: sorting.md
+  - From knoten 1 to knoten 2: update-to-2.md
   - Reference:
       - Commands: commands.md
       - Notes as Markdown files: markdown.md

@@ -1,8 +1,14 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vcoeur/knoten/internal/exchange"
 	"github.com/vcoeur/knoten/internal/notes"
@@ -67,6 +73,40 @@ func TestASchemaWithoutNumbers(t *testing.T) {
 	}
 	if text = schemaText(exchange.NewSchema(schema, "", &notes.NoteCounts{})); strings.Contains(text, "not counted") {
 		t.Errorf("got %s", text)
+	}
+}
+
+// Nobody can write notes without the schema, so the command answers even if it has to give up counting.
+func TestTheSchemaCommandGivesUpCounting(t *testing.T) {
+	h := newVault(t)
+	h.create("Tree")
+	opened := h.openStore()
+	err := opened.Write(t.Context(), func(transaction *sql.Tx) error {
+		_, err := transaction.Exec(`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100)
+			INSERT INTO notes (id, revision_id, hidden, created_at, updated_at, title, title_key, kind, aliases, properties, body)
+			SELECT 'n' || x, (SELECT revision_id FROM notes LIMIT 1), 0, 1, 1, 't' || x, 't' || x, 'note', '[]',
+				'{"many":[' || replace(hex(zeroblob(400000)), '00', '0,') || '0],"type":"idea"}', '' FROM c;
+			INSERT OR REPLACE INTO derived_versions SELECT number, (SELECT version FROM derived_versions LIMIT 1) FROM notes`)
+		return err
+	})
+	if err := errors.Join(err, opened.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{agentVariable, accessVariable} {
+		t.Setenv(name, "") // So that it is set again after the test.
+		os.Unsetenv(name)
+	}
+	t.Setenv("HOME", h.path("home"))
+	ctx, cancel := context.WithTimeoutCause(t.Context(), 400*time.Millisecond, notes.ErrTooSlow)
+	defer cancel()
+	var output, errorOutput bytes.Buffer
+	code := newProgram(strings.NewReader(""), &output, &errorOutput).run(ctx, []string{"schema", "--json", "--database", h.path("notes.db"), "--key-file", h.path("notes.key")})
+	schema := answer{t, "knoten schema", output.String(), errorOutput.String(), code}.document()
+	schema.require("kinds.2.kind", "note")
+	schema.require("kinds.2.notes", "<nil>")
+	schema.require("kinds.2.types.1.notes", "<nil>")
+	if code != 0 || errorOutput.Len() > 0 {
+		t.Errorf("exit code %d, %s", code, errorOutput.String())
 	}
 }
 

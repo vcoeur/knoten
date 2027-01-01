@@ -33,7 +33,7 @@ func TestAccessOfAgents(t *testing.T) {
 		{owners, []string{"create", "Mine", "--hidden"}}, {owners, []string{"hide", "Tree"}}, {owners, []string{"unhide", "Tree"}}, {owners, []string{"purge", "Tree", "--yes"}},
 		{owners, []string{"attachments", "clean", "--yes"}}, {owners, []string{"backup", "copy.db"}}, {owners, []string{"backup", "restore", "copy.db", "--yes"}},
 		{owners, []string{"check"}}, {owners, []string{"repair"}}, {owners, []string{"compact"}}, {owners, []string{"init", "--database", "new.db"}},
-		{owners, []string{"import", "files"}}, {owners, []string{"export", "files", "--include-hidden"}},
+		{owners, []string{"convert"}}, {owners, []string{"convert", "--dry-run"}}, {owners, []string{"import", "files"}}, {owners, []string{"export", "files", "--include-hidden"}},
 		{owners, []string{"connect", "x", "--yes"}}, {owners, []string{"sync"}}, {owners, []string{"sync", "status"}}, {owners, []string{"disconnect"}},
 		{owners, []string{"device", "add"}}, {owners, []string{"device", "list"}}, {owners, []string{"device", "remove", "laptop"}},
 	} {

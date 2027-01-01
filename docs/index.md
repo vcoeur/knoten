@@ -33,10 +33,11 @@ Created "Oak"
   id        01a2ca02-0447-7f14-97dd-ee282cd4c5d2
   revision  QOIHH7XODB4BADN23GCI63AHZU
 $ knoten search gard
-01a2ca02-0447-7f14-97dd-ee282cd4c5d2  2026-12-31 03:50  note        Oak
+01a2ca02-0447-7f14-97dd-ee282cd4c5d2  2026-12-31 03:50  inbox       Oak
     A tree that needs [[Water]]. #garden
 ```
 
+- **Each note can say what it is**: a source, what a source says, your own thought, or a person or a topic. You can add types of your own, and what each type needs. Until you sort a note, it waits in the inbox: see [Kinds, types and properties](sorting.md).
 - **Several devices:** each one has all notes, also without a network. They exchange them through [a server of your own](guide.md#a-server-of-your-own), which is the same program.
 - **Agents** use the same commands, with JSON as the answer. A note that you hide does not exist for them. On your own computer, an agent could still get around this: [the guide](guide.md#agents) says how to prevent it.
 - **Markdown files** can be imported, and all notes can be written as Markdown files at any time.
@@ -55,6 +56,9 @@ $ knoten search gard
 
 1. **[Installing knoten](install.md)**: on your computer, and on a server if you want one.
 2. **[The guide](guide.md)**: from the first note to a second device, in the order in which you need it.
+3. **[Kinds, types and properties](sorting.md)**: how to keep apart what you read and what you think.
+
+You have used version 1? [From knoten 1 to knoten 2](update-to-2.md) says what to do, and in which order.
 
 To look something up:
 
