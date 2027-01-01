@@ -1,6 +1,7 @@
 package exchange
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -80,6 +81,15 @@ func NewSchema(schema notes.Schema, revisionID string, counts *notes.NoteCounts)
 		described.Properties[name] = newSchemaProperty(rule, true)
 	}
 	return described
+}
+
+// NewCountedSchema describes the schema with the answer of CountBySchema. Agents can make counting too slow, and nobody can write notes
+// without the schema, so then it comes without the numbers.
+func NewCountedSchema(schema notes.Schema, revisionID string, counts notes.NoteCounts, err error) (Schema, error) {
+	if errors.Is(err, notes.ErrTooSlow) {
+		return NewSchema(schema, revisionID, nil), nil
+	}
+	return NewSchema(schema, revisionID, &counts), err
 }
 
 func newSchemaProperty(rule notes.PropertyRule, isFixed bool) SchemaProperty {
@@ -178,10 +188,13 @@ type SchemaCheck struct {
 // MostProblems is how many problems of a schema an answer lists, as many as an error of internal/notes.
 const MostProblems = 100
 
-// NewSchemaCheck describes what a change of the schema would do.
-func NewSchemaCheck(problems []notes.BrokenRule, misfits notes.PageOf[notes.Misfit]) SchemaCheck {
-	listed := problems[:min(MostProblems, len(problems))]
-	return SchemaCheck{BrokenRules(listed), len(problems) - len(listed), PageOf(misfits, NewMisfit)}
+// NewSchemaCheck describes what a change of the schema would do. It has these problems of the schema itself, and more that are only counted.
+func NewSchemaCheck(problems []notes.BrokenRule, more int, misfits notes.PageOf[notes.Misfit]) SchemaCheck {
+	listed := []notes.BrokenRule{}
+	for _, problem := range problems[:min(MostProblems, len(problems))] {
+		listed = append(listed, problem.Brief())
+	}
+	return SchemaCheck{BrokenRules(listed), len(problems) - len(listed) + more, PageOf(misfits, NewMisfit)}
 }
 
 // PropertyFilter reads NAME=VALUE, as the command line and the API take it.

@@ -914,7 +914,7 @@ func TestTheLogTellsNothingPrivate(t *testing.T) {
 	r.ask("POST", "/api/v2/notes", `{"title":"private-title"}`, helper).require(http.StatusConflict)
 	r.ask("POST", "/api/v2/notes", `{"private-field":1}`, helper).require(http.StatusBadRequest)
 	r.ask("PRIVATE-METHOD", "/healthz", "")
-	r.asOwner("PUT", "/api/v2/schema", `{"from":"private-revision","schema":{"kinds":[{"kind":"private","types":[{"type":"private-type"}]}],"properties":{}}}`).require(http.StatusConflict)
+	r.asOwner("PUT", "/api/v2/schema", `{"from":"private-revision","schema":{"today":null,"kinds":[{"kind":"private","types":[{"type":"private-type"}]}],"properties":{}}}`).require(http.StatusConflict)
 	r.asOwner("POST", "/api/v2/schema/types/rename", `{"from":"KNOTENSCHEMAFIRSTREVISION2","name":"private-type","new_name":"private"}`).require(http.StatusBadRequest)
 	r.asOwner("GET", "/api/v2/status", "")
 	r.connect("private-garbage\r\n\r\n").Close()

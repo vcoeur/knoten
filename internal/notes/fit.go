@@ -64,7 +64,7 @@ var reasonTexts = map[string]string{
 	ReasonNotFile:         "this is not a file: write attachment: and its hash",
 	ReasonSourceNotFound:  "no note has this title: a literature note needs a source that exists",
 	ReasonHasLiterature:   "a literature note has this source, so it must stay a source and cannot be deleted",
-	ReasonBadName:         "a name is one line of text without spaces around it",
+	ReasonBadName:         fmt.Sprintf("a name is one line of text, with at most %d bytes and without spaces around it", MaxNameSize),
 	ReasonReserved:        "knoten uses this property itself",
 	ReasonUnknownForm:     "there is no such form: use text, number, date, url, link or file",
 	ReasonNotForLinks:     "only links have a destination",
@@ -87,6 +87,7 @@ type BrokenRule struct {
 	// wholeHash is of Value before it was cut, to compare two problems. One note can have hundreds of thousands of them.
 	wholeHash uint64
 	isText    bool // Whether the value is a text in the note.
+	isBrief   bool // See Brief.
 	// found is the note that a link leads to, which the viewer can see, and needed is where the link may lead. Both are only for
 	// ReasonWrongKind and ReasonWrongType.
 	found  *linkedNote
@@ -99,32 +100,64 @@ func newBrokenRule(property, reason, value string) BrokenRule {
 	return BrokenRule{Property: property, Reason: reason, Value: Shorten(value), wholeHash: maphash.String(wholeSeed, value)}
 }
 
+// mostInList is how many bytes of each text a list of problems repeats. One page can have thousands of problems.
+const mostInList = 100
+
+// Brief returns the problem for a list: whatever it repeats of a note or a schema is cut, also in its String. An error is not cut like
+// this, so that a program can find the property that it is about.
+func (r BrokenRule) Brief() BrokenRule {
+	r.isBrief = true
+	r.Property, r.Value = r.shorten(r.Property), r.shorten(r.Value)
+	return r
+}
+
+func (r BrokenRule) mostShown() int {
+	if r.isBrief {
+		return mostInList
+	}
+	return MaxNameSize
+}
+
+func (r BrokenRule) shorten(text string) string { return shortenTo(text, r.mostShown()) }
+
 func (r BrokenRule) String() string {
 	if r.Value == "" {
-		return fmt.Sprintf("%s: %s", Shorten(r.Property), r.explanation())
+		return fmt.Sprintf("%s: %s", r.shorten(r.Property), r.explanation())
 	}
-	return fmt.Sprintf("%s, %q: %s", Shorten(r.Property), r.Value, r.explanation())
+	return fmt.Sprintf("%s, %q: %s", r.shorten(r.Property), r.Value, r.explanation())
 }
 
 func (r BrokenRule) explanation() string {
 	switch {
 	case r.Reason == ReasonNotDate && !r.isText:
 		return `a date must be a text, and this value is not: in a file, write it in quotes, such as "2023"`
+	case r.Reason == ReasonUnknownKind && r.Property != propertyKind:
+		return "a type or a link in the schema cannot have this kind: use source, literature, note or entity"
 	case r.Reason == ReasonWrongKind:
-		return fmt.Sprintf("it leads to a note of the kind %q, and the schema allows only %s", Shorten(r.found.kind), r.needed.describe())
+		return fmt.Sprintf("it leads to a note of the kind %q, and the schema allows only %s", r.shorten(r.found.kind), r.needed.describe(r.mostShown()))
 	case r.Reason == ReasonWrongType && r.found.typeName == "":
-		return "it leads to a note without a type, and the schema allows only " + r.needed.describe()
+		return "it leads to a note without a type, and the schema allows only " + r.needed.describe(r.mostShown())
 	case r.Reason == ReasonWrongType:
-		return fmt.Sprintf("it leads to a note of the type %q, and the schema allows only %s", Shorten(r.found.typeName), r.needed.describe())
+		return fmt.Sprintf("it leads to a note of the type %q, and the schema allows only %s", r.shorten(r.found.typeName), r.needed.describe(r.mostShown()))
 	}
 	return cmp.Or(reasonTexts[r.Reason], r.Reason)
 }
 
-func (d Destination) describe() string {
+// describe shows at most this many bytes of the kind and of the types. It reads no further types: a preview can have very many of them, and
+// makes this text for thousands of links.
+func (d Destination) describe(most int) string {
+	kind := fmt.Sprintf("the kind %q", shortenTo(d.Kind, most))
 	if len(d.Types) == 0 {
-		return fmt.Sprintf("the kind %q", d.Kind)
+		return kind
 	}
-	return fmt.Sprintf("the kind %q with the type %s", d.Kind, Shorten(`"`+strings.Join(d.Types, `" or "`)+`"`))
+	var types strings.Builder
+	for position, name := range d.Types {
+		if types.Len() > most {
+			break
+		}
+		types.WriteString([]string{`"`, ` or "`}[min(position, 1)] + name + `"`)
+	}
+	return kind + " with the type " + shortenTo(types.String(), most)
 }
 
 // ErrBreaksRules means that a note does not fit the schema, or that a schema is wrong. The error is a *BrokenRulesError.
@@ -162,25 +195,42 @@ func (e *BrokenRulesError) Error() string {
 // Unwrap makes errors.Is(err, ErrBreaksRules) true.
 func (e *BrokenRulesError) Unwrap() error { return ErrBreaksRules }
 
+// problemIdentity is the same for a problem before and after a change.
+type problemIdentity struct {
+	property, reason string
+	wholeHash        uint64
+}
+
+func (r BrokenRule) identity() problemIdentity {
+	return problemIdentity{r.Property, r.Reason, r.wholeHash}
+}
+
 // addedProblems returns what is wrong after a change and was not before.
 func addedProblems(before, after []BrokenRule) (added []BrokenRule) {
-	type identity struct {
-		property, reason string
-		wholeHash        uint64
-	}
-	identify := func(problem BrokenRule) identity {
-		return identity{problem.Property, problem.Reason, problem.wholeHash}
-	}
-	had := map[identity]bool{}
+	had := map[problemIdentity]bool{}
 	for _, problem := range before {
-		had[identify(problem)] = true
+		had[problem.identity()] = true
 	}
 	for _, problem := range after {
-		if !had[identify(problem)] {
+		if !had[problem.identity()] {
 			added = append(added, problem)
 		}
 	}
 	return added
+}
+
+// problemList keeps the first problems, and counts the others: one schema has room for hundreds of thousands.
+type problemList struct {
+	first []BrokenRule
+	more  int
+}
+
+func (l *problemList) add(problem BrokenRule) {
+	if len(l.first) == mostRefused {
+		l.more++
+		return
+	}
+	l.first = append(l.first, problem)
 }
 
 func isKindWithRules(kind string) bool {
@@ -281,7 +331,7 @@ func (j judge) problems(ctx context.Context, content Content) (problems []Broken
 		return nil, fmt.Errorf("read the properties: %w", err)
 	}
 	if !isKindWithRules(content.Kind) {
-		problems = append(problems, newBrokenRule("kind", ReasonUnknownKind, content.Kind))
+		problems = append(problems, newBrokenRule(propertyKind, ReasonUnknownKind, content.Kind))
 	} else {
 		problems = append(problems, j.typeProblems(content.Kind, values)...)
 	}

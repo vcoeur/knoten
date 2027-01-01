@@ -21,10 +21,10 @@ func (p *program) schemaCommand(root *cobra.Command) *cobra.Command {
 				return result{}, err
 			}
 			counts, err := v.notes.CountBySchema(ctx, v.viewer)
+			document, err := exchange.NewCountedSchema(schema, revisionID, counts, err)
 			if err != nil {
 				return result{}, err
 			}
-			document := exchange.NewSchema(schema, revisionID, &counts)
 			return result{data: document, text: schemaText(document)}, nil
 		})
 	command.AddCommand(p.schemaCommandsCommand(root))
@@ -39,15 +39,18 @@ func schemaText(schema exchange.Schema) string {
 		}
 	}
 	for _, kind := range schema.Kinds {
-		fmt.Fprintf(&text, "%s  (%s)\n", kind.Kind, countOf(*kind.Notes))
+		fmt.Fprintf(&text, "%s  (%s)\n", kind.Kind, countOf(kind.Notes))
 		line("requires", strings.Join(kind.Requires, ", "))
 		line("suggests", strings.Join(kind.Suggests, ", "))
 		for _, one := range kind.Types {
-			fmt.Fprintf(&text, "  %s  (%s)\n", one.Type, countOf(*one.Notes))
+			fmt.Fprintf(&text, "  %s  (%s)\n", one.Type, countOf(one.Notes))
 			line("for", one.MeantFor)
 			line("requires", strings.Join(one.Requires, ", "))
 			line("suggests", strings.Join(one.Suggests, ", "))
 		}
+	}
+	if slices.ContainsFunc(schema.Kinds, func(kind exchange.SchemaKind) bool { return kind.Notes == nil }) {
+		text.WriteString("\nThe notes are not counted, because that takes too long\n")
 	}
 	if schema.Today != nil {
 		fmt.Fprintf(&text, "\nThe note of the day has the type %s\n", *schema.Today)
@@ -59,11 +62,14 @@ func schemaText(schema exchange.Schema) string {
 	return text.String()
 }
 
-func countOf(notes int) string {
-	if notes == 1 {
+func countOf(notes *int) string {
+	switch {
+	case notes == nil:
+		return "not counted"
+	case *notes == 1:
 		return "1 note"
 	}
-	return fmt.Sprintf("%d notes", notes)
+	return fmt.Sprintf("%d notes", *notes)
 }
 
 func propertyText(property exchange.SchemaProperty) string {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // misfitsOf writes each note of the list with its problems.
@@ -45,7 +46,7 @@ func TestMisfits(t *testing.T) {
 		if must(t, one, err).Total != 4 || len(one.Items) != 1 || one.Items[0].ID != misfit.ID {
 			t.Errorf("page %d has %+v", position, one)
 		}
-		if misfit.ID == many.ID && (len(misfit.Problems) != mostListed || misfit.MoreProblems != 30-mostListed || misfit.Problems[0].Value != Shorten(strings.Repeat("x", 2*MaxNameSize))) {
+		if misfit.ID == many.ID && (len(misfit.Problems) != mostListed || misfit.MoreProblems != 30-mostListed || misfit.Problems[0].Value != strings.Repeat("x", mostInList)+"…") {
 			t.Errorf("%d problems and %d more", len(misfit.Problems), misfit.MoreProblems)
 		}
 	}
@@ -87,6 +88,84 @@ func TestMisfitsOfAnUnsavedSchema(t *testing.T) {
 	}, "Cosmos: authors wrong_type [[Kim]]")
 	if _, now := readSchemaOf(t, notebook); now != revisionID || len(schema.Types) != 12 {
 		t.Error("a preview changed the schema")
+	}
+}
+
+// Agents choose how long each text is, and one page can have thousands of problems.
+func TestProblemsInAListAreShort(t *testing.T) {
+	notebook := newLibrary(t)
+	longName, longTitle := "a"+strings.Repeat("é", 490), strings.Repeat("\"", 990)
+	importOld(t, notebook, 1, Content{Title: longTitle, Kind: strings.Repeat("k", MaxNameSize)})
+	importOld(t, notebook, 2, Content{Title: "Typed", Kind: KindEntity, Properties: propertiesOf(t, `{"type":"`+strings.Repeat("t", 5000)+`"}`)})
+	properties := propertiesOf(t, `{"type":"book","authors":["[[Typed]]",`+string(jsonText("[["+longTitle+"]]"))+`],"`+longName+`":"`+strings.Repeat("é", 400)+`"}`)
+	importOld(t, notebook, 3, Content{Title: "Wide", Kind: KindSource, Properties: properties})
+	types := slices.Repeat([]string{strings.Repeat("n", 5000)}, 3)
+	schema, _ := readSchemaOf(t, notebook)
+	schema.Properties[longName] = PropertyRule{Form: FormNumber}
+	schema.Properties["authors"] = PropertyRule{Form: FormLink, Several: true, To: &Destination{Kind: KindEntity, Types: types}}
+	requireShort := func(found PageOf[Misfit], err error, want int) {
+		t.Helper()
+		count := 0
+		for _, misfit := range must(t, found, err).Items {
+			for _, problem := range misfit.Problems {
+				count++
+				text := problem.String()
+				for _, part := range []string{problem.Property, problem.Value} {
+					if len(part) > mostInList+len("…") || !utf8.ValidString(part) {
+						t.Errorf("%s has the text %q", problem.Reason, part)
+					}
+				}
+				// Each quotation mark takes two bytes, and so the value twice its room.
+				if most := 5*mostInList + 200; len(text) > most || !strings.HasPrefix(text, problem.Property) {
+					t.Errorf("%s has a message of %d bytes: %s", problem.Reason, len(text), text)
+				}
+			}
+		}
+		if count != want {
+			t.Errorf("%d problems, want %d", count, want)
+		}
+	}
+	found, err := notebook.Misfits(t.Context(), Owner(), Page{})
+	requireShort(found, err, 4)
+	found, err = notebook.NewMisfits(t.Context(), Owner(), schema, Page{})
+	requireShort(found, err, 2) // The links of this note were wrong before.
+	schema.Properties["authors"] = PropertyRule{Form: FormLink, Several: true, To: &Destination{Kind: strings.Repeat("d", 5000)}}
+	found, err = notebook.NewMisfits(t.Context(), Owner(), schema, Page{})
+	requireShort(found, err, 3)
+
+	// An error keeps them, because a program looks for the property.
+	_, revisionID := readSchemaOf(t, notebook)
+	schema.Properties["authors"] = PropertyRule{Form: FormLink}
+	_, err = notebook.SaveSchema(t.Context(), Owner(), revisionID, schema)
+	must(t, 0, err)
+	_, err = notebook.Create(t.Context(), Owner(), Content{Title: "New", Kind: KindEntity, Properties: propertiesOf(t, `{"type":"topic","`+longName+`":"`+longName+`"}`)}, false)
+	requireReasons(t, "a save", err, longName+" not_a_number "+longName)
+}
+
+// The text of a problem names the types that a link may lead to, and a preview can have very many of them.
+func TestManyTypesDoNotSlowAList(t *testing.T) {
+	notebook := newLibrary(t)
+	schema, _ := readSchemaOf(t, notebook)
+	types := make([]string, 130_000)
+	for number := range types {
+		types[number] = fmt.Sprintf("%x", number)
+	}
+	schema.Properties["authors"] = PropertyRule{Form: FormLink, Several: true, To: &Destination{Kind: KindEntity, Types: types}}
+	found, err := notebook.NewMisfits(t.Context(), Owner(), schema, Page{})
+	if must(t, found, err).Total != 1 || len(found.Items[0].Problems) != 1 {
+		t.Fatalf("got %+v", found)
+	}
+	started := time.Now()
+	for range 200 * mostListed { // As many as a page of the server.
+		_ = found.Items[0].Problems[0].String()
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Errorf("it took %v", elapsed)
+	}
+	whole := found.Items[0].Problems[0]
+	whole.isBrief = false
+	if text := whole.String(); !strings.Contains(text, `the kind "entity" with the type "0" or "1" or "2"`) || !strings.HasSuffix(text, "…") || len(text) > MaxNameSize+200 {
+		t.Errorf("got %q", text)
 	}
 }
 

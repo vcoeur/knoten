@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/vcoeur/knoten/internal/exchange"
@@ -14,11 +15,27 @@ func readSchema(q *request) (any, error) {
 		return nil, err
 	}
 	counts, err := q.notes().CountBySchema(q.Context(), q.visitor.viewer)
-	return exchange.NewSchema(schema, revisionID, &counts), err
+	return exchange.NewCountedSchema(schema, revisionID, counts, err)
 }
 
 type checkSchemaRequest struct {
-	Schema *exchange.Schema `json:"schema"`
+	Schema *sentSchema `json:"schema"`
+}
+
+// sentSchema tells a "today" that is null from one that was left out.
+type sentSchema struct {
+	exchange.Schema
+	Today sentText `json:"today"`
+}
+
+type sentText struct {
+	isSent bool
+	text   *string
+}
+
+func (t *sentText) UnmarshalJSON(encoded []byte) error {
+	t.isSent = true
+	return json.Unmarshal(encoded, &t.text)
 }
 
 type saveSchemaRequest struct {
@@ -28,12 +45,15 @@ type saveSchemaRequest struct {
 
 var errNoSchemaRevision = failed(exchange.KindUsage, `"from" is needed: the revision of the schema that you read. Otherwise the change of someone else could be lost`)
 
-// rules refuses a schema without one of its parts, which would remove everything in that part.
+// rules refuses a schema without one of its parts, which would remove everything in that part, or switch off the note of the day.
 func (r checkSchemaRequest) rules() (schema notes.Schema, problems []notes.BrokenRule, err error) {
-	if r.Schema == nil || r.Schema.Kinds == nil || r.Schema.Properties == nil {
-		return schema, nil, failed(exchange.KindUsage, `"schema" is needed, with all of its "kinds" and "properties": what is left out is removed`)
+	if r.Schema == nil || r.Schema.Kinds == nil || r.Schema.Properties == nil || !r.Schema.Today.isSent {
+		return schema, nil, failed(exchange.KindUsage, `"schema" is needed, with all of its "kinds" and "properties", because what is left out is removed, `+
+			`and with "today", which is null if no type is for the note of the day`)
 	}
-	schema, problems = r.Schema.Rules()
+	sent := r.Schema.Schema
+	sent.Today = r.Schema.Today.text
+	schema, problems = sent.Rules()
 	return schema, problems, nil
 }
 
@@ -47,12 +67,12 @@ func checkSchema(q *request, body checkSchemaRequest) (any, error) {
 		return nil, err
 	}
 	return inTurn(func(q *request) (any, error) {
-		more, err := q.notes().CheckSchema(q.Context(), q.visitor.viewer, schema)
+		others, more, err := q.notes().CheckSchema(q.Context(), q.visitor.viewer, schema)
 		if err != nil {
 			return nil, err
 		}
 		misfits, err := q.notes().NewMisfits(q.Context(), q.visitor.viewer, schema, page)
-		return exchange.NewSchemaCheck(append(problems, more...), misfits), err
+		return exchange.NewSchemaCheck(append(problems, others...), more, misfits), err
 	})(q)
 }
 
@@ -65,11 +85,11 @@ func saveSchema(q *request, body saveSchemaRequest) (any, error) {
 		return nil, err
 	}
 	if len(problems) > 0 { // SaveSchema cannot know these, so what it would refuse is added here.
-		more, err := q.notes().CheckSchema(q.Context(), q.visitor.viewer, schema)
+		others, _, err := q.notes().CheckSchema(q.Context(), q.visitor.viewer, schema)
 		if err != nil {
 			return nil, err
 		}
-		problems = append(problems, more...)
+		problems = append(problems, others...)
 		return nil, &notes.BrokenRulesError{Problems: problems[:min(exchange.MostProblems, len(problems))]}
 	}
 	revisionID, err := q.notes().SaveSchema(q.Context(), q.visitor.viewer, body.From, schema)

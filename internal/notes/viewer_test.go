@@ -374,7 +374,8 @@ var steps = []step{
 		if err != nil {
 			return nil, err
 		}
-		return n.CheckSchema(ctx, v, schema)
+		problems, _, err := n.CheckSchema(ctx, v, schema)
+		return problems, err
 	}},
 	{"SaveSchema", func(ctx context.Context, n *Notebook, v Viewer, e example) (any, error) {
 		schema, revisionID, err := schemaWithout(ctx, n, v, "thing")
@@ -505,7 +506,7 @@ func schemaWithout(ctx context.Context, n *Notebook, v Viewer, typeName string) 
 var withoutNotes = map[string]bool{
 	"New": true, "Owner": true, "Access.String": true, "AccessNamed": true, "Agent": true, "IsAgentName": true, "Viewer.RequireOwner": true, "CheckObject": true, "ParseProperties": true, "Shorten": true, "WebAddressSubject": true, "LooksLikeWebAddress": true, "Properties.With": true, "Properties.WithOldKind": true, "Properties.String": true, "Properties.LinkTargets": true, "Properties.MarshalJSON": true,
 	"Properties.UnmarshalJSON": true, "Note.InTrash": true, "ConflictError.Error": true, "ConflictError.Unwrap": true,
-	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true, "BrokenRulesError.Error": true, "BrokenRulesError.Unwrap": true, "BrokenRule.String": true,
+	"TitleTakenError.Error": true, "TitleTakenError.Unwrap": true, "BrokenRulesError.Error": true, "BrokenRulesError.Unwrap": true, "BrokenRule.String": true, "BrokenRule.Brief": true,
 	"FixedProperties": true, "Schema.Property": true, "Schema.Suggested": true, "RequiredOfKind": true,
 }
 

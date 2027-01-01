@@ -178,7 +178,7 @@ func TestANewNameIsNamedOnce(t *testing.T) {
 			t.Errorf("%s names %s, want %s", name, got, want)
 		}
 	}
-	if problems := schema.problems(); len(problems) != 0 {
+	if problems := problemsOf(schema); len(problems) != 0 {
 		t.Errorf("the schema has the problems %v", problems)
 	}
 }

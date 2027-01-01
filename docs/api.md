@@ -863,6 +863,8 @@ GET /api/v2/conflicts?note=$NOTE
 - `value`: what is wrong, as it is written, or empty. Only its first 1000 bytes are there.
 - `message`: all of it as a sentence. It can change, so decide by `reason`.
 
+The answers of `schema/check` and `problems` are lists, and can have thousands of them. So there, `property`, `value` and each text that `message` repeats end after 100 bytes, with `…`. The error `invalid` has the whole `property`.
+
 | `reason` | About | Meaning |
 |---|---|---|
 | `unknown_kind` | Note, schema | There is no such kind. A schema cannot give a type to `inbox` |
@@ -897,7 +899,7 @@ Needs: **read**
 The schema, as `knoten schema --json` gives it. An agent gets only the numbers of the notes that it can see.
 
 - `kinds` has every kind. `requires` and `suggests` of a kind are for each of its notes, whatever its type. Those of a type come on top.
-- `notes` counts the notes of a kind or of a type. Those in the trash do not count.
+- `notes` counts the notes of a kind or of a type. Those in the trash do not count. It is null everywhere if counting takes too long, which very large properties can cause.
 - `form` is `text`, `number`, `date`, `url`, `link` or `file`. `several` allows a list. `to` says where a link may lead: no `types` means every type of this kind, and null means any note.
 - A property that is `fixed` is used by knoten itself, and cannot be changed.
 - `today` is the type of [the note of the day](#post-apiv2today), or null.
@@ -941,7 +943,7 @@ Needs: **owner**
 
 Replaces the schema. `from` is needed: the revision of the schema that you read. If it has changed since, the error is `conflict`, and nothing is saved.
 
-- `schema` has the form of the answer above, so you can read it, change it and send it back. **What you leave out of `kinds`, `properties` and `today` is removed.** `revision`, `notes`, `fixed`, the fixed properties as they are, and `requires` and `suggests` of a kind are not needed, and change nothing.
+- `schema` has the form of the answer above, so you can read it, change it and send it back. **What you leave out of `kinds` and `properties` is removed.** All three of `kinds`, `properties` and `today` must be there, or the error is `usage`: `"today": null` means that no type is for the note of the day. `revision`, `notes`, `fixed`, the fixed properties as they are, and `requires` and `suggests` of a kind are not needed, and change nothing.
 - A schema that is wrong gets `invalid` with `problems`. What was wrong before stops no other change.
 - A type that notes have cannot be removed. To change its name, [rename it](#post-apiv2schematypesrename): another name here means that the old type is gone.
 - No note changes. Those that no longer fit are in [the list of problems](#get-apiv2problems).
@@ -1188,7 +1190,7 @@ GET /api/v2/problems
 
 Needs: **append**
 
-The note of a day, whose title is its date. If there is none, it is made with the type that the schema has for it in `today`, and `changed` is true. `day` is needed: the date where you are, because the server can be in another time zone. If the schema has no such type, the error is `invalid`. The answer leaves the body out.
+The note of a day, whose title is its date. If there is none, it is made with the type that the schema has for it in `today`, and `changed` is true. `day` is needed: the date where you are, because the server can be in another time zone. If the schema has no such type, the error is `invalid`. If this type requires more than `date`, the error is `invalid` too, with what is missing in `problems`: make the note with [`POST /api/v2/notes`](#post-apiv2notes) then. The answer leaves the body out.
 
 ```http
 POST /api/v2/today

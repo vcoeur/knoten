@@ -1,12 +1,15 @@
 package exchange
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/vcoeur/knoten/internal/notes"
+	"github.com/vcoeur/knoten/internal/turns"
 )
 
 // What was read can be sent back without changing anything, also what only a later version or a merge can have put there.
@@ -74,8 +77,26 @@ func TestRulesOfASchema(t *testing.T) {
 
 func TestManyProblemsOfASchema(t *testing.T) {
 	problems := make([]notes.BrokenRule, 250)
-	if got := NewSchemaCheck(problems, notes.PageOf[notes.Misfit]{}); len(got.Problems) != 100 || got.MoreProblems != 150 || got.Data == nil {
+	if got := NewSchemaCheck(problems, 7, notes.PageOf[notes.Misfit]{}); len(got.Problems) != 100 || got.MoreProblems != 157 || got.Data == nil {
 		t.Errorf("%d problems are listed, and %d more", len(got.Problems), got.MoreProblems)
+	}
+}
+
+func TestASchemaThatTakesTooLongToCount(t *testing.T) {
+	schema := notes.Schema{Types: map[string]notes.TypeRule{"idea": {Kind: notes.KindNote}}}
+	described, err := NewCountedSchema(schema, "REVISION", notes.NoteCounts{}, notes.ErrTooSlow)
+	if err != nil || described.Revision != "REVISION" || described.Kinds[2].Types[0].Type != "idea" {
+		t.Errorf("got %+v, %v", described, err)
+	}
+	for _, kind := range described.Kinds {
+		if kind.Notes != nil || len(kind.Types) > 0 && kind.Types[0].Notes != nil {
+			t.Errorf("%s has numbers", kind.Kind)
+		}
+	}
+	for _, failure := range []error{context.Canceled, errors.New("broken"), turns.ErrBusy} {
+		if _, err := NewCountedSchema(schema, "REVISION", notes.NoteCounts{}, failure); err != failure {
+			t.Errorf("%v became %v", failure, err)
+		}
 	}
 }
 

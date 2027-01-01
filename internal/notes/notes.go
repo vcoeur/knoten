@@ -46,7 +46,11 @@ type ConflictError struct {
 }
 
 func (e *ConflictError) Error() string {
-	return fmt.Sprintf("%v (the current revision is %s)", ErrConflict, e.Current.RevisionID)
+	message := ErrConflict.Error()
+	if e.Current.ID == SchemaID {
+		message = "the schema has changed since the revision that this change started from"
+	}
+	return fmt.Sprintf("%s (the current revision is %s)", message, e.Current.RevisionID)
 }
 
 // Unwrap makes errors.Is(err, ErrConflict) true.
@@ -260,7 +264,8 @@ type scanner interface {
 	Scan(...any) error
 }
 
-// queryAll returns what read makes of each row. The result is never nil, so that it becomes an empty JSON list.
+// queryAll returns what read makes of each row. The result is never nil, so that it becomes an empty JSON list. read must not run the same
+// statement again: a statement that is kept has one result at a time.
 func queryAll[T any](s *session, read func(scanner) (T, error), query string, arguments ...any) ([]T, error) {
 	var rows *sql.Rows
 	var err error

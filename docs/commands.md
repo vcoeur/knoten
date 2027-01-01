@@ -77,7 +77,9 @@ Text for people never contains control characters from notes: they are shown as 
  "properties": {"authors": {"form": "link", "several": true, "to": {"kind": "entity", "types": ["person", "organization"]}, "fixed": false}}}
 ```
 
-[The API](api.md#get-apiv2schema) describes each field. An agent gets only the numbers of the notes that it can see. No command changes the schema.
+[The API](api.md#get-apiv2schema) describes each field. An agent gets only the numbers of the notes that it can see. If counting takes too long, `notes` is `null` everywhere, and the schema is still there. No command changes the schema.
+
+`knoten problems` shows only the first 100 bytes of each text in a problem: read the note for the rest.
 
 ## Write
 

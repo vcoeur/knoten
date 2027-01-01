@@ -96,26 +96,76 @@ func TestTheSchemaOfTheOwner(t *testing.T) {
 	} {
 		answer.require(answer.status, wrong, `"property":"type book","reason":"unknown_property","value":"nothing"`, `"reason":"similar_name"`)
 	}
-	empty := `{"kinds":[],"properties":{}}`
+	empty := `{"today":null,"kinds":[],"properties":{}}`
 	r.asOwner("PUT", "/api/v2/schema", `{"from":"`+second+`","schema":`+empty+`}`).require(http.StatusBadRequest, `"property":"type book","reason":"in_use"`)
-	twice := `{"kinds":[{"kind":"note","types":[{"type":"a"},{"type":"a"}]}],"properties":{}}`
+	twice := `{"today":null,"kinds":[{"kind":"note","types":[{"type":"a"},{"type":"a"}]}],"properties":{}}`
 	r.asOwner("PUT", "/api/v2/schema", `{"from":"`+second+`","schema":`+twice+`}`).require(http.StatusBadRequest, `"reason":"repeated"`, `"reason":"in_use"`)
-	often := `{"kinds":[{"kind":"note","types":[{"type":"a"}` + strings.Repeat(`,{"type":"a"}`, 150) + `]}],"properties":{}}`
+	often := `{"today":null,"kinds":[{"kind":"note","types":[{"type":"a"}` + strings.Repeat(`,{"type":"a"}`, 150) + `]}],"properties":{}}`
 	if refused := r.asOwner("PUT", "/api/v2/schema", `{"from":"`+second+`","schema":`+often+`}`).require(http.StatusBadRequest); strings.Count(refused.body, `"reason":"repeated"`) != 100 {
 		t.Errorf("an error should list 100 problems: %s", refused.body)
 	}
 	r.asOwner("POST", "/api/v2/schema/check", `{"schema":`+twice+`}`).require(http.StatusOK, `"reason":"repeated"`, `"reason":"in_use"`)
 
-	for _, sent := range []string{`{}`, `{"kinds":[]}`, `{"properties":{}}`, `{"kinds":null,"properties":{}}`, `null`} {
+	for _, sent := range []string{`{}`, `{"today":null,"kinds":[]}`, `{"today":null,"properties":{}}`, `{"today":null,"kinds":null,"properties":{}}`, `{"kinds":[],"properties":{}}`, `null`} {
 		r.asOwner("POST", "/api/v2/schema/check", `{"schema":`+sent+`}`).require(http.StatusBadRequest, `"error":"usage"`)
 		r.asOwner("PUT", "/api/v2/schema", `{"from":"`+second+`","schema":`+sent+`}`).require(http.StatusBadRequest, `"error":"usage"`)
 	}
 	r.asOwner("PUT", "/api/v2/schema", `{"schema":`+empty+`}`).require(http.StatusBadRequest, `"error":"usage"`, "from")
-	r.asOwner("POST", "/api/v2/schema/check", `{"schema":{"kinds":[{"kind":"note","colour":1}],"properties":{}}}`).require(http.StatusBadRequest, `"error":"invalid"`)
+	r.asOwner("POST", "/api/v2/schema/check", `{"schema":{"today":null,"kinds":[{"kind":"note","colour":1}],"properties":{}}}`).require(http.StatusBadRequest, `"error":"invalid"`)
 	r.asOwner("POST", "/api/v2/schema/check?limit=201", `{"schema":`+empty+`}`).require(http.StatusBadRequest, `"error":"usage"`)
 	r.asOwner("POST", "/api/v2/schema/check", `{"schema":{"kinds":[],"properties":{},"today":"`+strings.Repeat("x", 1<<20)+`"}}`).require(http.StatusRequestEntityTooLarge, `"error":"over_limit"`)
 	if now := r.schemaAs(owner...); now.Revision != second {
 		t.Error("a refused schema was saved")
+	}
+}
+
+// The pages find the field of a refused save by its property, so an error has it whole. In a list, there can be thousands.
+func TestOnlyAnErrorHasLongNames(t *testing.T) {
+	r := newServer(t)
+	long := strings.Repeat("n", 900)
+	schema := r.schemaAs(r.logIn())
+	schema.Properties[long] = exchange.SchemaProperty{Form: long}
+	refused := r.saveSchema(schema.Revision, schema).require(http.StatusBadRequest)
+	checked := r.asOwner("POST", "/api/v2/schema/check", inJSON(map[string]any{"schema": schema})).require(http.StatusOK)
+	if whole := "property " + long; refused.text("problems.0.property") != whole || refused.text("problems.0.value") != long || !strings.HasPrefix(refused.text("message"), "the rules for notes do not allow this: "+whole) {
+		t.Errorf("an error has %s", refused.body)
+	}
+	property, value := ("property " + long)[:100]+"…", long[:100]+"…"
+	checked.require(http.StatusOK, `{"property":"`+property+`","reason":"unknown_form","value":"`+value+`","message":"`+property+`, \"`+value+`\": there is no such form`)
+}
+
+// "today" is a part of the schema like the others, so leaving it out would change something without a word.
+func TestTodayIsSentWithTheSchema(t *testing.T) {
+	r := newServer(t)
+	from := r.schemaAs(r.logIn()).Revision
+	const rest = `"kinds":[{"kind":"note","types":[{"type":"day"}]}],"properties":{}`
+	r.asOwner("PUT", "/api/v2/schema", `{"from":"`+from+`","schema":{`+rest+`}}`).require(http.StatusBadRequest, `"error":"usage"`, `\"today\"`)
+	r.asOwner("PUT", "/api/v2/schema", `{"from":"`+from+`","schema":{"today":5,`+rest+`}}`).require(http.StatusBadRequest, `"error":"invalid"`, "today", "number")
+	from = r.asOwner("PUT", "/api/v2/schema", `{"from":"`+from+`","schema":{"today":"day",`+rest+`}}`).require(http.StatusOK).text("revision")
+	r.asOwner("GET", "/api/v2/schema", "").require(http.StatusOK, `"today":"day"`)
+	r.asOwner("PUT", "/api/v2/schema", `{"from":"`+from+`","schema":{"today":null,`+rest+`}}`).require(http.StatusOK, `"changed":true`)
+	r.asOwner("GET", "/api/v2/schema", "").require(http.StatusOK, `"today":null`)
+}
+
+// Agents can write notes that take long to count, and nobody can write without the schema.
+func TestTheSchemaWithoutNumbers(t *testing.T) {
+	r := newServer(t, func(s *settings) { s.limits.agentSearch = 300 * time.Millisecond })
+	agent := r.token("helper", notes.ReadAccess)
+	r.schemaAs(agent) // So that the next call only has to count.
+	err := r.Store.Write(t.Context(), func(transaction *sql.Tx) error {
+		_, err := transaction.Exec(`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100)
+			INSERT INTO notes (id, revision_id, hidden, created_at, updated_at, title, title_key, kind, aliases, properties, body)
+			SELECT 'n' || x, (SELECT revision_id FROM notes LIMIT 1), 0, 1, 1, 't' || x, 't' || x, 'note', '[]',
+				'{"many":[' || replace(hex(zeroblob(400000)), '00', '0,') || '0],"type":"idea"}', '' FROM c`)
+		return err
+	})
+	check(t, 0, err)
+	schema := r.schemaAs(agent)
+	if idea := typeIn(schema, "note", "idea"); idea.Notes != nil || schema.Kinds[0].Notes != nil || schema.Revision == "" {
+		t.Errorf("got %+v", schema)
+	}
+	if schema = r.schemaAs(r.logIn()); *typeIn(schema, "note", "idea").Notes != 100 {
+		t.Errorf("the owner gets %+v", schema.Kinds[2])
 	}
 }
 
@@ -141,7 +191,7 @@ func TestTheSchemaForAgents(t *testing.T) {
 		if now := r.schemaAs(agent); now.Revision != schema.Revision {
 			t.Errorf("%s has changed the schema", level)
 		}
-		invalid := r.ask("POST", "/api/v2/schema/check", `{"schema":{"kinds":[{"kind":"note","types":[{"type":"x\u001b[2J\nname","requires":["`+strings.Repeat("y", 3000)+`"]}]}],"properties":{}}}`, agent)
+		invalid := r.ask("POST", "/api/v2/schema/check", `{"schema":{"today":null,"kinds":[{"kind":"note","types":[{"type":"x\u001b[2J\nname","requires":["`+strings.Repeat("y", 3000)+`"]}]}],"properties":{}}}`, agent)
 		if invalid.require(http.StatusOK, `"reason":"bad_name"`, `"reason":"unknown_property"`); len(invalid.body) > 20_000 {
 			t.Errorf("a hostile schema gives %d bytes", len(invalid.body))
 		}
@@ -149,7 +199,7 @@ func TestTheSchemaForAgents(t *testing.T) {
 }
 
 func TestCheckingASchemaTakesATurn(t *testing.T) {
-	const body = `{"schema":{"kinds":[],"properties":{}}}`
+	const body = `{"schema":{"today":null,"kinds":[],"properties":{}}}`
 	r := newServer(t, func(s *settings) { s.limits.turn = 20 * time.Millisecond })
 	helper := r.token("helper", notes.ReadAccess)
 	done, err := r.searches.Take(t.Context(), "other", 0)
@@ -211,6 +261,29 @@ func TestARenameWhileTheDatabaseIsLocked(t *testing.T) {
 	close(release)
 	check(t, 0, <-ended)
 	r.ask("POST", "/api/v2/schema/types/rename", body, login, r.origin()).require(http.StatusOK, `"notes":3`)
+}
+
+// A rename of many notes takes longer than other calls may. Here it is the other program that takes long.
+func TestARenameMayTakeLong(t *testing.T) {
+	const ordinary = time.Second
+	r := newServer(t, func(s *settings) { s.limits.work = ordinary })
+	r.createBooks()
+	login := r.logIn()
+	for what, names := range map[string]string{"types": `"name":"book","new_name":"tome"`, "properties": `"name":"authors","new_name":"writers"`} {
+		from := r.schemaAs(login).Revision
+		isHeld, ended := make(chan struct{}), make(chan error, 1)
+		other := openStore(t, storePath(t, r), r.key, store.Open)
+		go func() {
+			ended <- other.Write(t.Context(), func(*sql.Tx) error {
+				close(isHeld)
+				time.Sleep(2 * ordinary)
+				return nil
+			})
+		}()
+		<-isHeld
+		r.ask("POST", "/api/v2/schema/"+what+"/rename", `{"from":"`+from+`",`+names+`}`, login, r.origin()).require(http.StatusOK, `"notes":3`)
+		check(t, 0, <-ended)
+	}
 }
 
 // Two devices change one type. The server keeps its version, and a page can show both and save either.
@@ -291,6 +364,14 @@ func TestTodayOverHTTP(t *testing.T) {
 	r.asOwner("POST", "/api/v2/schema/types/rename", `{"from":"`+revision+`","name":"journal","new_name":"diary"}`).require(http.StatusOK)
 	r.asOwner("POST", "/api/v2/today", `{"day":"2027-01-03"}`).require(http.StatusOK, `"changed":true`)
 	r.asOwner("GET", "/api/v2/notes?type=diary", "").require(http.StatusOK, "2027-01-03", `"total":1}`)
+}
+
+func TestTodayOfATypeThatRequiresMore(t *testing.T) {
+	r := newServer(t)
+	changeSchema(t, r.Notes, func(schema notes.Schema) {
+		schema.Types["journal"] = notes.TypeRule{Kind: notes.KindNote, Requires: []string{"date", "rating"}}
+	})
+	r.asOwner("POST", "/api/v2/today", `{"day":"2027-01-02"}`).require(http.StatusBadRequest, `"error":"invalid"`, `"problems":[{"property":"rating","reason":"missing"`)
 }
 
 func TestTodayWithoutAType(t *testing.T) {

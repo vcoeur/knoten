@@ -301,14 +301,17 @@ func insertLiterature(t *testing.T, notebook *Notebook, count int, properties st
 func TestTheFirstLiteratureNoteIsNamed(t *testing.T) {
 	notebook := newNotebook(t)
 	createAs(t, notebook, Owner(), Content{Title: "Target", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
-	insertLiterature(t, notebook, 3, `{"source":"[[Target]]"}`)
+	insertLiterature(t, notebook, 4, `{"source":"[[Target]]"}`)
 	executeSQL(t, notebook, `UPDATE notes SET title_key = 'a' WHERE id = 'n3'`)
 	executeSQL(t, notebook, `UPDATE note_properties SET value_key = 'elsewhere' WHERE note = (SELECT number FROM notes WHERE id = 'n3')`)
 	executeSQL(t, notebook, `UPDATE notes SET title = 'T', title_key = 't' WHERE id = 'n1'`)
 	executeSQL(t, notebook, `UPDATE notes SET title = 't', title_key = 't' WHERE id = 'n2'`)
-	for turn, want := range []string{"T", "t"} {
-		if turn == 1 {
+	for turn, want := range []string{"T", "t", "S"} {
+		switch turn {
+		case 1:
 			executeSQL(t, notebook, `UPDATE notes SET id = 'n9' WHERE id = 'n1'`)
+		case 2: // The first title has the last id.
+			executeSQL(t, notebook, `UPDATE notes SET id = 'n99', title = 'S', title_key = 's' WHERE id = 'n4'`)
 		}
 		target := noteTitled(t, notebook, "Target")
 		_, err := notebook.Delete(t.Context(), Owner(), target.ID, target.RevisionID)
@@ -318,7 +321,7 @@ func TestTheFirstLiteratureNoteIsNamed(t *testing.T) {
 
 // Only a link is a source, and those of other properties never are. Nothing else in a note can keep its source from being found.
 func TestWhatCountsAsASource(t *testing.T) {
-	many := `["` + strings.Repeat(`x","`, MaxPropertyValues) + `"]`
+	many, longAlias := `["`+strings.Repeat(`x","`, MaxPropertyValues)+`"]`, strings.Repeat("t", MaxNameSize-2)
 	for properties, isSource := range map[string]bool{
 		`{"source":"[[Target]]"}`:                         true,
 		`{"source":" [[TARGET#Page 3|it]] "}`:             true,
@@ -329,9 +332,14 @@ func TestWhatCountsAsASource(t *testing.T) {
 		`{"other":{"source":"[[Target]]"}}`:               false,
 		`{"other":"[[Target]]","source":"[[Elsewhere]]"}`: false,
 		`{"other":"[[Target]]","source":5e10384}`:         false,
+		// Longer than a name can be, as written.
+		`{"source":"[[Target|` + strings.Repeat("x", MaxNameSize) + `]]"}`: true,
+		`{"source":"[[Target#` + strings.Repeat("x", MaxNameSize) + `]]"}`: true,
+		`{"source":"[[Target]]` + strings.Repeat(" ", MaxNameSize) + `"}`:  true,
+		`{"source":"[[` + longAlias + `]]"}`:                               true,
 	} {
 		notebook := newNotebook(t)
-		target := createAs(t, notebook, Owner(), Content{Title: "Target", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
+		target := createAs(t, notebook, Owner(), Content{Title: "Target", Aliases: []string{longAlias}, Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
 		insertLiterature(t, notebook, 1, propertiesOf(t, properties).String())
 		_, err := notebook.Delete(t.Context(), Owner(), target.ID, target.RevisionID)
 		if errors.Is(err, ErrBreaksRules) != isSource || !isSource && err != nil {

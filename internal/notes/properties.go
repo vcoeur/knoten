@@ -163,7 +163,7 @@ type propertyValue struct {
 
 // values returns what a filter can find, by name and position. The type comes first, then the source and then the other names in their sorted
 // order, until there are MaxPropertyValues or MaxPropertyValuesSize: so every device leaves out the same ones, and never the type of a note or
-// the source of a literature note. A name or a value that is too long is left out too.
+// the source of a literature note. A name that is too long is left out too, and so is a value, except a link.
 func (p Properties) values() []propertyValue {
 	if p.canonical == "" {
 		return nil
@@ -214,11 +214,11 @@ func (p Properties) values() []propertyValue {
 func valueKey(value any) (key string, isLink bool) {
 	switch value := value.(type) {
 	case string:
+		if key, isLink := keyOfLink(value); isLink {
+			return key, true // Also of a long one, whose label or heading can be long: the rules accept it as a source.
+		}
 		if len(value) > MaxNameSize {
 			return "", false
-		}
-		if key, isLink := keyOfLink(value); isLink {
-			return key, true
 		}
 		if key = fold(strings.TrimSpace(value)); len(key) > MaxNameSize {
 			return "", false

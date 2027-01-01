@@ -67,11 +67,13 @@ const (
 
 // Shorten cuts a text for a message. Every text that a visitor of the server chose goes through it before a message repeats it. A name
 // that is allowed is never cut.
-func Shorten(text string) string {
-	if len(text) <= MaxNameSize {
+func Shorten(text string) string { return shortenTo(text, MaxNameSize) }
+
+func shortenTo(text string, most int) string {
+	if len(text) <= most {
 		return text
 	}
-	return strings.ToValidUTF8(text[:MaxNameSize], "") + "…"
+	return strings.ToValidUTF8(text[:most], "") + "…"
 }
 
 // cleanTitle removes the spaces around a title and refuses one that a link could not name.

@@ -79,9 +79,14 @@ func requireReasons(t *testing.T, action string, err error, want ...string) {
 	}
 }
 
+func problemsOf(schema Schema) (problems []BrokenRule) {
+	schema.problems(func(problem BrokenRule) { problems = append(problems, problem) })
+	return problems
+}
+
 func TestStartSchemaFitsItsOwnRules(t *testing.T) {
 	schema, _ := readSchemaOf(t, newNotebook(t))
-	if problems := schema.problems(); len(problems) > 0 {
+	if problems := problemsOf(schema); len(problems) > 0 {
 		t.Errorf("got %+v", problems)
 	}
 	for name, kind := range map[string]string{"web": KindSource, "article": KindSource, "book": KindSource, "media": KindSource, "document": KindSource,
@@ -105,7 +110,7 @@ func TestSaveSchema(t *testing.T) {
 	save := func(startedFrom string, change func(*Schema)) (string, error) {
 		changed, _ := readSchemaOf(t, notebook)
 		change(&changed)
-		problems, err := notebook.CheckSchema(t.Context(), Owner(), changed)
+		problems, _, err := notebook.CheckSchema(t.Context(), Owner(), changed)
 		must(t, 0, err)
 		revisionID, err := notebook.SaveSchema(t.Context(), Owner(), startedFrom, changed)
 		if (len(problems) > 0) != (len(reasonsOf(err)) > 0) {
@@ -128,6 +133,9 @@ func TestSaveSchema(t *testing.T) {
 	}
 	_, err = save(first, func(s *Schema) { s.Today = "idea" })
 	requireError(t, "a change of an older schema", err, ErrConflict)
+	if text := err.Error(); !strings.HasPrefix(text, "the schema has changed since ") || !strings.Contains(text, second) {
+		t.Errorf("a change of an older schema: %s", text)
+	}
 
 	for name, test := range map[string]struct {
 		change func(*Schema)
@@ -179,6 +187,65 @@ func TestSaveSchema(t *testing.T) {
 		t.Errorf("the schema has %d revisions, want 3", history)
 	}
 	requireHealthy(t, notebook)
+}
+
+// An agent can send a preview of 1 MB in which one long name has very many problems.
+func TestManyProblemsOfOneEntryNeedLittleMemory(t *testing.T) {
+	const count, most = 300_000, 40 << 20
+	notebook := newNotebook(t)
+	name, wrong := strings.Repeat("n", 5900), make([]string, count)
+	for what, schema := range map[string]Schema{
+		"property": {Properties: map[string]PropertyRule{name: {Form: FormLink, To: &Destination{Kind: KindNote, Types: wrong}}}},
+		"type":     {Types: map[string]TypeRule{name: {Kind: KindNote, Requires: wrong}}},
+	} {
+		var problems []BrokenRule
+		var more int
+		var err error
+		memory := highestMemory(func() {
+			problems, more, err = notebook.CheckSchema(t.Context(), Agent("robot", ReadAccess), schema)
+		})
+		if must(t, problems, err); len(problems) != mostRefused || len(problems)+more != count+1 { // With the name itself.
+			t.Errorf("%s: %d problems and %d more", what, len(problems), more)
+		}
+		t.Logf("%s: %.1f MB", what, float64(memory)/(1<<20))
+		if memory > most {
+			t.Errorf("%s: %d MB of memory, want at most %d", what, memory>>20, most>>20)
+		}
+	}
+}
+
+// Sync can leave more problems than an error lists. A new one after them is still found.
+func TestANewProblemAfterManyOldOnes(t *testing.T) {
+	notebook := newNotebook(t)
+	old := make([]string, 2*mostRefused)
+	for number := range old {
+		old[number] = fmt.Sprint("gone ", number)
+	}
+	encoded, err := json.Marshal(TypeRule{Kind: KindNote, Requires: old})
+	strange, withErr := schemaNoteOf(t, notebook).Properties.With(map[string]json.RawMessage{"type a": must(t, encoded, err)}, nil)
+	replaceSchema(t, notebook, must(t, strange, withErr))
+	schema, revisionID := readSchemaOf(t, notebook)
+	schema.Types["z"] = TypeRule{Kind: KindNote, Requires: []string{"nothing"}}
+	_, err = notebook.SaveSchema(t.Context(), Owner(), revisionID, schema)
+	requireReasons(t, "one more", err, "type z unknown_property nothing")
+}
+
+func TestSentencesAboutASchema(t *testing.T) {
+	schema := Schema{Types: map[string]TypeRule{"scrap": {Kind: KindInbox}, strings.Repeat("x", 1500): {Kind: KindNote}}}
+	var texts []string
+	for _, problem := range problemsOf(schema) {
+		texts = append(texts, problem.explanation())
+	}
+	want := []string{"a type or a link in the schema cannot have this kind: use source, literature, note or entity", "a name is one line of text, with at most 1000 bytes and without spaces around it"}
+	if !slices.Equal(texts, want) {
+		t.Errorf("got %q", texts)
+	}
+	notebook := newNotebook(t)
+	importOld(t, notebook, 1, Content{Title: "Old", Kind: "permanent"})
+	found, err := notebook.Misfits(t.Context(), Owner(), Page{})
+	if text := must(t, found, err).Items[0].Problems[0].String(); !strings.HasSuffix(text, "use source, literature, note, entity or inbox") {
+		t.Errorf("a note has the problem %s", text)
+	}
 }
 
 // A later version can add what this one does not know. A change of something else must keep it, byte for byte.
@@ -272,7 +339,6 @@ func replaceSchema(t *testing.T, notebook *Notebook, properties Properties) {
 	must(t, 0, err)
 }
 
-// Two devices can remove and use the same thing. What that leaves must stop neither the notes nor the next change of the schema.
 func TestHistoryOfTheSchema(t *testing.T) {
 	notebook := newNotebook(t)
 	note := createNote(t, notebook, "Tree", "")
@@ -313,6 +379,7 @@ func TestRequiredOfKind(t *testing.T) {
 	}
 }
 
+// Two devices can remove and use the same thing. What that leaves must stop neither the notes nor the next change of the schema.
 func TestSchemaWithGaps(t *testing.T) {
 	notebook := newNotebook(t)
 	without, err := schemaNoteOf(t, notebook).Properties.With(nil, []string{"property authors", "type journal", "type person"})

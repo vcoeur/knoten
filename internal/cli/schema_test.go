@@ -3,6 +3,9 @@ package cli
 import (
 	"strings"
 	"testing"
+
+	"github.com/vcoeur/knoten/internal/exchange"
+	"github.com/vcoeur/knoten/internal/notes"
 )
 
 func TestFilters(t *testing.T) {
@@ -42,6 +45,28 @@ func TestAProblemControlsNoTerminal(t *testing.T) {
 	h.json("problems").require("data.0.problems.0.value", "\x1b[2J")
 	if got := h.succeed("problems"); strings.Contains(got, "\x1b") || !strings.Contains(got, "Oak\n    url, ") {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestManyAndLongProblems(t *testing.T) {
+	h := newVault(t)
+	h.createMisfit("Oak", "--set-property-json", `url=["`+strings.Repeat("é", 300)+`"`+strings.Repeat(`,"oak"`, 24)+`]`)
+	shown := strings.Repeat("é", 50) + "…"
+	h.json("problems").require("data.0.problems.0.value", shown)
+	h.json("problems").require("data.0.more_problems", "5")
+	if text := h.succeed("problems"); strings.Count(text, "    url, ") != 20 || !strings.Contains(text, "    and 5 more\n") || !strings.Contains(text, `url, "`+shown+`": `) {
+		t.Errorf("got %s", text)
+	}
+}
+
+func TestASchemaWithoutNumbers(t *testing.T) {
+	schema := notes.Schema{Types: map[string]notes.TypeRule{"idea": {Kind: notes.KindNote}}}
+	text := schemaText(exchange.NewSchema(schema, "", nil))
+	if !strings.Contains(text, "note  (not counted)\n") || !strings.Contains(text, "  idea  (not counted)\n") || !strings.Contains(text, "\nThe notes are not counted, because that takes too long\n") {
+		t.Errorf("got %s", text)
+	}
+	if text = schemaText(exchange.NewSchema(schema, "", &notes.NoteCounts{})); strings.Contains(text, "not counted") {
+		t.Errorf("got %s", text)
 	}
 }
 

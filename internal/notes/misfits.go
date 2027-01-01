@@ -8,7 +8,7 @@ import (
 // Misfit is a note that does not fit the schema.
 type Misfit struct {
 	Summary
-	// Problems are the first of them, and MoreProblems counts the others.
+	// Problems are the first of them, each as BrokenRule.Brief gives it, and MoreProblems counts the others.
 	Problems     []BrokenRule
 	MoreProblems int
 }
@@ -83,5 +83,8 @@ func (n *Notebook) misfits(ctx context.Context, viewer Viewer, page Page, with f
 // newMisfit keeps only the problems that it lists in memory.
 func newMisfit(note Summary, problems []BrokenRule) Misfit {
 	listed := slices.Clone(problems[:min(mostListed, len(problems))])
+	for position, problem := range listed {
+		listed[position] = problem.Brief()
+	}
 	return Misfit{note, listed, len(problems) - len(listed)}
 }

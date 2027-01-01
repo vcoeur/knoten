@@ -137,7 +137,7 @@ All checks of one save have 5 seconds together, because they hold the lock for w
 
 #### Notes that do not fit
 
-`Misfits` in `misfits.go` lists the notes that break a rule, page by page, the last created first. Sync, an import and a change of the schema can leave such notes, and so can a change of another note: a literature note is in the list as soon as its source is gone, also if only an alias was removed. Nothing is stored about it: each call judges all notes again. A page has at most 20 problems of each note, and the number of the others. Notes in the inbox and in the trash are not in it.
+`Misfits` in `misfits.go` lists the notes that break a rule, page by page, the last created first. Sync, an import and a change of the schema can leave such notes, and so can a change of another note: a literature note is in the list as soon as its source is gone, also if only an alias was removed. Nothing is stored about it: each call judges all notes again. A page has at most 20 problems of each note, and the number of the others. Each text in them is cut after 100 bytes, or an agent could make a page of 100 MB. Notes in the inbox and in the trash are not in it.
 
 `NewMisfits` does the same for a schema that is not saved yet, and lists only what the change would make wrong.
 
@@ -258,7 +258,7 @@ A list and a search can keep the notes of a type, and those with certain propert
 - **Case and accents do not count in a value**, but they do in the name of the property.
 - **A link is found by the title and by every alias of the note that it leads to**, or by what is written in it if it leads nowhere. Accents count there, as in every title. Only a value that is one link and nothing else is a link here.
 - **A year or a month also finds the dates in it**: `2023` finds `2023-05-14`.
-- The first 5,000 values of a note are recorded, up to 1 MB together with the name of each: `type` first, then `source`, and then in the order of the sorted names. So the type of a note and the source of a literature note are always there. A name or a value of more than 1,000 bytes is left out. No note is refused because of this.
+- The first 5,000 values of a note are recorded, up to 1 MB together with the name of each: `type` first, then `source`, and then in the order of the sorted names. So the type of a note and the source of a literature note are always there. A name of more than 1,000 bytes is left out, and so is such a value, except a link: its title is recorded, however long its text or heading is. No note is refused because of this.
 - A link to a hidden note is for an agent the same as one that leads nowhere, so it finds such a link only by what is written in it.
 
 ### Attachments
@@ -334,7 +334,7 @@ The rules for both sides are in `internal/notes/`: the comment at the start of `
 
 The merge starts from the newest revision that both versions share. There can be several, none of them before another: two devices that each merged the same two versions share both. Then the merge is computed from each, and different results contradict each other, as do more than four such revisions. The result is a revision with two parents, first that of the server, and its author is `sync`. Both versions stay in the history. `internal/merge/` compares the texts line by line.
 
-If one side moved the note to the trash and the other one changed its content, it stays out of the trash. Another value of the property `type`, and another name for a property with the same value, do not count as such a change: a rename makes them in every note, and would bring back what was deleted elsewhere. The note in the trash then has the new name.
+If one side moved the note to the trash and the other one changed its content, it stays out of the trash. Another value of the property `type`, and another name for a property with the same value, do not count as such a change: a rename makes them in every note, and would bring back what was deleted elsewhere. The note in the trash then has the new name. A change that only moves equal values between properties looks the same as a new name, so a deleted note stays in the trash after it, too.
 
 If the two contradict each other, or if the result would be over a limit, the server's version stays whole. The one of the device becomes a **conflict note**, "Title (conflict, date, device)":
 

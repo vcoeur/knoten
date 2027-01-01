@@ -189,7 +189,7 @@ func TestAgentsNeverLearnOfHiddenNotes(t *testing.T) {
 			compare("GET", path, "", tokens)
 		}
 		// Without these types and with a new requirement, the hidden notes would be wrong.
-		withoutTypes := `{"schema":{"kinds":[{"kind":"source","types":[{"type":"web","requires":["date"]}]}],"properties":{}}}`
+		withoutTypes := `{"schema":{"today":null,"kinds":[{"kind":"source","types":[{"type":"web","requires":["date"]}]}],"properties":{}}}`
 		compare("POST", "/api/v2/schema/check", withoutTypes, tokens)
 		if level != notes.WriteAccess {
 			continue

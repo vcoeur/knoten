@@ -122,7 +122,7 @@ func (h *home) createMisfit(title string, flags ...string) {
 		if err != nil {
 			h.Fatal(err)
 		}
-		schema.Properties["url"] = notes.PropertyRule{Form: form}
+		schema.Properties["url"] = notes.PropertyRule{Form: form, Several: true}
 		if _, err := notebook.SaveSchema(h.Context(), notes.Owner(), revision, schema); err != nil {
 			h.Fatal(err)
 		}

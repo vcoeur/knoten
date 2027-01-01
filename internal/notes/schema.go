@@ -87,6 +87,9 @@ const (
 	propertyFiles  = "files"
 )
 
+// propertyKind stands for the kind of a note in a BrokenRule. No entry of a schema has this name.
+const propertyKind = "kind"
+
 // FixedProperties are the properties that knoten uses itself, with their rules. No schema can change them.
 func FixedProperties() map[string]PropertyRule {
 	return map[string]PropertyRule{
@@ -259,14 +262,13 @@ func (s Schema) isSimilar(entry string) func(name string) bool {
 	return similarNames(slices.AppendSeq(slices.Collect(maps.Keys(s.Properties)), maps.Keys(fixedProperties)))
 }
 
-// problems returns what is wrong with a schema by itself. The property of each is the entry that has it.
-func (s Schema) problems() (problems []BrokenRule) {
+// problems reports what is wrong with a schema by itself. The property of each is the entry that has it. An entry can have very many, so
+// its name is made once for all of them.
+func (s Schema) problems(report func(BrokenRule)) {
 	isSimilarProperty, isSimilarType := s.isSimilar(propertyEntry), s.isSimilar(typeEntry)
 	for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
-		add := func(reason, value string) {
-			problems = append(problems, newBrokenRule(propertyEntry+name, reason, value))
-		}
-		rule := s.Properties[name]
+		entry, rule := propertyEntry+name, s.Properties[name]
+		add := func(reason, value string) { report(newBrokenRule(entry, reason, value)) }
 		if _, isFixed := fixedProperties[name]; isFixed {
 			add(ReasonReserved, name)
 		} else if isSimilarProperty(name) { // To each of them, so that removing any one adds no problem.
@@ -294,8 +296,8 @@ func (s Schema) problems() (problems []BrokenRule) {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Types)) {
-		add := func(reason, value string) { problems = append(problems, newBrokenRule(typeEntry+name, reason, value)) }
-		rule := s.Types[name]
+		entry, rule := typeEntry+name, s.Types[name]
+		add := func(reason, value string) { report(newBrokenRule(entry, reason, value)) }
 		if isSimilarType(name) {
 			add(ReasonSimilarName, name)
 		}
@@ -323,10 +325,9 @@ func (s Schema) problems() (problems []BrokenRule) {
 	}
 	if s.Today != "" {
 		if reason := s.typeProblem(s.Today, KindNote); reason != "" {
-			problems = append(problems, newBrokenRule(todayEntry, reason, s.Today))
+			report(newBrokenRule(todayEntry, reason, s.Today))
 		}
 	}
-	return problems
 }
 
 func (s Schema) typeProblem(typeName, kind string) (reason string) {
@@ -399,18 +400,20 @@ func (n *Notebook) SchemaRevision(ctx context.Context, viewer Viewer, revisionID
 	return found, schema, err
 }
 
-// CheckSchema returns why SaveSchema would refuse a schema, or nothing. It saves nothing. An agent learns only of the notes that it can
-// see, so SaveSchema can refuse what this accepts for an agent. It can return ErrTooSlow.
-func (n *Notebook) CheckSchema(ctx context.Context, viewer Viewer, schema Schema) (problems []BrokenRule, err error) {
+// CheckSchema returns why SaveSchema would refuse a schema, or nothing: the first problems, as an error would have them, and how many more
+// there are. It saves nothing. An agent learns only of the notes that it can see, so SaveSchema can refuse what this accepts for an agent.
+// It can return ErrTooSlow.
+func (n *Notebook) CheckSchema(ctx context.Context, viewer Viewer, schema Schema) (problems []BrokenRule, more int, err error) {
 	err = n.readBriefly(ctx, viewer, func(s *session) error {
 		current, err := s.loadSchema()
 		if err != nil {
 			return err
 		}
-		problems, err = s.schemaProblems(current, schema.removeToday(current))
+		found, err := s.schemaProblems(current, schema.removeToday(current))
+		problems, more = found.first, found.more
 		return err
 	})
-	return problems, err
+	return problems, more, err
 }
 
 // SaveSchema replaces the schema and returns its new revision. startedFrom is the revision that Schema gave. If there is another one by
@@ -435,11 +438,11 @@ func (s *session) saveSchema(startedFrom string, schema Schema) (revisionID stri
 	before := readSchema(current.Properties)
 	schema = schema.removeToday(before)
 	err = s.checkBriefly(func() error {
-		problems, err := s.schemaProblems(before, schema)
+		found, err := s.schemaProblems(before, schema)
 		if err != nil {
 			return err
 		}
-		return refuseBroken(problems)
+		return refuseBroken(found.first)
 	})
 	if err != nil {
 		return "", err
@@ -456,8 +459,14 @@ func (s *session) saveSchema(startedFrom string, schema Schema) (revisionID stri
 }
 
 // schemaProblems returns what a change of the schema makes wrong. A type cannot leave its kind while a note of that kind has it.
-func (s *session) schemaProblems(before, after Schema) ([]BrokenRule, error) {
-	problems := addedProblems(before.problems(), after.problems())
+func (s *session) schemaProblems(before, after Schema) (found problemList, err error) {
+	had := map[problemIdentity]bool{}
+	before.problems(func(problem BrokenRule) { had[problem.identity()] = true })
+	after.problems(func(problem BrokenRule) {
+		if !had[problem.identity()] {
+			found.add(problem)
+		}
+	})
 	for _, name := range slices.Sorted(maps.Keys(before.Types)) {
 		kind := before.Types[name].Kind
 		if after.Types[name].Kind == kind {
@@ -467,13 +476,13 @@ func (s *session) schemaProblems(before, after Schema) ([]BrokenRule, error) {
 		err := s.queryRow(`SELECT EXISTS (SELECT 1 FROM notes n WHERE n.deleted_at IS NULL AND n.kind = ? AND `+s.viewer.sees("n")+`
 			AND `+typeOf("n")+` = ?)`, kind, name).Scan(&isUsed)
 		if err != nil {
-			return nil, err
+			return problemList{}, err
 		}
 		if isUsed {
-			problems = append(problems, newBrokenRule(typeEntry+name, ReasonInUse, name))
+			found.add(newBrokenRule(typeEntry+name, ReasonInUse, name))
 		}
 	}
-	return problems, nil
+	return found, nil
 }
 
 // typeOf returns the SQL expression for the type of a note under this alias. It is NULL if the note has none.
