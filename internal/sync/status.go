@@ -13,7 +13,8 @@ type Status struct {
 	Connection *Connection
 	// HasSynced is false until a round has read changes of the server, and again after everything had to be compared.
 	HasSynced bool
-	// NotesToSend counts the notes that the server does not have in their current version, without the one with the schema.
+	// NotesToSend counts the notes that the server does not have in their current version. The schema counts as one
+	// once the owner has changed it.
 	NotesToSend int
 	// NotesToHide counts the notes that are hidden here and that agents can perhaps still read on the server, also those that must be
 	// received first. It counts too many rather than too few, and is 0 once every note went across.

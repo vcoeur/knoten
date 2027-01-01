@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"maps"
 	"net/url"
 	"regexp"
@@ -83,15 +84,19 @@ type BrokenRule struct {
 	// Value is what is wrong, as written, or empty. A long one is cut.
 	Value string
 
-	whole  string // Value before it was cut, to compare two problems.
-	isText bool   // Whether the value is a text in the note.
-	// found is the note that a link leads to, which the viewer can see, and needed is where the link may lead.
-	found  linkedNote
+	// wholeHash is of Value before it was cut, to compare two problems. One note can have hundreds of thousands of them.
+	wholeHash uint64
+	isText    bool // Whether the value is a text in the note.
+	// found is the note that a link leads to, which the viewer can see, and needed is where the link may lead. Both are only for
+	// ReasonWrongKind and ReasonWrongType.
+	found  *linkedNote
 	needed *Destination
 }
 
+var wholeSeed = maphash.MakeSeed()
+
 func newBrokenRule(property, reason, value string) BrokenRule {
-	return BrokenRule{Property: property, Reason: reason, Value: Shorten(value), whole: value}
+	return BrokenRule{Property: property, Reason: reason, Value: Shorten(value), wholeHash: maphash.String(wholeSeed, value)}
 }
 
 func (r BrokenRule) String() string {
@@ -159,8 +164,13 @@ func (e *BrokenRulesError) Unwrap() error { return ErrBreaksRules }
 
 // addedProblems returns what is wrong after a change and was not before.
 func addedProblems(before, after []BrokenRule) (added []BrokenRule) {
-	type identity struct{ property, reason, value string }
-	identify := func(problem BrokenRule) identity { return identity{problem.Property, problem.Reason, problem.whole} }
+	type identity struct {
+		property, reason string
+		wholeHash        uint64
+	}
+	identify := func(problem BrokenRule) identity {
+		return identity{problem.Property, problem.Reason, problem.wholeHash}
+	}
 	had := map[identity]bool{}
 	for _, problem := range before {
 		had[identify(problem)] = true
@@ -267,9 +277,7 @@ func (j judge) problems(ctx context.Context, content Content) (problems []Broken
 		return nil, nil
 	}
 	var values map[string]any
-	decoder := json.NewDecoder(strings.NewReader(content.Properties.String()))
-	decoder.UseNumber()
-	if err := decoder.Decode(&values); err != nil {
+	if err := decodeAny(content.Properties.String(), &values); err != nil {
 		return nil, fmt.Errorf("read the properties: %w", err)
 	}
 	if !isKindWithRules(content.Kind) {
@@ -305,7 +313,10 @@ func (j judge) problems(ctx context.Context, content Content) (problems []Broken
 			if reason != "" {
 				problem := newBrokenRule(name, reason, writtenValue(value))
 				_, problem.isText = value.(string)
-				problem.found, problem.needed = found, rule.To
+				if reason == ReasonWrongKind || reason == ReasonWrongType {
+					target := found // Only these are kept in memory.
+					problem.found, problem.needed = &target, rule.To
+				}
 				problems = append(problems, problem)
 			}
 		}
@@ -563,7 +574,7 @@ func (s *session) requireNoLiterature(id string) error {
 func sourceLinks(properties string) []noteLink {
 	var values map[string]json.RawMessage
 	var source any
-	if json.Unmarshal([]byte(properties), &values) != nil || json.Unmarshal(values[propertySource], &source) != nil {
+	if json.Unmarshal([]byte(properties), &values) != nil || decodeAny(string(values[propertySource]), &source) != nil {
 		return nil
 	}
 	return appendLinks(nil, source)

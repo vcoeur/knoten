@@ -96,7 +96,7 @@ So changes of different definitions on two devices are merged, and two changes o
 
 **Its first revision is the same in every database, byte for byte.** A migration inserts it, with a fixed id, date and hash. So two databases that changed their schema before their first sync have a common start, which a merge needs. It can never change after a release: a later version changes the schema with a revision, or not at all.
 
-**No list, search, link, count or export shows this note**, and no call can read, change, hide or delete it by its id: `Viewer.sees` leaves it out, for the owner too. Only `Schema`, `CheckSchema`, `SaveSchema`, `RenameType` and `RenameProperty` reach it, and what works on whole databases: sync, `Check` and `Repair`. The state of sync does not count it among the notes to send. A conflict note of it is an ordinary note, which the owner sees among the conflicts. A device or a server refuses a revision of this note that is hidden, deleted or of another kind.
+**No list, search, link, count or export shows this note**, and no call can read, change, hide or delete it by its id: `Viewer.sees` leaves it out, for the owner too. Only `Schema`, `CheckSchema`, `SaveSchema`, `RenameType` and `RenameProperty` reach it, and what works on whole databases: sync, `Check` and `Repair`. The state of sync counts it among the notes to send once the owner has changed it, so that nobody disconnects while a change of the schema waits. A conflict note of it is an ordinary note, which the owner sees among the conflicts. A device or a server refuses a revision of this note that is hidden, deleted or of another kind.
 
 `type`, `source`, `date` and `files` are not in the schema, because knoten uses them itself. `source` leads to a note of the kind `source`, `date` is a date, and `files` holds files.
 
@@ -113,7 +113,7 @@ So changes of different definitions on two devices are merged, and two changes o
 - **A property is not renamed if a note has both names**, because one value would be lost. The error names these notes. In the trash, such a note stays as it is.
 - If a note would go over a limit with the new name, nothing is renamed.
 - If another device makes a note with the old name before it knows of the new one, sync does not change this note. It is then among the notes that do not fit the schema. If two devices give the same thing two different new names, each note becomes a conflict.
-- **Nobody else can save during a rename**, and it takes 1 to 3 ms for each note: 6 to 15 seconds for 5,000 notes. Another program waits 10 seconds for its turn, and then its save fails with an error.
+- **Nobody else can save during a rename**, and it takes 1 to 2 ms for each note: 4 to 9 seconds for 5,000 notes. Another program waits 10 seconds for its turn, and then its save fails with an error.
 
 #### The rules for a note
 

@@ -18,6 +18,9 @@ import (
 // see the migrations in internal/store. So two devices that change it before their first sync have a common start to merge from.
 const SchemaID = "00000000-0000-4000-8000-736368656d61"
 
+// startSchemaRevision is the first revision of the schema. As long as it is the current one, the owner has changed nothing.
+const startSchemaRevision = "KNOTENSCHEMAFIRSTREVISION2"
+
 // kindSchema is the kind of the note with the schema. A conflict note of it has this kind too, and no other note can get it.
 const kindSchema = "schema"
 

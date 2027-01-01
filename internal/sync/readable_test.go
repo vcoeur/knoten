@@ -25,7 +25,7 @@ func (s *site) requireReadableCounted(d *device) (count int) {
 	unsent := 0
 	for _, hiding := range []bool{true, false} {
 		for _, note := range check(d.book.Unsent(s.Context(), notes.Owner(), hiding, 0, notes.MaxPageSize))(s.T) {
-			if note.NoteID != notes.SchemaID {
+			if note.RevisionID != "KNOTENSCHEMAFIRSTREVISION2" { // The schema that nobody has changed.
 				unsent++
 			}
 		}

@@ -1,6 +1,9 @@
 package notes
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // Misfit is a note that does not fit the schema.
 type Misfit struct {
@@ -77,13 +80,8 @@ func (n *Notebook) misfits(ctx context.Context, viewer Viewer, page Page, with f
 	return found, err
 }
 
-// newMisfit keeps no long value in memory.
+// newMisfit keeps only the problems that it lists in memory.
 func newMisfit(note Summary, problems []BrokenRule) Misfit {
-	listed := Misfit{Summary: note}
-	for _, problem := range problems[:min(mostListed, len(problems))] {
-		problem.whole = ""
-		listed.Problems = append(listed.Problems, problem)
-	}
-	listed.MoreProblems = len(problems) - len(listed.Problems)
-	return listed
+	listed := slices.Clone(problems[:min(mostListed, len(problems))])
+	return Misfit{note, listed, len(problems) - len(listed)}
 }

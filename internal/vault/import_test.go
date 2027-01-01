@@ -279,10 +279,11 @@ func TestTheKindOfANoteForTheInboxIsKept(t *testing.T) {
 		"Same.md":  "---\nkind: person\nold-kind: person\n---\n",
 		"Taken.md": "---\nkind: person\nold-kind: [mine]\nold-kind-2: 5\n---\n",
 		"Loose.md": "---\nold-kind: mine\n---\n",
+		"Code.md":  "---\nkind: person\ncommit: 5e10384\n---\n", // A number that is too large for Go.
 	})
 	importTwice(t, notebook, folder, ImportOptions{})
 	for title, want := range map[string]string{"Kim": `{"old-kind":"person"}`, "Same": `{"old-kind":"person"}`, "Loose": `{"old-kind":"mine"}`,
-		"Taken": `{"old-kind":["mine"],"old-kind-2":5,"old-kind-3":"person"}`} {
+		"Code": `{"commit":5e10384,"old-kind":"person"}`, "Taken": `{"old-kind":["mine"],"old-kind-2":5,"old-kind-3":"person"}`} {
 		if note := noteTitled(t, notebook, title); note.Properties.String() != want || note.Kind != notes.KindInbox {
 			t.Errorf("%s has the kind %s and %s, want %s", title, note.Kind, note.Properties, want)
 		}
@@ -295,7 +296,7 @@ func TestTheKindOfANoteForTheInboxIsKept(t *testing.T) {
 	must(t, schema, err).Types["comic"] = notes.TypeRule{Kind: notes.KindSource}
 	_, err = notebook.SaveSchema(t.Context(), notes.Owner(), revisionID, schema)
 	must(t, 0, err)
-	if report := importFolder(t, notebook, folder, ImportOptions{}); report.Notes.Present != 5 || report.Notes.Different != 0 {
+	if report := importFolder(t, notebook, folder, ImportOptions{}); report.Notes.Present != 6 || report.Notes.Different != 0 {
 		t.Errorf("after a change of the schema: %+v", report)
 	}
 }

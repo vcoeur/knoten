@@ -106,6 +106,19 @@ func TestRulesForNewNotes(t *testing.T) {
 	requireHealthy(t, notebook)
 }
 
+// A link that may lead anywhere needs no query, and a note can have very many of them.
+func TestALinkWithoutADestinationIsNotLookedUp(t *testing.T) {
+	schema := Schema{Types: map[string]TypeRule{"idea": {Kind: KindNote}}, Properties: map[string]PropertyRule{"related": {Form: FormLink}}}
+	find := func(key string) (linkedNote, bool, error) {
+		t.Errorf("%q was looked up", key)
+		return linkedNote{}, false, nil
+	}
+	problems, err := judge{schema, find}.problems(t.Context(), Content{Kind: KindNote, Properties: propertiesOf(t, `{"type":"idea","related":"[[Kim]]"}`)})
+	if must(t, problems, err); len(problems) > 0 {
+		t.Errorf("got %v", problems)
+	}
+}
+
 // importOld adds a note as an earlier version left it.
 func importOld(t *testing.T, notebook *Notebook, number int, content Content) Note {
 	t.Helper()
@@ -300,16 +313,40 @@ func TestTheFirstLiteratureNoteIsNamed(t *testing.T) {
 	}
 }
 
+// The links in a source count wherever they are in it, and those of other properties never do.
+func TestTheSourceIsReadInAnyForm(t *testing.T) {
+	for properties, isSource := range map[string]bool{
+		`{"source":"[[Target]]"}`:                         true,
+		`{"source":["[[Target]]",5e10384]}`:               true,
+		`{"source":{"a":["see [[Target]]"]}}`:             true,
+		`{"other":{"source":"[[Target]]"}}`:               false,
+		`{"other":"[[Target]]","source":"[[Elsewhere]]"}`: false,
+		`{"other":"[[Target]]","source":5e10384}`:         false,
+	} {
+		notebook := newNotebook(t)
+		target := createAs(t, notebook, Owner(), Content{Title: "Target", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
+		insertLiterature(t, notebook, 1, propertiesOf(t, properties).String())
+		_, err := notebook.Delete(t.Context(), Owner(), target.ID, target.RevisionID)
+		if errors.Is(err, ErrBreaksRules) != isSource || !isSource && err != nil {
+			t.Errorf("%s: got %v", properties, err)
+		}
+	}
+}
+
 // Sorting these notes would need more memory than a connection has.
 func TestASourceOfManyLargeNotesCanBeDeleted(t *testing.T) {
 	notebook := openNotebook(t, filepath.Join(t.TempDir(), "notes.db"), store.Key{}, store.Create)
 	target := createAs(t, notebook, Owner(), Content{Title: "Target", Kind: KindSource, Properties: propertiesOf(t, `{"type":"web","url":"https://example.org"}`)}, false)
+	before := longestCheck
+	defer func() { longestCheck = before }()
+	longestCheck = time.Minute // This is about memory, and a computer can be slow.
 	insertLiterature(t, notebook, 200, `{"other":"[[Target]]","source":"[[Elsewhere]]"}`)
 	executeSQL(t, notebook, `UPDATE notes SET properties = json_set(properties, '$.text', printf('%1300000s', '')) WHERE id LIKE 'n%'`)
 	deleteNote(t, notebook, target.ID)
 }
 
-// limitsOf counts how often a limit is set for what runs under this context.
+// limitsOf counts how often a limit is set for what runs under this context. It relies on context.WithTimeout asking once for the limit
+// around it, which Go does not promise. If another version of Go makes the test below fail, only the way to count is wrong.
 type limitsOf struct {
 	context.Context
 	count *int

@@ -154,6 +154,7 @@ type session struct {
 	now         int64
 	version     string   // Of the rules for derived data.
 	reading     *reading // Of the last content that was read.
+	prepared    map[string]*sql.Stmt
 }
 
 func (n *Notebook) read(ctx context.Context, viewer Viewer, use func(*session) error) error {
@@ -207,26 +208,40 @@ func (n *Notebook) writeReading(ctx context.Context, viewer Viewer, needed role,
 }
 
 func (n *Notebook) session(ctx context.Context, transaction *sql.Tx, viewer Viewer, ready *reading) *session {
-	return &session{ctx, transaction, viewer, n.now().UnixMilli(), n.derivedVersion, ready}
+	return &session{ctx, transaction, viewer, n.now().UnixMilli(), n.derivedVersion, ready, map[string]*sql.Stmt{}}
 }
 
-func (s *session) execute(statement string, arguments ...any) error {
-	_, err := s.transaction.ExecContext(s.ctx, statement, arguments...)
+// mostPrepared is how many statements a session keeps. Each one needs memory of the connection.
+const mostPrepared = 64
+
+// prepare keeps the statement until the transaction ends, because one that changes many notes needs the same ones for each. It returns
+// nil for what cannot be kept. A statement has one result at a time, so eachRow, whose callers can ask anything meanwhile, does not use it.
+func (s *session) prepare(statement string) *sql.Stmt {
+	kept := s.prepared[statement]
+	if kept != nil || len(s.prepared) == mostPrepared {
+		return kept
+	}
+	kept, err := s.transaction.PrepareContext(s.ctx, statement)
+	if err != nil {
+		return nil // Running it returns the error.
+	}
+	s.prepared[statement] = kept
+	return kept
+}
+
+func (s *session) execute(statement string, arguments ...any) (err error) {
+	if prepared := s.prepare(statement); prepared != nil {
+		_, err = prepared.ExecContext(s.ctx, arguments...)
+	} else {
+		_, err = s.transaction.ExecContext(s.ctx, statement, arguments...)
+	}
 	return err
 }
 
 // executeEach runs one statement count times.
 func (s *session) executeEach(count int, statement string, arguments func(position int) []any) error {
-	if count == 0 {
-		return nil
-	}
-	prepared, err := s.transaction.PrepareContext(s.ctx, statement)
-	if err != nil {
-		return err
-	}
-	defer prepared.Close()
 	for position := range count {
-		if _, err := prepared.ExecContext(s.ctx, arguments(position)...); err != nil {
+		if err := s.execute(statement, arguments(position)...); err != nil {
 			return err
 		}
 	}
@@ -234,6 +249,9 @@ func (s *session) executeEach(count int, statement string, arguments func(positi
 }
 
 func (s *session) queryRow(query string, arguments ...any) *sql.Row {
+	if prepared := s.prepare(query); prepared != nil {
+		return prepared.QueryRowContext(s.ctx, arguments...)
+	}
 	return s.transaction.QueryRowContext(s.ctx, query, arguments...)
 }
 
@@ -244,7 +262,13 @@ type scanner interface {
 
 // queryAll returns what read makes of each row. The result is never nil, so that it becomes an empty JSON list.
 func queryAll[T any](s *session, read func(scanner) (T, error), query string, arguments ...any) ([]T, error) {
-	rows, err := s.transaction.QueryContext(s.ctx, query, arguments...)
+	var rows *sql.Rows
+	var err error
+	if prepared := s.prepare(query); prepared != nil {
+		rows, err = prepared.QueryContext(s.ctx, arguments...)
+	} else {
+		rows, err = s.transaction.QueryContext(s.ctx, query, arguments...)
+	}
 	if err != nil {
 		return nil, err
 	}

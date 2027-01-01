@@ -83,6 +83,13 @@ func (p *Properties) UnmarshalJSON(text []byte) (err error) {
 	return err
 }
 
+// decodeAny reads JSON of any form. Its numbers become a json.Number, because one such as 5e10384 is too large for Go.
+func decodeAny(text string, value any) error {
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	return decoder.Decode(value)
+}
+
 // With returns the object with some values set and some keys removed. The other values stay as they are written. A value is JSON.
 func (p Properties) With(values map[string]json.RawMessage, removed []string) (Properties, error) {
 	object := map[string]json.RawMessage{}
@@ -111,7 +118,7 @@ const OldKind = "old-kind"
 // WithOldKind returns the object with the kind that the note had. If OldKind has another value already, the name gets a number.
 func (p Properties) WithOldKind(kind string) (Properties, error) {
 	var values map[string]any
-	if err := json.Unmarshal([]byte(p.String()), &values); err != nil {
+	if err := decodeAny(p.String(), &values); err != nil {
 		return Properties{}, err
 	}
 	name := OldKind
@@ -139,10 +146,8 @@ func (p Properties) links() []noteLink {
 	if !strings.Contains(p.canonical, "[[") { // Most notes. Also two lists in each other start like this.
 		return nil
 	}
-	decoder := json.NewDecoder(strings.NewReader(p.canonical))
-	decoder.UseNumber() // A number can be too large for Go.
 	var values map[string]any
-	if decoder.Decode(&values) != nil {
+	if decodeAny(p.canonical, &values) != nil {
 		return nil // They are damaged, which Check finds by the hash of the revision.
 	}
 	return appendLinks(nil, values)
@@ -163,10 +168,8 @@ func (p Properties) values() []propertyValue {
 	if p.canonical == "" {
 		return nil
 	}
-	decoder := json.NewDecoder(strings.NewReader(p.canonical))
-	decoder.UseNumber()
 	var stored map[string]any
-	if decoder.Decode(&stored) != nil {
+	if decodeAny(p.canonical, &stored) != nil {
 		return nil // They are damaged, as in links.
 	}
 	names := slices.Sorted(maps.Keys(stored))

@@ -380,14 +380,27 @@ func TestSchemaMergesByEntry(t *testing.T) {
 	deleteNote(t, a.Notebook, separate.ID)
 	w.settle()
 
-	// It is no note of the owner that waits.
+	// A change of it waits like one of a note, or the owner could disconnect and lose it.
 	changeSchema(t, a.Notebook, func(s *Schema) { s.Today = "draft" })
 	createNote(t, a.Notebook, "Tree", "An oak.")
-	waiting, err := a.Unsynced(t.Context(), Owner(), 1)
-	unsent, unsentErr := a.Unsent(t.Context(), Owner(), false, 0, MaxPageSize)
-	if must(t, waiting, err).NotesToSend != 1 || len(must(t, unsent, unsentErr)) != 2 {
-		t.Errorf("%d notes wait, and a round sends %d", waiting.NotesToSend, len(unsent))
+	requireWaiting(t, a.Notebook, 2, 2)
+}
+
+func requireWaiting(t *testing.T, notebook *Notebook, counted, sent int) {
+	t.Helper()
+	waiting, err := notebook.Unsynced(t.Context(), Owner(), 1)
+	unsent, unsentErr := notebook.Unsent(t.Context(), Owner(), false, 0, MaxPageSize)
+	if must(t, waiting, err).NotesToSend != counted || len(must(t, unsent, unsentErr)) != sent {
+		t.Errorf("%d notes wait, want %d, and a round sends %d, want %d", waiting.NotesToSend, counted, len(unsent), sent)
 	}
+}
+
+// The owner knows nothing of the schema that every database starts with.
+func TestTheStartSchemaDoesNotWait(t *testing.T) {
+	notebook := newNotebook(t)
+	requireWaiting(t, notebook, 0, 1)
+	changeSchema(t, notebook, func(s *Schema) { s.Types["trip"] = TypeRule{Kind: KindNote} })
+	requireWaiting(t, notebook, 1, 1)
 }
 
 func TestSchemaFromOutsideMustStayASchema(t *testing.T) {

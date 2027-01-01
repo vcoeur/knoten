@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,40 @@ func renameProperty(t *testing.T, notebook *Notebook, name, newName string) (int
 	_, revisionID := readSchemaOf(t, notebook)
 	_, changed, err := notebook.RenameProperty(t.Context(), Owner(), revisionID, name, newName)
 	return changed, err
+}
+
+// A change of many notes is only quick if the statements that it needs for each of them are all kept.
+func TestStatementsAreKeptForATransaction(t *testing.T) {
+	notebook := newLibrary(t)
+	cosmos := noteTitled(t, notebook, "Cosmos")
+	err := notebook.write(t.Context(), Owner(), owner, func(s *session) error {
+		for number := range 3 {
+			next := cosmos.state()
+			next.Body = fmt.Sprintf("[[Kim]] #tag%d", number)
+			next.Aliases = []string{fmt.Sprint("Alias ", number)}
+			next.Properties = propertiesOf(t, fmt.Sprintf(`{"type":"book","authors":"[[Kim]]","doi":"%d"}`, number))
+			saved, err := s.replace(cosmos, next, nil)
+			if err != nil {
+				return err
+			}
+			cosmos = saved
+		}
+		if len(s.prepared) == 0 || len(s.prepared) > mostPrepared/2 {
+			t.Errorf("a save keeps %d statements", len(s.prepared))
+		}
+		for number := range 2 * mostPrepared { // What is over the limit works too.
+			var got int
+			if err := s.queryRow(fmt.Sprintf(`SELECT %d + ?`, number), 1).Scan(&got); err != nil || got != number+1 {
+				t.Errorf("query %d: got %d, %v", number, got, err)
+			}
+		}
+		if len(s.prepared) != mostPrepared {
+			t.Errorf("%d statements are kept", len(s.prepared))
+		}
+		return nil
+	})
+	must(t, 0, err)
+	requireHealthy(t, notebook)
 }
 
 func TestRenameAType(t *testing.T) {
