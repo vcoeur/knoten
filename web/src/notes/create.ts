@@ -8,17 +8,24 @@ export interface NewNote {
   properties: Property[];
 }
 
+const typeOf = ({ properties }: Pick<NoteContent, "properties">): unknown => {
+  const json = properties.find(([name]) => name === "type")?.[1];
+  return json === undefined ? null : JSON.parse(json);
+};
+
 /**
- * Makes a note and returns its id. A note with this title that is there already is opened instead, which also covers an answer
- * that was lost.
+ * Makes a note and returns its id. A note with this title, kind and type that is there already is as good, which also covers an answer
+ * that was lost. Any other note with this title is an error: the user has asked for something else.
  */
 export async function createOrFind(note: NewNote): Promise<string> {
   try {
     return (await api.create(note)).id;
   } catch (error) {
-    if (error instanceof ApiError && error.document.taken_by) return error.document.taken_by;
-    const found = isUncertain(error) ? await api.resolve(note.title) : null;
-    if (found) return found.id;
+    const holder = error instanceof ApiError ? error.document.taken_by : undefined;
+    const id = holder ?? (isUncertain(error) ? (await api.resolve(note.title))?.id : undefined);
+    if (!id) throw error;
+    const { content } = await api.read(id);
+    if (content.kind === note.kind && typeOf(content) === typeOf(note)) return id;
     throw error;
   }
 }

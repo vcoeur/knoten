@@ -18,7 +18,8 @@ export function keepSchema(schema: Schema | null): void {
   for (const listener of listeners) listener();
 }
 
-async function readSchema(asking: Asking): Promise<Schema> {
+/** Reads the schema, and lets every part of the page know it. */
+export async function readSchema(asking: Asking = {}): Promise<Schema> {
   const schema = await api.schema(asking);
   keepSchema(schema);
   return schema;

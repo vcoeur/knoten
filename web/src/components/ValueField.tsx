@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import type { Schema, SchemaProperty } from "../api/documents";
 import { named } from "../names";
 import { useTexts } from "../preferences";
-import { isWebAddress } from "../schema/fit";
+import { asOneLine, isWebAddress } from "../schema/fit";
 import { useIsShown } from "./basics";
 import { FileLine } from "./FileLine";
-import { LinkField } from "./LinkField";
+import { type AskForNote, LinkField } from "./LinkField";
 import { Name } from "./Name";
 import { type OneFieldProps, PlainField, TextsField } from "./TextsField";
 
@@ -32,6 +32,7 @@ interface FieldsProps {
   id: string;
   onChange: (values: string[]) => void;
   onFound: (title: string) => void;
+  askForNote: AskForNote;
   attachFile: AttachFile;
 }
 
@@ -40,11 +41,13 @@ const inputModes = { number: "decimal", url: "url" } as const;
 /** The fields of a property, by the form that the schema gives it. */
 export function ValueField(props: FieldsProps) {
   const texts = useTexts();
-  const { name, rule, schema, values, isReadOnly, isInvalid, describedBy, id, onChange, onFound } = props;
+  const { name, rule, schema, values, isReadOnly, isInvalid, describedBy, id, onChange, onFound, askForNote } = props;
   if (rule.form === "file") return <FileField {...props} />;
   const field = (one: OneFieldProps) => {
-    const checked = { ...one, isInvalid, describedBy };
-    if (rule.form === "link") return <LinkField {...checked} schema={schema} to={rule.to} onFound={onFound} />;
+    const change = (text: string) => one.onChange(asOneLine(text));
+    const checked = { ...one, isInvalid, describedBy, onChange: change };
+    if (rule.form === "link")
+      return <LinkField {...checked} schema={schema} to={rule.to} onFound={onFound} askForNote={askForNote} />;
     const inputMode = Object.entries(inputModes).find(([form]) => form === rule.form)?.[1];
     const placeholder = one.placeholder ?? (rule.form === "date" ? texts.properties.datePlaceholder : undefined);
     return (

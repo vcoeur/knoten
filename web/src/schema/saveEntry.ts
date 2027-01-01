@@ -1,7 +1,7 @@
 import { ApiError, type api } from "../api/client";
 import type { Schema } from "../api/documents";
 import { isUncertain } from "../notes/editing";
-import { isSameSchema, propertyNamed, typeNamed } from "./rules";
+import { isSameProperty, isSameSchema, isSameType, propertyNamed, typeNamed } from "./rules";
 
 export type SchemaServer = Pick<typeof api, "schema" | "saveSchema" | "renameInSchema">;
 
@@ -25,14 +25,32 @@ export interface SavingResult {
 
 const isConflict = (error: unknown) => error instanceof ApiError && error.kind === "conflict";
 
-const isIn = (schema: Schema, entry: WantedEntry["entry"], name: string) =>
+export const isIn = (schema: Schema, entry: WantedEntry["entry"], name: string) =>
   (entry === "type" ? typeNamed(schema, name) : propertyNamed(schema, name)) !== undefined;
+
+/** Tells whether an entry is the same in two schemas, apart from its name. Null stands for an entry that is not there. */
+function isSameEntry(
+  entry: WantedEntry["entry"],
+  [one, name]: [Schema, string | null],
+  [other, otherName]: [Schema, string | null],
+): boolean {
+  if (name === null || otherName === null) return name === otherName;
+  if (entry === "property") return isSameProperty(propertyNamed(one, name), propertyNamed(other, otherName));
+  const type = typeNamed(one, name);
+  return type !== undefined && isSameType({ ...type, type: otherName }, typeNamed(other, otherName));
+}
 
 /**
  * Renames the entry first, because that is what the server refuses most, and then saves the rest. If the schema is no longer what the
- * user has seen, or if an answer was lost, it reads the schema again: what the user wants can be there already.
+ * user has seen, or if an answer was lost, it reads the schema again: what the user wants can be there already. If someone else has only
+ * changed other entries, nothing contradicts, and it tries once more.
  */
-export async function saveEntry(server: SchemaServer, seen: Schema, wanted: WantedEntry): Promise<SavingResult> {
+export async function saveEntry(
+  server: SchemaServer,
+  seen: Schema,
+  wanted: WantedEntry,
+  mayRepeat = true,
+): Promise<SavingResult> {
   const { entry, newName, change } = wanted;
   let { name } = wanted;
   let schema = seen;
@@ -55,7 +73,10 @@ export async function saveEntry(server: SchemaServer, seen: Schema, wanted: Want
     if (!now) return { schema, name, failure };
     const known = [name, newName].find((one) => one !== null && isIn(now, entry, one)) ?? null;
     const isDone = (known === null || known === newName) && isSameSchema(now, change(now, known));
-    return { schema: now, name: known, failure: isDone ? null : failure };
+    if (isDone) return { schema: now, name: known, failure: null };
+    if (mayRepeat && isConflict(failure) && isSameEntry(entry, [seen, wanted.name], [now, known]))
+      return saveEntry(server, now, { ...wanted, name: known }, false);
+    return { schema: now, name: known, failure };
   }
 }
 

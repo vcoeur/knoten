@@ -126,13 +126,18 @@ describe("the page of the schema", () => {
     await isClosed();
     expect((await note("River path")).properties).toEqual({ type: "path", "ends at": "[[Nowhere]]" });
 
-    // Notes have the type: the server refuses.
     await page.getByRole("link", { name: /path/ }).first().click();
+    await dialog().getByText("1 note has this type.").waitFor();
+    expect(await button("Remove the type", dialog()).count()).toBe(0);
+    here.knoten.run(["delete", "River path"]);
+    await page.goto("/schema?type=path");
+    // A note gets the type after the page has counted them: the server refuses.
+    await button("Remove the type", dialog()).waitFor();
+    const { id } = await create("Forest path", "entity", { type: "path" });
     await button("Remove the type", dialog()).click();
     await button("Confirm", dialog()).click();
     await dialog().getByText("Notes have this type.").waitFor();
-    await call("POST", "notes", { title: "x y", kind: "inbox" });
-    here.knoten.run(["delete", "River path"]);
+    here.knoten.run(["delete", id]);
     await button("Remove the type", dialog()).click();
     await button("Confirm", dialog()).click();
     await isClosed();
@@ -170,15 +175,54 @@ describe("the page of the schema", () => {
     await field("Meant for", dialog()).fill("It moves");
     await addType("entity", "wheel");
     await save();
-    await dialog().getByText("The schema was changed elsewhere in the meantime.").waitFor();
-    expect(await dialog().getByText("What you edit was changed too.").count()).toBe(0);
+    await isClosed();
+    expect(typeNamed(await schema(), "engine")?.meant_for).toBe("It moves");
+    await page.goto("/schema?type=engine");
+    await field("Meant for", dialog()).fill("It moves things");
+    await dialog().getByText("Every note stays as it should be.").waitFor();
     await call("PUT", "schema", await withoutEngine());
     await save();
     await dialog().getByText("What you edit was removed or renamed there.").waitFor();
     await save();
     await isClosed();
     const now = await schema();
-    expect([typeNamed(now, "engine")?.meant_for, typeNamed(now, "wheel")?.type]).toEqual(["It moves", "wheel"]);
+    expect([typeNamed(now, "engine")?.meant_for, typeNamed(now, "wheel")?.type]).toEqual(["It moves things", "wheel"]);
+  });
+
+  it("keeps the focus where it was, in the list after Add and in the window after a refusal", async () => {
+    const { page } = here;
+    await logIn(page);
+    await page.goto("/schema?type=topic");
+    const list = field("Add to “Requires”", dialog());
+    await list.selectOption("rating");
+    await dialog().getByRole("group", { name: "Requires" }).getByRole("button", { name: "Add" }).press("Enter");
+    await button("Remove rating", dialog()).waitFor();
+    expect(await list.evaluate((element) => element === document.activeElement)).toBe(true);
+    await refuse(page, "PUT", "**/api/v2/schema");
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>("dialog [type=submit]")?.disabled);
+    await button("Save", dialog()).press("Enter");
+    await dialog().getByText(refusal).waitFor();
+    await page.waitForFunction(() => document.activeElement?.textContent === "Save");
+  });
+
+  it("does not close by a click in its border, nor beside it once something is typed", async () => {
+    const { page } = here;
+    await logIn(page);
+    await page.goto("/schema?type=idea");
+    await dialog().waitFor();
+    expect(await field("Name", dialog()).evaluate((element) => element === document.activeElement)).toBe(true);
+    const { x, y } = (await dialog().boundingBox()) ?? { x: 0, y: 0 };
+    await page.mouse.click(x + 8, y + 60);
+    expect(await dialog().count()).toBe(1);
+    await field("Meant for", dialog()).fill("Typed with care");
+    await page.mouse.click(x - 20, y + 60);
+    expect(await field("Meant for", dialog()).inputValue()).toBe("Typed with care");
+    await field("Meant for", dialog()).press("Escape");
+    await isClosed();
+    await page.goto("/schema?type=idea");
+    await dialog().waitFor();
+    await page.mouse.click(x - 20, y + 60);
+    await isClosed();
   });
 
   async function withoutEngine() {
@@ -269,7 +313,7 @@ describe("a conflict of the schema", () => {
       .click();
     const plant = page.getByRole("group", { name: "Type “plant”" });
     await plant.getByText("It grows").waitFor();
-    await plant.getByRole("radio", { name: /Take over/ }).check();
+    expect(await plant.getByRole("radio", { name: /Take over/ }).isChecked()).toBe(true);
     await page.getByText("Every note stays as it should be.").waitFor();
     await change((now) => ({ ...now, today: null }));
     await button("Take over 1 entry").click();
@@ -277,6 +321,7 @@ describe("a conflict of the schema", () => {
     expect(await plant.getByRole("radio", { name: /Take over/ }).isChecked()).toBe(true);
     await button("Take over 1 entry").click();
     await page.getByText("The conflict is settled.").waitFor();
+    await button("Today").waitFor({ state: "detached" });
     const now = await schema();
     expect([typeNamed(now, "plant")?.meant_for, now.properties.colour?.several]).toEqual(["It grows", false]);
     expect((await call<{ total: number }>("GET", "conflicts")).total).toBe(0);
@@ -341,6 +386,47 @@ describe("the window for a new note", () => {
     await button("Put in the inbox", dialog()).click();
     await page.locator(".cm-content:focus").waitFor();
     expect((await note("Only a thought")).kind).toBe("inbox");
+  });
+
+  it.each([
+    ["source", "book", "A second book", "Nobody yet"],
+    ["literature", "", "A second claim", "Old film of mine"],
+  ])("makes a %s with the first click while the list of notes is open", async (kind, type, title, text) => {
+    const { page } = here;
+    await logIn(page);
+    if (kind === "literature") await create(text, "source", { type: "web", url: "https://example.org" });
+    await button("New note").click();
+    await dialog().waitFor();
+    await page.keyboard.type(title); // The first field has the focus.
+    await field("Kind", dialog()).selectOption(kind);
+    if (type !== "") await field("Type", dialog()).selectOption(type);
+    await dialog().getByRole("combobox").last().click();
+    await page.keyboard.type(text);
+    await dialog().getByRole("option", { name: text }).first().waitFor();
+    const { x, y, width, height } = (await button("Create", dialog()).boundingBox()) as never;
+    await page.mouse.click(x + width / 2, y + height / 2, { delay: 300 });
+    await page.locator(".cm-content:focus").waitFor();
+    expect((await note(title)).kind).toBe(kind);
+  });
+
+  it("opens a second time for a source that is not there yet, and then links it", async () => {
+    const { page } = here;
+    await logIn(page);
+    await button("New note").click();
+    await field("Title", dialog()).fill("What moss needs");
+    await field("Kind", dialog()).selectOption("literature");
+    await field("source", dialog()).fill("All about moss");
+    await dialog().getByRole("option", { name: "Create, and fill in what it requires: All about moss" }).click();
+    const above = dialog().last();
+    await field("Type", above).selectOption("web");
+    await field("url", above).fill("https://example.org/moss");
+    await button("Create", above).click();
+    await page.waitForFunction(() => document.querySelectorAll("dialog").length === 1);
+    expect(await field("source", dialog()).inputValue()).toBe("All about moss");
+    await button("Create", dialog()).click();
+    await page.locator(".cm-content:focus").waitFor();
+    expect((await note("What moss needs")).properties).toMatchObject({ source: "[[All about moss]]" });
+    expect(await note("All about moss")).toMatchObject({ kind: "source", properties: { type: "web" } });
   });
 
   it("closes only its list of notes with Escape, and then itself", async () => {
@@ -460,6 +546,20 @@ describe("the properties of a note", () => {
     expect((await note("Blackbird")).body).toBe("It sings.");
   });
 
+  it("have a year that is a number as a text after the next save", async () => {
+    const { page } = here;
+    await logIn(page);
+    await create("Old diary", "note", { type: "idea", year: 1999 });
+    await addProperty("year", { form: "date" });
+    await page.goto(`/notes/${here.read("Old diary").id}`);
+    await page.getByText("This date is stored as a number.").waitFor();
+    await page.locator(".cm-content").fill("Found in the attic.");
+    await page.keyboard.press("Control+s");
+    await savedNote();
+    expect(await note("Old diary")).toMatchObject({ body: "Found in the attic.", properties: { year: "1999" } });
+    expect(await page.getByText("This date is stored as a number.").count()).toBe(0);
+  });
+
   it("take a file", async () => {
     const { page } = here;
     await logIn(page);
@@ -499,4 +599,26 @@ it("filters the list by type and property, and keeps both in the address", async
   );
   await page.goto("/?type=thing");
   await page.waitForURL("**/notes?type=thing");
+});
+
+it("comes back to the place in a list, in the notes to repair and in all notes", async () => {
+  const { page } = here;
+  await logIn(page);
+  await addType("entity", "stone");
+  for (let number = 1; number <= 24; number++) await create(`Stone ${number}`, "entity", { type: "stone" });
+  await addProperty("weight");
+  await change((now) => withType(now, "stone", { ...typeNamed(now, "stone"), requires: ["weight"] } as never));
+  for (const address of ["/problems", "/notes"]) {
+    await page.goto(address);
+    const row = page.getByRole("main").getByRole("link", { name: /^Stone 9/ });
+    await row.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, 40));
+    const place = await page.evaluate(() => window.scrollY);
+    expect(place).toBeGreaterThan(100);
+    await row.click();
+    await page.locator(".cm-content").waitFor();
+    await page.goBack();
+    await row.waitFor();
+    await page.waitForFunction((place) => Math.abs(window.scrollY - place) < 2, place);
+  }
 });

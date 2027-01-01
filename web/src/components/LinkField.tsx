@@ -1,10 +1,11 @@
-import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { NoteSummary, Schema, SchemaProperty } from "../api/documents";
 import { createOrFind } from "../notes/create";
 import { useTexts } from "../preferences";
 import { linkTo, titleInLink } from "../schema/fit";
 import { rulesFor, typeProperty, typesOf } from "../schema/rules";
+import { afterPress } from "./afterPress";
 import { Failure } from "./basics";
 import { useSettled } from "./Differences";
 import { KindBadge } from "./kinds";
@@ -17,6 +18,12 @@ const mostTypes = 5;
 const pauseInTyping = 150;
 
 type Destination = SchemaProperty["to"];
+
+/** Asks for everything that a note needs which a link leads to, and tells its title once it is there. */
+export type AskForNote = (
+  note: { title: string; to: NonNullable<Destination> },
+  onMade: (title: string) => void,
+) => void;
 
 /** The server takes one type in a question, so each type of a destination is asked for alone. */
 async function findNotes(text: string, to: Destination, signal: AbortSignal): Promise<NoteSummary[]> {
@@ -31,13 +38,25 @@ async function findNotes(text: string, to: Destination, signal: AbortSignal): Pr
   return [...found.values()].filter(({ title }) => titleInLink(linkTo(title)) === title).slice(0, notesAtOnce);
 }
 
-/** The types that a note which is only a title can have. The others require more. */
-function typesToCreate(schema: Schema, to: Destination): string[] {
-  if (!to) return [];
-  const types = to.types.length > 0 ? to.types : typesOf(schema, to.kind).map(({ type }) => type);
-  return types
+/** What can be made for a link: a note of these types with its title alone, and one of the others with more. */
+interface ToCreate {
+  types: string[];
+  hasOthers: boolean;
+}
+
+const nothingToCreate: ToCreate = { types: [], hasOthers: false };
+
+function whatToCreate(schema: Schema, to: Destination): ToCreate {
+  if (!to) return nothingToCreate;
+  const all = to.types.length > 0 ? to.types : typesOf(schema, to.kind).map(({ type }) => type);
+  const types = all
     .filter((type) => rulesFor(schema, to.kind, type).requires.every((name) => name === typeProperty))
     .slice(0, mostTypes);
+  return { types, hasOthers: types.length < all.length || all.length === 0 };
+}
+
+interface Rows extends ToCreate {
+  notes: NoteSummary[];
 }
 
 /** A plain link is shown as its title. Any other text stays as it is written. */
@@ -54,19 +73,24 @@ export function LinkField({
   schema,
   to,
   onFound,
+  askForNote,
   ...field
 }: OneFieldProps & {
   schema: Schema;
   to: Destination;
   /** There is surely a note with this title now. */
   onFound: (title: string) => void;
+  askForNote: AskForNote;
 }) {
   const { value, isReadOnly, onChange } = field;
   const texts = useTexts();
   const shownName = useShownName();
   const id = useId();
   const [isOpen, setIsOpen] = useState(false);
-  const [chosen, setChosen] = useState(-1);
+  const input = useRef<HTMLInputElement>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  /** The rows during a click: an answer that comes meanwhile must not move what is under the pointer. */
+  const [held, setHeld] = useState<Rows | null>(null);
   const [created, setCreated] = useState("");
   const [error, setError] = useState<unknown>(null);
   const text = shownText(value);
@@ -76,18 +100,35 @@ export function LinkField({
     key === null ? [] : findNotes(titleInLink(value) || key, to, signal),
   );
   const isShown = isOpen && !isReadOnly && isLink;
-  const notes = isShown ? (found.answer ?? []) : [];
+  const foundNotes = isShown ? (found.answer ?? []) : [];
   const title = titleInLink(value);
-  const isThere = notes.some((note) => note.title.toLowerCase() === title.toLowerCase());
+  const isThere = foundNotes.some((note) => note.title.toLowerCase() === title.toLowerCase());
   const canCreate = isShown && title !== "" && found.isCurrent && key === text.trim() && !isThere;
-  const types = canCreate ? typesToCreate(schema, to) : [];
-  const last = notes.length + types.length - 1;
-  const position = Math.min(chosen, last);
+  const live: Rows = { notes: foundNotes, ...(canCreate ? whatToCreate(schema, to) : nothingToCreate) };
+  const { notes, types, hasOthers } = held ?? live;
+  const rows = [...notes.map(({ id }) => id), ...types.map((type) => `+${type}`), ...(hasOthers ? ["+"] : [])];
+  const last = rows.length - 1;
+  // By its name, because a later answer can have other rows.
+  const position = chosen === null ? -1 : rows.indexOf(chosen);
 
   const close = () => {
     setIsOpen(false);
-    setChosen(-1);
+    setChosen(null);
+    setHeld(null);
   };
+  /** Keeps the rows until the click has ended. */
+  const hold = (then: () => void) => {
+    setHeld(held ?? live);
+    afterPress(then);
+  };
+  const leave = () =>
+    hold(() => {
+      if (document.activeElement === input.current) setHeld(null);
+      else {
+        close();
+        field.onLeave?.();
+      }
+    });
   const choose = (note: NoteSummary) => {
     onChange(linkTo(note.title));
     onFound(note.title);
@@ -104,16 +145,32 @@ export function LinkField({
       setError(failure);
     }
   };
+  const latest = useRef({ onChange, onFound });
+  useEffect(() => {
+    latest.current = { onChange, onFound };
+  });
+  const createWithMore = () => {
+    if (!to) return;
+    setError(null);
+    close();
+    askForNote({ title, to }, (title) => {
+      latest.current.onChange(linkTo(title));
+      setCreated(title);
+      latest.current.onFound(title);
+    });
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "ArrowDown") {
       setIsOpen(true);
-      setChosen(Math.min(position + 1, last));
-    } else if (event.key === "ArrowUp") setChosen(Math.max(position - 1, -1));
+      setChosen(rows[Math.min(position + 1, last)] ?? null);
+    } else if (event.key === "ArrowUp") setChosen(rows[position - 1] ?? null);
     else if (event.key === "Enter" && position >= 0) {
       const note = notes[position];
+      const type = types[position - notes.length];
       if (note) choose(note);
-      else void create(types[position - notes.length] ?? "");
+      else if (type !== undefined) void create(type);
+      else createWithMore();
     } else return;
     event.preventDefault();
   };
@@ -124,6 +181,7 @@ export function LinkField({
   return (
     <div className="min-w-0 flex-1">
       <input
+        ref={input}
         id={field.id}
         type="text"
         role="combobox"
@@ -141,14 +199,11 @@ export function LinkField({
         aria-autocomplete="list"
         aria-activedescendant={position >= 0 ? `${id}-${position}` : undefined}
         onFocus={() => setIsOpen(true)}
-        onBlur={() => {
-          close();
-          field.onLeave?.();
-        }}
+        onBlur={leave}
         onChange={(event) => {
           onChange(event.target.value === "" ? "" : linkTo(event.target.value));
           setIsOpen(true);
-          setChosen(-1);
+          setChosen(null);
           setCreated("");
         }}
         onKeyDown={(event) => {
@@ -170,6 +225,10 @@ export function LinkField({
         <div
           id={`${id}-list`}
           role="listbox"
+          onMouseDown={(event) => {
+            event.preventDefault(); // The field keeps the focus.
+            hold(() => setHeld(null));
+          }}
           aria-label={texts.properties.found}
           className="mt-1 max-h-60 divide-y overflow-y-auto rounded border bg-background"
         >
@@ -191,6 +250,13 @@ export function LinkField({
               </span>
             </Option>
           ))}
+          {hasOthers && (
+            <Option id={`${id}-${last}`} isChosen={last === position} onChoose={createWithMore}>
+              <span className="min-w-0 wrap-anywhere">
+                {texts.properties.createWithMore} <Name name={title} className="font-semibold" />
+              </span>
+            </Option>
+          )}
         </div>
       )}
       <p role="status" className="text-xs text-muted-foreground">
@@ -220,7 +286,6 @@ function Option({
       role="option"
       aria-selected={isChosen}
       tabIndex={-1}
-      onMouseDown={(event) => event.preventDefault()}
       onClick={onChoose}
       className={`flex min-w-0 cursor-pointer items-center gap-2 px-2 py-1.5 text-sm ${isChosen ? "bg-accent" : "hover:bg-muted"}`}
     >

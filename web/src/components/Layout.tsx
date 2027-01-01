@@ -2,18 +2,21 @@ import { CalendarDays, Files, Inbox, Moon, Search, Settings, Sun, Trash2 } from 
 import { useState, useSyncExternalStore } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 import { loginGate } from "../api/loginGate";
+import { describeFailure, problemsIn } from "../failures";
+import type { NoteEditing } from "../notes/editing";
 import { chooseTheme, usePreferences, useTexts } from "../preferences";
 import { useRecentNotes } from "../recentNotes";
-import { useSchema } from "../schema/useSchema";
+import { useKnownSchema, useSchema } from "../schema/useSchema";
 import { openNotes } from "../session";
 import { showShortcut, useAction, useShortcuts } from "../shortcuts";
-import { Failure } from "./basics";
+import { Failure, Rich } from "./basics";
 import { ConflictsLink } from "./ConflictLinks";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { FailedUploads } from "./FailedUploads";
 import { coloursOf } from "./kinds";
 import { Name, Sentence, useShownName } from "./Name";
 import { NewNoteWindow } from "./NewNoteWindow";
+import { ProblemList } from "./Problems";
 import { SearchWindow } from "./SearchWindow";
 import { SyncButton, useSync } from "./Sync";
 import { useRenewal } from "./useAnswer";
@@ -169,19 +172,36 @@ function RecentNotes() {
 
 /** Names the notes that the user has left and that could not be saved. */
 function NotesLeftUnsaved() {
-  const texts = useTexts();
   const left = useSyncExternalStore(openNotes.subscribe, () => openNotes.left);
-  return left.map((editing) => (
-    <div key={editing.id} role="alert" className="notice flex flex-wrap items-center gap-2">
+  return left.map((editing) => <NoteLeftUnsaved key={editing.id} editing={editing} />);
+}
+
+function NoteLeftUnsaved({ editing }: { editing: NoteEditing }) {
+  const texts = useTexts();
+  const schema = useKnownSchema();
+  const { activity, draft } = editing.view;
+  const error = activity.step === "failed" ? activity.error : null;
+  const problems = problemsIn(error);
+  return (
+    <div role="alert" className="notice flex flex-wrap items-center gap-2">
       <span className="min-w-0 break-words">
-        <Sentence text={texts.saving.left} name={editing.view.draft.title} />
+        <Sentence text={texts.saving.left} name={draft.title} />{" "}
+        {error !== null && <Rich text={describeFailure(texts, error)} />}
       </span>
       <Link to={`/notes/${editing.id}`} className="button button-plain">
         {texts.common.open}
       </Link>
-      <button type="button" onClick={() => editing.save()} className="button button-plain">
-        {texts.common.tryAgain}
-      </button>
+      {/* What the schema refuses, it refuses again until the user has changed the note. */}
+      {problems.length === 0 && (
+        <button type="button" onClick={() => editing.save()} className="button button-plain">
+          {texts.common.tryAgain}
+        </button>
+      )}
+      {problems.length > 0 && (
+        <div className="basis-full">
+          <ProblemList problems={problems} schema={schema} />
+        </div>
+      )}
     </div>
-  ));
+  );
 }

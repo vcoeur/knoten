@@ -13,6 +13,7 @@ import { Pagination, pageOf } from "../components/Pagination";
 import { pill as pillOfEntry } from "../components/SchemaEntryWindow";
 import { CreateRow, rowsFor, titleToCreate, useChosenRow } from "../components/SearchWindow";
 import { useNoteSearch } from "../components/useNoteSearch";
+import { usePlaceInList } from "../components/usePlaceInList";
 import { useTexts } from "../preferences";
 import { propertiesIn, typeNamed, typesIn } from "../schema/rules";
 import { useSchema } from "../schema/useSchema";
@@ -41,6 +42,7 @@ export function ListPage() {
   const { state } = useLocation();
   const isGoingOn = useNavigationType() !== "POP" && (state as Partial<typeof fromStart> | null)?.isFromStart === true;
   usePageTitle(texts.list.title);
+  usePlaceInList(found !== null && !isAsking);
 
   const change = (changes: Partial<FilterValues> & { q?: string }, isTyped = false) => {
     const next = new URLSearchParams(parameters);

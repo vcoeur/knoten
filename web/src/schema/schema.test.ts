@@ -11,7 +11,7 @@ vi.hoisted(() => {
 });
 
 import { formText, linesOf, schemaAsText } from "./describe";
-import { jsonOf, linkTo, problemsOf, textsIn } from "./fit";
+import { jsonOf, linkTo, problemsOf, textsIn, withDatesAsTexts } from "./fit";
 import {
   differingEntries,
   forms,
@@ -82,6 +82,15 @@ describe("the rules of a schema", () => {
     expect([some.today, propertyNamed(some, "rating")?.form]).toEqual(["journal", "number"]);
     expect(isSameSchema(withEntriesOf(schema, other, entries), other)).toBe(true);
   });
+
+  it("can take a type of a kind that only a later version has", () => {
+    const trip = { ...named("trip"), kind: "plan" };
+    const plan = { kind: "plan", requires: [], suggests: [], notes: null, types: [trip] };
+    const other = { ...schema, kinds: [...schema.kinds, plan] };
+    const taken = withEntriesOf(schema, other, differingEntries(schema, other));
+    expect(typeNamed(taken, "trip")).toEqual(trip);
+    expect(isSameSchema(taken, other)).toBe(true);
+  });
 });
 
 describe("what is wrong with a note", () => {
@@ -113,6 +122,22 @@ describe("what is wrong with a note", () => {
     expect(reasons("note", ...others, [name, bad])).toEqual([`${name} ${reason}`]);
   });
 
+  it("is not what the server accepts", () => {
+    const later = withProperty(schema, null, "place", { ...text, form: "of a later version" });
+    const properties: Property[] = [
+      ["type", '"idea"'],
+      ["url", '"https://example.org/a\u00a0b"'],
+      ["place", "[1,2]"],
+    ];
+    expect(problemsOf(later, { kind: "note", properties })).toEqual([]);
+  });
+
+  it("is named a few times for each property, however many values it has", () => {
+    const many = `[${Array(1000).fill("1").join(",")}]`;
+    const found = problemsOf(schema, { kind: "note", properties: [["type", '"idea"'], ["authors", many], ["files", many]] }); // biome-ignore format: short
+    expect(found.map(({ property }) => property)).toEqual([...Array(10).fill("authors"), ...Array(10).fill("files")]);
+  });
+
   it("is nothing in the inbox, or for a property that the schema does not know", () => {
     expect(reasons("inbox", ["rating", '"x"'])).toEqual([]);
     expect(reasons("note", ["type", '"idea"'], ["odd", '{"a":1}'], ["constructor", "1"])).toEqual([]);
@@ -137,6 +162,22 @@ describe("the fields of a property", () => {
   it("are empty for no value, and remove the property when they are emptied", () => {
     for (const json of [null, "null", '""']) expect(textsIn(text, json)).toEqual([]);
     expect([jsonOf(text, [""]), jsonOf(list, []), jsonOf(list, [""])]).toEqual([null, null, '[""]']);
+  });
+
+  it("make a text of a date that is a number, and of nothing else", () => {
+    const several = withProperty(schema, null, "years", { ...text, form: "date", several: true });
+    const properties: Property[] = [
+      ["date", "2023"],
+      ["years", '[1999,"2001-05",20]'],
+      ["rating", "2023"],
+    ];
+    expect(withDatesAsTexts(several, properties)).toEqual([
+      ["date", '"2023"'],
+      ["years", '["1999","2001-05",20]'],
+      ["rating", "2023"],
+    ]);
+    const good: Property[] = [["date", '"2023"'], ["years", "[20]"]]; // biome-ignore format: short
+    expect(withDatesAsTexts(several, good)).toBe(good);
   });
 
   it("write a link only if it leads to the title", () => {
@@ -198,7 +239,7 @@ describe("saving one entry", () => {
   });
 
   it("gives the schema of now after a conflict, and has saved nothing", async () => {
-    const now = { ...withType(schema, null, named("plant")), revision: "S9" };
+    const now = { ...withType(schema, "book", { ...named("book"), kind: "source" }), revision: "S9" };
     const one = server({
       schema: async () => now,
       renameInSchema: vi.fn(() => Promise.reject(error("conflict"))),
@@ -209,6 +250,35 @@ describe("saving one entry", () => {
       failure: { kind: "conflict" },
     });
     expect(one.saveSchema).not.toHaveBeenCalled();
+  });
+
+  it("goes on with the schema of now if only other entries were changed, but not for ever", async () => {
+    let now: Schema = { ...withType(schema, null, named("plant")), revision: "S9" };
+    const renameInSchema = vi.fn<SchemaServer["renameInSchema"]>(async () => {
+      now = { ...withType(now, "book", { ...typeNamed(now, "book"), type: "tome" } as never), revision: "S10" };
+      return { revision: "S10", changed: true, notes: 2 };
+    });
+    renameInSchema.mockRejectedValueOnce(error("conflict"));
+    const one = server({ schema: async () => now, renameInSchema });
+    expect(await saveEntry(one, schema, wanted)).toMatchObject({ name: "tome", failure: null });
+    expect(one.renameInSchema.mock.calls.map(([, revision]) => revision)).toEqual(["S1", "S9"]);
+    expect(typeNamed(one.saveSchema.mock.calls[0][1], "plant")).toBeDefined();
+    const busy = server({
+      schema: async () => ({ ...schema, revision: "S11" }),
+      renameInSchema: vi.fn(() => Promise.reject(error("conflict"))),
+    });
+    expect((await saveEntry(busy, schema, wanted)).failure).toMatchObject({ kind: "conflict" });
+    expect(busy.renameInSchema).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops for a new entry if there is one with its name since", async () => {
+    const now = { ...withType(schema, null, named("plant")), revision: "S9" };
+    const one = server({ schema: async () => now, saveSchema: vi.fn(() => Promise.reject(error("conflict"))) });
+    const mine = { ...named("plant"), meant_for: "Mine" };
+    const change = (schema: Schema, name: string | null) => withType(schema, name, mine);
+    const result = await saveEntry(one, schema, { entry: "type", name: null, newName: "plant", change });
+    expect(result).toMatchObject({ name: "plant", failure: { kind: "conflict" } });
+    expect(one.saveSchema).toHaveBeenCalledTimes(1);
   });
 
   it("is done if the lost answer was a good one", async () => {

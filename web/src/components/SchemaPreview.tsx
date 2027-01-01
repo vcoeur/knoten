@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api/client";
 import type { Misfit, Schema, SchemaCheck } from "../api/documents";
 import { describeFailure, problemsIn } from "../failures";
 import { useTexts } from "../preferences";
+import { readSchema } from "../schema/useSchema";
 import { Failure, Rich } from "./basics";
 import { useSettled } from "./Differences";
 import { KindBadge } from "./kinds";
@@ -22,19 +23,37 @@ export interface Preview {
   askAgain: () => void;
 }
 
-/** Asks what a schema would do, once the user pauses. Null stands for a schema that needs no question. */
-export function useSchemaPreview(schema: Schema | null): Preview {
-  const wanted = schema ? JSON.stringify(schema) : "";
+/**
+ * Asks what a schema would do, once the user pauses. Null stands for a schema that needs no question.
+ *
+ * @param from is the revision that the change starts from. The server compares with the schema of now, so if that is another one,
+ * the problems can be about what someone else has changed.
+ * @param onOutdated takes the schema of now in that case, in place of the problems.
+ */
+export function useSchemaPreview(schema: Schema | null, from: string, onOutdated: (now: Schema) => void): Preview {
+  const wanted = schema ? JSON.stringify({ from, schema }) : "";
   const key = useSettled(wanted);
-  const found = useAnswer(key, async (signal) =>
-    key === "" ? null : api.checkSchema(JSON.parse(key) as Schema, 0, misfitsAtOnce, signal),
-  );
+  const found = useAnswer(key, async (signal) => {
+    if (key === "") return null;
+    const asked = JSON.parse(key) as { from: string; schema: Schema };
+    const check = await api.checkSchema(asked.schema, 0, misfitsAtOnce, signal);
+    const now = check.problems.length > 0 ? await readSchema({ signal }).catch(() => null) : null;
+    return { check, newer: now?.revision === asked.from ? null : now };
+  });
   const isCurrent = found.isCurrent && key === wanted;
+  const newer = isCurrent && found.error === null ? (found.answer?.newer ?? null) : null;
+  const latest = useRef(onOutdated);
+  useEffect(() => {
+    latest.current = onOutdated;
+  });
+  useEffect(() => {
+    if (newer) latest.current(newer);
+  }, [newer]);
   return {
     schema,
-    check: isCurrent && found.error === null ? found.answer : null,
+    check: isCurrent && found.error === null && !newer ? (found.answer?.check ?? null) : null,
     error: isCurrent ? found.error : null,
-    isAsking: schema !== null && !isCurrent,
+    isAsking: schema !== null && (!isCurrent || newer !== null),
     askAgain: found.askAgain,
   };
 }
@@ -99,7 +118,7 @@ function NewMisfits({ schema, first, total }: { schema: Schema; first: Misfit[];
                 </Link>
                 <KindBadge kind={note.kind} />
               </span>
-              <ProblemList problems={note.problems} more={note.more_problems} />
+              <ProblemList problems={note.problems} more={note.more_problems} schema={schema} />
             </li>
           ))}
         </ul>

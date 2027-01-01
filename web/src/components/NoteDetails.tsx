@@ -9,14 +9,15 @@ import type { NoteLinks } from "../noteLinks";
 import type { NoteContent } from "../notes/content";
 import type { EditingView, NoteEditing } from "../notes/editing";
 import { usePreferences, useTexts } from "../preferences";
-import { problemsOf } from "../schema/fit";
+import { problemsOf, withDatesAsTexts } from "../schema/fit";
 import { typeProperty } from "../schema/rules";
 import { useSchema } from "../schema/useSchema";
 import { Failure, Loading } from "./basics";
 import { FileLine } from "./FileLine";
 import { EditTypes, KindSelect, TypeSelect, typeForKind, typeIn, withTypeName } from "./KindAndType";
 import { allKinds, coloursOf, KindBadge } from "./kinds";
-import { type OpenLink, PropertiesForm, RowProblems } from "./PropertiesForm";
+import { RowProblems } from "./Problems";
+import { type OpenLink, PropertiesForm } from "./PropertiesForm";
 import { TextsField } from "./TextsField";
 import { useRenewal } from "./useAnswer";
 import type { AttachFile } from "./ValueField";
@@ -46,7 +47,11 @@ export function NoteDetails({
   const found = useSchema(String(refused.count)); // What was refused can be a rule that this page does not know yet.
   useRenewal(found, null);
   const { schema } = found;
-  const problems = schema && !isReadOnly ? problemsWith(problemsOf(schema, draft), refused.problems) : [];
+  const { kind, properties } = draft;
+  // Not again for each letter in the text: there can be very many values.
+  const misfits = useMemo(() => (schema ? problemsOf(schema, { kind, properties }) : []), [schema, kind, properties]);
+  const problems = schema && !isReadOnly ? problemsWith(misfits, refused.problems) : [];
+  useDatesAsTexts(editing, view, schema, isReadOnly);
   const type = typeIn(draft.properties);
   const hasTypeField = type !== null && (draft.kind !== "inbox" || type === "");
   return (
@@ -133,6 +138,17 @@ export function NoteDetails({
       </dl>
     </aside>
   );
+}
+
+/** A date of knoten 1 can be a number. It becomes a text together with what the user changes, and not because the note is only read. */
+function useDatesAsTexts(editing: NoteEditing, view: EditingView, schema: Schema | null, isReadOnly: boolean): void {
+  const { isDirty, decision, draft } = view;
+  const { properties } = draft;
+  const mayChange = schema !== null && isDirty && decision === null && !isReadOnly;
+  useEffect(() => {
+    const changed = mayChange ? withDatesAsTexts(schema, properties) : properties;
+    if (changed !== properties) editing.edit({ properties: changed });
+  }, [editing, schema, mayChange, properties]);
 }
 
 const valueIn = ({ properties }: NoteContent, name: string) => properties.find(([other]) => other === name)?.[1];

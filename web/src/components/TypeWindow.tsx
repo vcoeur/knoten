@@ -6,6 +6,7 @@ import {
   kindsWithTypes,
   propertiesIn,
   propertiesLeadingTo,
+  propertyNamed,
   type TypeOfKind,
   typeNamed,
   typeProperty,
@@ -14,7 +15,7 @@ import {
 } from "../schema/rules";
 import { Name } from "./Name";
 import {
-  type EntryDone,
+  type EntryActions,
   EntryField,
   NameChoice,
   NameField,
@@ -23,39 +24,46 @@ import {
 } from "./SchemaEntryWindow";
 
 const newType: TypeOfKind = { kind: "source", type: "", meant_for: "", requires: [], suggests: [], notes: null };
+const noneWanted = { requires: "", suggests: "" };
 
 /** Changes one type, or adds one. */
 export function TypeWindow({
   schema: seen,
   name: seenName,
-  onDone,
-  onClose,
-}: {
+  ...actions
+}: EntryActions & {
   schema: Schema;
   /** Null for a new type. */
   name: string | null;
-  onDone: EntryDone;
-  onClose: () => void;
 }) {
   const texts = useTexts();
   const id = useId();
-  const [draft, setDraft] = useState(() => (seenName === null ? newType : (typeNamed(seen, seenName) ?? newType)));
+  const [start] = useState(() => (seenName === null ? newType : (typeNamed(seen, seenName) ?? newType)));
+  const [draft, setDraft] = useState(start);
+  const [wanted, setWanted] = useState(noneWanted);
   const newName = draft.type.trim();
-  const change = (schema: Schema, name: string | null) => withType(schema, name, { ...draft, type: name ?? newName });
-  const state = useSchemaEntry({ schema: seen, name: seenName }, { entry: "type", newName, change }, onDone);
+  const change = (schema: Schema, name: string | null) => {
+    const withWanted = (chosen: string[], wanted: string) =>
+      propertyNamed(schema, wanted) && !chosen.includes(wanted) ? [...chosen, wanted] : chosen;
+    const requires = withWanted(draft.requires, wanted.requires);
+    const suggests = withWanted(draft.suggests, wanted.suggests).filter((property) => !requires.includes(property));
+    return withType(schema, name, { ...draft, type: name ?? newName, requires, suggests });
+  };
+  const state = useSchemaEntry({ schema: seen, name: seenName }, { entry: "type", newName, change }, actions);
   const { schema, name } = state.place;
   const edit = (part: Partial<TypeOfKind>) => setDraft({ ...draft, ...part });
   const properties = propertiesIn(schema).flatMap(([name]) => (name === typeProperty ? [] : [name]));
-  // The server knows better whether notes have the type: this number can be old or missing.
+  // Without a number, the server decides whether notes have the type.
   const notes = name === null ? 0 : (typeNamed(schema, name)?.notes ?? null);
   const leading = name === null ? [] : propertiesLeadingTo(schema, name);
-  const canBeRemoved = name !== null && leading.length === 0;
+  const canBeRemoved = name !== null && leading.length === 0 && (notes === null || notes === 0);
 
   return (
     <SchemaEntryWindow
       label={name === null ? texts.schema.newType : <Name name={name} className="min-w-0 overflow-hidden" />}
       description={name === null ? texts.schema.newType : texts.schema.typeOf(draft.kind)}
       state={state}
+      isEdited={draft !== start || wanted !== noneWanted}
       removal={
         canBeRemoved
           ? {
@@ -65,8 +73,11 @@ export function TypeWindow({
             }
           : null
       }
-      onTakeTheirs={({ schema, name }) => setDraft((name !== null && typeNamed(schema, name)) || draft)}
-      onClose={onClose}
+      onTakeTheirs={({ schema, name }) => {
+        setDraft((name !== null && typeNamed(schema, name)) || draft);
+        setWanted(noneWanted);
+      }}
+      onClose={actions.onClose}
     >
       <NameField name={draft.type} isTaken={state.isTaken} onChange={(type) => edit({ type })} />
       {name === null && (
@@ -102,6 +113,8 @@ export function TypeWindow({
           isStrong
           chosen={draft.requires}
           others={properties.filter((property) => !draft.requires.includes(property))}
+          wanted={wanted.requires}
+          onWant={(requires) => setWanted({ ...wanted, requires })}
           onChange={(requires) =>
             edit({ requires, suggests: draft.suggests.filter((property) => !requires.includes(property)) })
           }
@@ -112,6 +125,8 @@ export function TypeWindow({
           label={texts.schema.suggests}
           chosen={draft.suggests}
           others={properties.filter((property) => ![...draft.requires, ...draft.suggests].includes(property))}
+          wanted={wanted.suggests}
+          onWant={(suggests) => setWanted({ ...wanted, suggests })}
           onChange={(suggests) => edit({ suggests })}
         />
       </EntryField>

@@ -1,5 +1,6 @@
 import type { Problem, Schema, SchemaProperty } from "../api/documents";
 import { useTexts } from "../preferences";
+import { isDate } from "../schema/fit";
 import { propertyNamed } from "../schema/rules";
 import type { Texts } from "../texts/en";
 import { Name, useShownName } from "./Name";
@@ -32,6 +33,8 @@ export function ProblemText({ problem, schema }: { problem: Problem; schema?: Sc
   const { property, reason, value } = problem;
   const leadsElsewhere = reason === "wrong_kind" || reason === "wrong_type";
   const rule = leadsElsewhere && schema ? propertyNamed(schema, property) : undefined;
+  // Only a number can read like a date and not be one. Knoten 1 and YAML make such years.
+  const isNumber = reason === "not_a_date" && isDate(value);
   return (
     <>
       {value !== "" && (
@@ -42,13 +45,36 @@ export function ProblemText({ problem, schema }: { problem: Problem; schema?: Sc
           />{" "}
         </>
       )}
-      <bdi>{shortened(reasonText(texts, problem))}</bdi>
+      <bdi>{isNumber ? texts.problems.dateAsNumber : shortened(reasonText(texts, problem))}</bdi>
       {rule?.to && ` ${texts.problems.allowed(describeDestination(rule))}`}
     </>
   );
 }
 
+const problemsAtOnce = 10;
+
+/** What is wrong with a property, beside its field. */
+export function RowProblems({ id, problems, schema }: { id: string; problems: Problem[]; schema: Schema | null }) {
+  if (problems.length === 0) return null;
+  return (
+    <ul id={id} className="mt-1 space-y-0.5 text-xs text-destructive">
+      {problems.slice(0, problemsAtOnce).map((problem, position) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: two problems can be equal, and they hold no state
+        <li key={position} className="break-words">
+          <ProblemText problem={problem} schema={schema} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 const [typeEntry, propertyEntry] = ["type ", "property "];
+
+/** The entry of the schema that a problem is about is named before it, so its name is not repeated as the value. */
+const withoutItsName = (problem: Problem): Problem =>
+  [typeEntry, propertyEntry].some((entry) => problem.property === entry + problem.value)
+    ? { ...problem, value: "" }
+    : problem;
 
 /** What a problem is about: a property of a note, its kind, or an entry of the schema. */
 function useSubject() {
@@ -87,7 +113,7 @@ export function ProblemList({
             {subjectOf(problem, isOfSchema)}
           </bdi>
           {": "}
-          <ProblemText problem={problem} schema={schema} />
+          <ProblemText problem={isOfSchema ? withoutItsName(problem) : problem} schema={schema} />
         </li>
       ))}
       {more > 0 && <li>{texts.problems.more(more)}</li>}

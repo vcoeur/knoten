@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
-import { type HTMLAttributes, type ReactNode, useRef, useState } from "react";
+import { type HTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 import { useTexts } from "../preferences";
+import { afterPress } from "./afterPress";
 
 const fieldsAtOnce = 100;
 
@@ -81,9 +82,19 @@ export function TextsField({
     setShown(Math.max(shown, position + 1));
     onChange(position < items.length ? items.with(position, text) : [...items, text]);
   };
+  const latest = useRef({ items, onChange });
+  useEffect(() => {
+    latest.current = { items, onChange };
+  });
   // An entry that the user has emptied is gone. One that was empty before stays.
-  const leave = (position: number) => {
-    if (edited.current === position && items[position]?.trim() === "") onChange(items.toSpliced(position, 1));
+  const isEmptied = (text: string, position: number) => edited.current === position && text.trim() === "";
+  const leave = () => {
+    const { items, onChange } = latest.current;
+    if (items.some(isEmptied)) onChange(items.filter((text, position) => !isEmptied(text, position)));
+    edited.current = -1;
+  };
+  const remove = (removed: number) => {
+    onChange(items.filter((text, position) => position !== removed && !isEmptied(text, position)));
     edited.current = -1;
   };
 
@@ -99,7 +110,7 @@ export function TextsField({
               value: item,
               isReadOnly,
               onChange: (text) => edit(position, text),
-              onLeave: () => leave(position),
+              onLeave: () => afterPress(leave),
               placeholder: isNew ? newLabel : undefined,
               label: name,
             })}
@@ -109,7 +120,7 @@ export function TextsField({
                 className="button-icon"
                 aria-label={texts.common.remove(name)}
                 disabled={isReadOnly}
-                onClick={() => onChange(items.toSpliced(position, 1))}
+                onClick={() => remove(position)}
               >
                 <X size={14} />
               </button>

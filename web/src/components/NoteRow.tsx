@@ -1,4 +1,5 @@
 import { EyeOff } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router";
 import type { NoteSummary } from "../api/documents";
 import { fullDate, relativeDate } from "../dates";
@@ -31,6 +32,10 @@ export function NoteRow({
   const { language } = usePreferences();
   const navigate = useNavigate();
   const { background, text } = coloursOf(note.kind);
+  const row = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (isChosen) row.current?.scrollIntoView({ block: "nearest" });
+  }, [isChosen]);
   return (
     <Link
       to={`/notes/${note.id}`}
@@ -42,9 +47,7 @@ export function NoteRow({
         }
         onOpen?.();
       }}
-      ref={(element) => {
-        if (isChosen) element?.scrollIntoView({ block: "nearest" });
-      }}
+      ref={row}
       className={`block min-w-0 rounded px-3 py-2.5 outline-none hover:brightness-97 dark:hover:brightness-125 focus-visible:ring-2 focus-visible:ring-blue-500 ${background} ${isChosen ? "ring-2 ring-blue-500" : ""}`}
     >
       <span className="flex items-center justify-between gap-2">

@@ -26,6 +26,7 @@ export function Revisions({
   chosen,
   addressOf,
   hasTitles = true,
+  nameOfFirst,
 }: {
   ask: (offset: number) => Promise<Page<RevisionSummary>>;
   first: Page<RevisionSummary>;
@@ -34,6 +35,8 @@ export function Revisions({
   addressOf: (revision: string) => string;
   /** Each version of a note can have another title. */
   hasTitles?: boolean;
+  /** For a first version that nobody has made: it is shown with this name, without a date and an author. */
+  nameOfFirst?: string;
 }) {
   const texts = useTexts();
   const { language } = usePreferences();
@@ -64,6 +67,7 @@ export function Revisions({
     >
       <ol>
         {revisions.map(({ revision, parent, created, author, title, deleted }) => {
+          const name = parent === null ? nameOfFirst : undefined;
           const marks = [
             revision === current && texts.history.current,
             parent === null && texts.history.first,
@@ -76,15 +80,19 @@ export function Revisions({
                 aria-current={revision === chosen ? "true" : undefined}
                 className="block rounded px-2 py-1.5 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-blue-500 aria-[current]:bg-blue-50 dark:aria-[current]:bg-blue-950"
               >
-                <time dateTime={created} className="block font-medium">
-                  {fullDate(created, language)}
-                </time>
+                {name ? (
+                  <span className="block font-medium">{name}</span>
+                ) : (
+                  <time dateTime={created} className="block font-medium">
+                    {fullDate(created, language)}
+                  </time>
+                )}
                 <span className="block truncate text-xs text-muted-foreground">
-                  {describeAuthor(author, texts, shownName)}
-                  {marks.map((mark) => (
+                  {!name && describeAuthor(author, texts, shownName)}
+                  {marks.map((mark, position) => (
                     // Not in the style of the name, because an agent could be named like a mark.
                     <span key={mark} className="font-medium text-foreground">
-                      {` · ${mark}`}
+                      {name && position === 0 ? mark : ` · ${mark}`}
                     </span>
                   ))}
                 </span>

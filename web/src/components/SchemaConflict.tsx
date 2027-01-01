@@ -4,7 +4,8 @@ import type { Schema } from "../api/documents";
 import type { ShownConflict } from "../notes/conflicts";
 import { useTexts } from "../preferences";
 import { linesOf } from "../schema/describe";
-import { differingEntries, type Entry, keyOf, withEntriesOf } from "../schema/rules";
+import { differingEntries, type Entry, isOnlyIn, keyOf, withEntriesOf } from "../schema/rules";
+import { readSchema } from "../schema/useSchema";
 import { conflicts } from "../session";
 import { Failure, Loading } from "./basics";
 import { useShownName } from "./Name";
@@ -29,24 +30,29 @@ export function SchemaConflict({
   const texts = useTexts();
   const { revision } = shown.other;
   const { answer, error, askAgain } = useAnswer(revision, async (signal) => {
-    const [now, other] = await Promise.all([api.schema({ signal }), api.schemaRevision(revision)]);
+    const [now, other] = await Promise.all([readSchema({ signal }), api.schemaRevision(revision)]);
     return { now, other: other.schema };
   });
-  const [failure, setFailure] = useState<unknown>(null);
+  const [failed, setFailed] = useState<{ failure: unknown; step: "save" | "remove"; isSaved: boolean } | null>(null);
   /** Saves the schema if something is taken over, and then removes the other version. If only that fails, nothing differs any more. */
   const settle = async (now: Schema, next: Schema | null) => {
-    setFailure(null);
+    setFailed(null);
+    let step: "save" | "remove" = "save";
     try {
-      if (next) await api.saveSchema(now.revision, next);
+      if (next) {
+        await api.saveSchema(now.revision, next);
+        void readSchema().catch(() => {}); // Such as the bar, which can have a button more or less now.
+      }
+      step = "remove";
       await conflicts.keepCurrent(shown);
       onSettled();
     } catch (failure) {
-      setFailure(failure);
+      setFailed({ failure, step, isSaved: next !== null && step === "remove" });
       askAgain();
       onFailure();
     }
   };
-  const isChanged = failure instanceof ApiError && failure.kind === "conflict";
+  const isChanged = failed?.step === "save" && failed.failure instanceof ApiError && failed.failure.kind === "conflict";
   return (
     <>
       <p className="mb-2 text-sm">{texts.schemaConflict.help}</p>
@@ -57,9 +63,14 @@ export function SchemaConflict({
           {texts.schemaConflict.changed}
         </p>
       )}
-      {failure !== null && !isChanged && <SchemaFailure error={failure} />}
+      {failed?.step === "remove" && (
+        <p role="alert" className="notice">
+          {failed.isSaved && texts.schemaConflict.saved} {texts.schemaConflict.notRemoved}
+        </p>
+      )}
+      {failed && !isChanged && <SchemaFailure error={failed.failure} />}
       {!answer && error === null && <Loading />}
-      {answer && <Entries now={answer.now} other={answer.other} onSettle={settle} />}
+      {answer && <Entries now={answer.now} other={answer.other} onSettle={settle} onOutdated={askAgain} />}
     </>
   );
 }
@@ -68,20 +79,24 @@ function Entries({
   now,
   other,
   onSettle,
+  onOutdated,
 }: {
   now: Schema;
   other: Schema;
   onSettle: (now: Schema, next: Schema | null) => Promise<void>;
+  /** The schema has changed since it was read. */
+  onOutdated: () => void;
 }) {
   const texts = useTexts();
   const { isWaiting, run } = useWaiting();
-  const [taken, setTaken] = useState<string[]>([]);
+  const [choices, setChoices] = useState<Record<string, boolean>>({});
   const entries = differingEntries(now, other);
-  const chosen = entries.filter((entry) => taken.includes(keyOf(entry)));
+  // What only the other version has contradicts nothing, so it would be a pity to lose it without a look.
+  const isTaken = (entry: Entry) => choices[keyOf(entry)] ?? isOnlyIn(other, now, entry);
+  const chosen = entries.filter(isTaken);
   const next = chosen.length > 0 ? withEntriesOf(now, other, chosen) : null;
-  const preview = useSchemaPreview(next);
-  const choose = (entry: Entry, isTaken: boolean) =>
-    setTaken([...taken.filter((key) => key !== keyOf(entry)), ...(isTaken ? [keyOf(entry)] : [])]);
+  const preview = useSchemaPreview(next, now.revision, onOutdated);
+  const takeAll = () => setChoices(Object.fromEntries(entries.map((entry) => [keyOf(entry), true])));
   return (
     <div className="max-w-4xl space-y-4">
       {entries.length === 0 && <p className="text-sm">{texts.schemaConflict.same}</p>}
@@ -91,9 +106,9 @@ function Entries({
           entry={entry}
           now={now}
           other={other}
-          isTaken={taken.includes(keyOf(entry))}
+          isTaken={isTaken(entry)}
           isWaiting={isWaiting}
-          onChoose={(isTaken) => choose(entry, isTaken)}
+          onChoose={(isTaken) => setChoices({ ...choices, [keyOf(entry)]: isTaken })}
         />
       ))}
       <SchemaPreview preview={preview} />
@@ -107,7 +122,7 @@ function Entries({
           {next ? texts.schemaConflict.save(chosen.length) : texts.schemaConflict.keepThis}
         </button>
         {entries.length > 1 && chosen.length < entries.length && (
-          <button type="button" className="button button-plain" onClick={() => setTaken(entries.map(keyOf))}>
+          <button type="button" className="button button-plain" onClick={takeAll}>
             {texts.schemaConflict.takeAll}
           </button>
         )}

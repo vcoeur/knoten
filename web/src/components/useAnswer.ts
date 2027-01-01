@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { Page } from "../api/documents";
 import { loginGate } from "../api/loginGate";
 import { pageOf } from "./Pagination";
+import { usePlaceInList } from "./usePlaceInList";
 
 interface Found<Answer> {
   /** What was asked for when this came. */
@@ -85,6 +86,7 @@ export function useListPage<Item>(
   const page = pageOf(parameters);
   const list = useAnswer(String(page), () => ask((page - 1) * pageSize, pageSize));
   const { answer, isCurrent } = list;
+  usePlaceInList(answer !== null && isCurrent);
   // The last entry of the last page can go away.
   const lastPage = answer && Math.max(1, Math.ceil(answer.total / pageSize));
   const isPastEnd = isCurrent && lastPage !== null && page > lastPage;

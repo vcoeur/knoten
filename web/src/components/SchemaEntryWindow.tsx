@@ -1,14 +1,15 @@
 import { X } from "lucide-react";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { ApiError, api } from "../api/client";
 import type { Schema } from "../api/documents";
 import { useTexts } from "../preferences";
 import { entryAsText } from "../schema/describe";
-import { isSameSchema, propertyNamed, typeNamed } from "../schema/rules";
-import { removeEntry, type SavingResult, saveEntry, type WantedEntry } from "../schema/saveEntry";
-import { ConfirmButton, Dialog } from "./basics";
+import { isSameSchema } from "../schema/rules";
+import { isIn, removeEntry, type SavingResult, saveEntry, type WantedEntry } from "../schema/saveEntry";
+import { readSchema } from "../schema/useSchema";
+import { ConfirmButton, Dialog, useFocusBack, useFocusKept, useIsShown } from "./basics";
 import { TextDifferences } from "./Differences";
-import { Name, useShownName } from "./Name";
+import { Name, Sentence, useShownName } from "./Name";
 import { canBeSaved, type Preview, SchemaFailure, SchemaPreview, useSchemaPreview } from "./SchemaPreview";
 import { useWaiting } from "./Waiting";
 
@@ -18,7 +19,11 @@ export interface Place {
   name: string | null;
 }
 
-export type EntryDone = (what: "saved" | "removed", name: string) => void;
+export interface EntryActions {
+  /** The change is saved. The window can be closed by then. */
+  onDone: (what: "saved" | "removed", name: string) => void;
+  onClose: () => void;
+}
 
 const isConflict = (error: unknown) => error instanceof ApiError && error.kind === "conflict";
 
@@ -30,31 +35,41 @@ const isConflict = (error: unknown) => error instanceof ApiError && error.kind =
 export function useSchemaEntry(
   start: Place,
   { entry, newName, change }: Omit<WantedEntry, "name">,
-  onDone: EntryDone,
+  { onDone, onClose }: EntryActions,
 ): EntryState {
   const [place, setPlace] = useState(start);
   const [before, setBefore] = useState<Place | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
+  const [savedName, setSavedName] = useState<string | null>(null);
   const { isWaiting, run } = useWaiting();
+  const isShown = useIsShown();
   const texts = useTexts();
   const { schema, name } = place;
-  const isThere = (entry === "type" ? typeNamed : propertyNamed)(schema, newName) !== undefined;
-  const isTaken = newName !== name && isThere;
+  const isTaken = newName !== name && isIn(schema, entry, newName);
   const isNamed = newName !== "" && !isTaken;
   const next = isNamed ? change(schema, name) : schema;
   const isChanged = !isSameSchema(schema, next);
-  const preview = useSchemaPreview(isChanged ? next : null);
   const describe = (at: Place) => (at.name === null ? "" : entryAsText(texts, at.schema, { entry, name: at.name }));
+  /** The user goes on with the schema of now, and is told if someone else has changed this entry. */
+  const goOnWith = (now: Place, mustTell = false) => {
+    if (mustTell || describe(now) !== describe(place)) setBefore(before ?? place);
+    setPlace(now);
+  };
+  const preview = useSchemaPreview(isChanged ? next : null, schema.revision, (now) =>
+    goOnWith({ schema: now, name: name !== null && isIn(now, entry, name) ? name : null }),
+  );
+  /** What is read here also reaches the page behind, which the user can see again without having saved everything. */
+  const server = { ...api, schema: () => readSchema() };
 
   const finish = (what: "saved" | "removed", result: SavingResult) => {
     if (result.failure === null) {
       onDone(what, what === "removed" ? (name ?? "") : newName);
+      if (isShown.current) onClose(); // Else another window or another page can be there by now.
       return;
     }
-    const now = { schema: result.schema, name: result.name };
-    if (isConflict(result.failure) || describe(now) !== describe(place)) setBefore(before ?? place);
+    if (name !== null && name !== newName && result.name === newName) setSavedName(newName);
     if (!isConflict(result.failure)) setFailure(result.failure);
-    setPlace(now);
+    goOnWith({ schema: result.schema, name: result.name }, isConflict(result.failure));
   };
   return {
     place,
@@ -64,6 +79,7 @@ export function useSchemaEntry(
     preview,
     canSave: isNamed && (isChanged || newName !== name) && canBeSaved(preview) && !isWaiting,
     isRenamed: name !== null && isNamed && newName !== name,
+    savedName,
     change: before && {
       isGone: before.name !== null && name === null,
       before: describe(before),
@@ -72,13 +88,13 @@ export function useSchemaEntry(
     save: () =>
       run(async () => {
         setFailure(null);
-        finish("saved", await saveEntry(api, schema, { entry, name, newName, change }));
+        finish("saved", await saveEntry(server, schema, { entry, name, newName, change }));
       }),
     remove: (without) =>
       run(async () => {
         if (name === null) return;
         setFailure(null);
-        finish("removed", await removeEntry(api, schema, entry, name, without));
+        finish("removed", await removeEntry(server, schema, entry, name, without));
       }),
     forgetChange: () => setBefore(null),
   };
@@ -93,6 +109,8 @@ export interface EntryState {
   preview: Preview;
   canSave: boolean;
   isRenamed: boolean;
+  /** The new name, if it was saved and the rest was not. */
+  savedName: string | null;
   /** What someone else did with the entry since the user opened it, as texts to compare. */
   change: { isGone: boolean; before: string; now: string } | null;
   save: () => Promise<void>;
@@ -105,6 +123,7 @@ export function SchemaEntryWindow({
   label,
   description,
   state,
+  isEdited,
   removal,
   onTakeTheirs,
   onClose,
@@ -114,32 +133,49 @@ export function SchemaEntryWindow({
   label: ReactNode;
   description: string;
   state: EntryState;
+  /** The user has entered something. */
+  isEdited: boolean;
   removal: { label: string; note?: string | undefined; without: (schema: Schema) => Schema } | null;
   onTakeTheirs: (place: Place) => void;
   onClose: () => void;
   children: ReactNode;
 }) {
   const texts = useTexts();
-  const { place, change, failure, preview, isWaiting } = state;
+  const shownName = useShownName();
+  const buttons = useRef<HTMLDivElement>(null);
+  const keepFocus = useFocusKept(buttons);
+  const { place, change, failure, preview, isWaiting, savedName } = state;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (state.canSave) void state.save();
+    if (state.canSave) void keepFocus(state.save);
   };
   const takeTheirs = () => {
     onTakeTheirs(place);
     state.forgetChange();
   };
   return (
-    <Dialog label={description} onClose={onClose} className="max-w-xl p-5">
+    <Dialog
+      label={place.name === null ? description : `${shownName(place.name)}, ${description}`}
+      onClose={onClose}
+      isEdited={isEdited}
+      className="max-w-xl p-5"
+    >
       <form onSubmit={submit} className="space-y-3">
         <h2 className="flex min-w-0 flex-wrap items-baseline gap-x-2 font-semibold">
           {label} <span className="text-sm font-normal text-muted-foreground">{description}</span>
         </h2>
-        {change && (
+        {(change || savedName !== null) && (
           <div role="alert" className="notice space-y-2">
-            <p>{texts.schema.changed}</p>
-            {change.isGone && <p>{texts.schema.entryGone}</p>}
-            {!change.isGone && change.before !== change.now && (
+            {change && <p>{texts.schema.changed}</p>}
+            <p>
+              {savedName === null ? (
+                texts.schema.notSavedYet
+              ) : (
+                <Sentence text={texts.schema.nameSaved} name={savedName} />
+              )}
+            </p>
+            {change?.isGone && <p>{texts.schema.entryGone}</p>}
+            {change && !change.isGone && change.before !== change.now && (
               <>
                 <p>{texts.schema.entryChanged}</p>
                 <TextDifferences before={change.before} after={change.now} />
@@ -157,7 +193,7 @@ export function SchemaEntryWindow({
         <SchemaPreview preview={preview} />
         {failure !== null && <SchemaFailure error={failure} />}
         {isWaiting && <p role="status">{texts.saving.waiting}</p>}
-        <div className="flex flex-wrap items-center gap-2">
+        <div ref={buttons} tabIndex={-1} className="flex flex-wrap items-center gap-2 outline-none">
           {removal && place.name !== null && (
             <ConfirmButton
               label={removal.label}
@@ -211,6 +247,7 @@ export function NameField({
 }) {
   const texts = useTexts();
   const id = useId();
+  const problem = `${id}-problem`;
   return (
     <EntryField label={texts.schema.name} id={id}>
       <input
@@ -222,11 +259,12 @@ export function NameField({
         spellCheck={false}
         value={name}
         aria-invalid={isTaken}
+        aria-describedby={isTaken ? problem : undefined}
         onChange={(event) => onChange(event.target.value)}
         className="field w-full"
       />
       {isTaken && (
-        <p role="alert" className="mt-1 text-xs text-destructive">
+        <p id={problem} role="alert" className="mt-1 text-xs text-destructive">
           {texts.schema.nameTaken}
         </p>
       )}
@@ -242,26 +280,35 @@ const pillStyles = {
 export const pill = (isStrong: boolean) =>
   `inline-flex max-w-full items-center rounded-full border px-2 py-0.5 font-mono text-xs ${pillStyles[isStrong ? "strong" : "plain"]}`;
 
-/** Chosen names, each with a button that takes it away, and a list of the others to add one. */
+/**
+ * Chosen names, each with a button that takes it away, and a list of the others to add one. What is chosen in that list but not added is
+ * `wanted`: whoever saves the names must count it, because the user sees it there.
+ */
 export function NameChoice({
   label,
   chosen,
   others,
   isStrong = false,
+  wanted,
+  onWant,
   onChange,
 }: {
   label: string;
   chosen: string[];
   others: string[];
   isStrong?: boolean;
+  wanted: string;
+  onWant: (name: string) => void;
   onChange: (chosen: string[]) => void;
 }) {
   const texts = useTexts();
   const shownName = useShownName();
-  const [wanted, setWanted] = useState("");
   const next = others.includes(wanted) ? wanted : "";
+  const list = useRef<HTMLSelectElement>(null);
+  const group = useRef<HTMLFieldSetElement>(null);
+  const giveFocusBack = useFocusBack();
   return (
-    <fieldset className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <fieldset ref={group} tabIndex={-1} className="flex min-w-0 flex-wrap items-center gap-1.5 outline-none">
       <legend className="sr-only">{label}</legend>
       {chosen.map((name) => (
         <span key={name} className={pill(isStrong)}>
@@ -279,9 +326,10 @@ export function NameChoice({
       {others.length > 0 && (
         <span className="inline-flex min-w-0 items-center gap-1">
           <select
+            ref={list}
             value={next}
             aria-label={texts.schema.addTo(label)}
-            onChange={(event) => setWanted(event.target.value)}
+            onChange={(event) => onWant(event.target.value)}
             className="field max-w-44"
           >
             <option value="">{texts.note.choose}</option>
@@ -295,7 +343,11 @@ export function NameChoice({
             type="button"
             className="button button-plain"
             disabled={next === ""}
-            onClick={() => onChange([...chosen, next])}
+            onClick={() => {
+              onChange([...chosen, next]);
+              onWant("");
+              giveFocusBack(list, group); // The list goes away with its last name.
+            }}
           >
             {texts.common.add}
           </button>

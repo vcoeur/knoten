@@ -132,6 +132,25 @@ export function differingEntries(one: Schema, other: Schema): Entry[] {
 
 export const isSameSchema = (one: Schema, other: Schema) => differingEntries(one, other).length === 0;
 
+/** Adds a kind of another schema, without its types, if this one lacks it: a later version of knoten can have more kinds. */
+const withKindOf = (schema: Schema, other: Schema, kind: string): Schema =>
+  schema.kinds.some((one) => one.kind === kind)
+    ? schema
+    : {
+        ...schema,
+        kinds: [
+          ...schema.kinds,
+          ...other.kinds.filter((one) => one.kind === kind).map((one) => ({ ...one, types: [] })),
+        ],
+      };
+
+/** Tells whether a type or a property is in the first schema and not in the second. */
+export function isOnlyIn(one: Schema, other: Schema, { entry, name }: Entry): boolean {
+  if (entry === "today") return false;
+  const named = entry === "type" ? typeNamed : propertyNamed;
+  return named(one, name) !== undefined && named(other, name) === undefined;
+}
+
 /** Takes these entries from another schema. One that is missing there is removed. */
 export function withEntriesOf(schema: Schema, other: Schema, entries: Entry[]): Schema {
   const takes = (kind: Entry["entry"]) => entries.filter(({ entry }) => entry === kind).map(({ name }) => name);
@@ -140,7 +159,7 @@ export function withEntriesOf(schema: Schema, other: Schema, entries: Entry[]): 
     const type = typeNamed(other, name);
     // Not withoutType: what "Today" makes is an entry of its own.
     const without = withTypes(result, ({ types }) => types.filter((one) => one.type !== name));
-    result = type ? withType(result, name, type) : without;
+    result = type ? withType(withKindOf(result, other, type.kind), name, type) : without;
   }
   for (const name of takes("property")) {
     const property = propertyNamed(other, name);

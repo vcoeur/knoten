@@ -7,7 +7,7 @@ import { coloursOf } from "../components/kinds";
 import { Name, Sentence, useShownName } from "../components/Name";
 import { useDestination } from "../components/Problems";
 import { PropertyWindow } from "../components/PropertyWindow";
-import { type EntryDone, pill } from "../components/SchemaEntryWindow";
+import { type EntryActions, pill } from "../components/SchemaEntryWindow";
 import { SchemaFailure } from "../components/SchemaPreview";
 import { TypeWindow } from "../components/TypeWindow";
 import { useWaiting } from "../components/Waiting";
@@ -40,9 +40,8 @@ export function SchemaPage() {
   usePageTitle(texts.schema.title);
   const opened = openedBy(parameters);
   const close = () => navigate("/schema", { replace: true });
-  const finish: EntryDone = (what, name) => {
+  const finish: EntryActions["onDone"] = (what, name) => {
     setDone({ what, name });
-    close();
     askAgain();
     giveFocusBack(heading);
   };
@@ -131,12 +130,10 @@ function OpenedEntry({
   entry,
   name,
   ...actions
-}: {
+}: EntryActions & {
   schema: Schema;
   entry: "type" | "property";
   name: string | null;
-  onDone: EntryDone;
-  onClose: () => void;
 }) {
   const texts = useTexts();
   const [seen] = useState(schema);

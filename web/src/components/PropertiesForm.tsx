@@ -12,14 +12,15 @@ import { readTextPieces } from "../propertyLinks";
 import { jsonOf, textsIn } from "../schema/fit";
 import { propertiesIn, propertyNamed, rulesFor, typeProperty } from "../schema/rules";
 import { Failure, useIsShown } from "./basics";
-import { ProblemText } from "./Problems";
+import type { AskForNote } from "./LinkField";
+import { useNoteAbove } from "./NewNoteWindow";
+import { RowProblems } from "./Problems";
 import { PropertyLinks, type Targets } from "./PropertyLinks";
-import { Mistake, TextsField } from "./TextsField";
+import { Mistake, PlainField, TextsField } from "./TextsField";
 import { sparingly, useLookup } from "./useLookup";
 import { type AttachFile, OpenAddress, ValueField } from "./ValueField";
 
 const rowsAtOnce = 100;
-const problemsAtOnce = 10;
 const noRules = { requires: [] as string[], suggests: [] as string[] };
 const webAddress = /^https?:\/\/\S+$/i;
 
@@ -58,6 +59,7 @@ export function PropertiesForm({
   const texts = useTexts();
   const id = useId();
   const { targets, error } = useTargets(links, openLink);
+  const { above, askForNote } = useNoteAbove();
   const [name, setName] = useState("");
   const [shown, setShown] = useState(rowsAtOnce);
   const values = new Map(properties);
@@ -118,6 +120,7 @@ export function PropertiesForm({
                 schema={schema}
                 values={shownValues}
                 isRequired={requires.includes(name)}
+                askForNote={askForNote}
                 attachFile={attachFile}
                 onChange={change}
                 onRemove={isOfType ? null : () => remove(name)}
@@ -163,6 +166,7 @@ export function PropertiesForm({
         </button>
       </form>
       {isTaken && <Mistake text={texts.properties.exists} />}
+      {above}
     </section>
   );
 }
@@ -196,21 +200,6 @@ function textsWithLinks(type: PropertyType, json: string): string[] {
   if (type !== "text" && type !== "list") return [];
   const value: unknown = JSON.parse(json);
   return Array.isArray(value) ? value : typeof value === "string" && !webAddress.test(value) ? [value] : [];
-}
-
-/** What is wrong with a property, beside its field. */
-export function RowProblems({ id, problems, schema }: { id?: string; problems: Problem[]; schema: Schema | null }) {
-  if (problems.length === 0) return null;
-  return (
-    <ul id={id} className="mt-1 space-y-0.5 text-xs text-destructive">
-      {problems.slice(0, problemsAtOnce).map((problem, position) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: two problems can be equal, and they hold no state
-        <li key={position} className="break-words">
-          <ProblemText problem={problem} schema={schema} />
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 /** Shows texts with their links until the user wants to change them. */
@@ -261,6 +250,7 @@ function RuledRow({
   isReadOnly,
   targets,
   problems,
+  askForNote,
   attachFile,
   onChange,
   onRemove,
@@ -273,6 +263,7 @@ function RuledRow({
   isReadOnly: boolean;
   targets: Targets;
   problems: Problem[];
+  askForNote: AskForNote;
   attachFile: AttachFile;
   onChange: (values: string[]) => void;
   /** Null for a row that stays when the property is gone. */
@@ -321,6 +312,7 @@ function RuledRow({
             describedBy={problems.length > 0 ? `${id}-problems` : undefined}
             onChange={onChange}
             onFound={(title) => void targets.notes.lookup.refresh(title).catch(() => {})}
+            askForNote={askForNote}
             attachFile={attachFile}
           />
         </div>
@@ -377,6 +369,10 @@ function PropertyRow({
   };
   const isWrong = type !== "list" && jsonFor(type, text) === null;
   const isAddress = type === "text" && webAddress.test(text);
+  const checked = {
+    isInvalid: isWrong || problems.length > 0,
+    describedBy: problems.length > 0 ? `${id}-problems` : undefined,
+  };
   const withLinks = useMemo(() => textsWithLinks(type, field.json), [type, field.json]);
   const { lines, hasLinks, showsLinks, isOpen, setIsOpen } = useLinkLines(withLinks, isReadOnly);
 
@@ -428,6 +424,8 @@ function PropertyRow({
               value={text}
               disabled={isReadOnly}
               onChange={(event) => edit(event.target.value)}
+              aria-invalid={checked.isInvalid}
+              aria-describedby={checked.describedBy}
               className="field w-full"
             >
               {isWrong && <option value={text} />}
@@ -441,13 +439,20 @@ function PropertyRow({
               value={text}
               disabled={isReadOnly}
               onChange={(event) => edit(event.target.value)}
-              aria-invalid={isWrong}
+              aria-invalid={checked.isInvalid}
+              aria-describedby={checked.describedBy}
               spellCheck={false}
               rows={3}
               className="field block w-full font-mono"
             />
           ) : type === "list" ? (
-            <ListField name={name} json={json} isReadOnly={isReadOnly} onChange={(json) => enter(json, "")} />
+            <ListField
+              name={name}
+              json={json}
+              isReadOnly={isReadOnly}
+              {...checked}
+              onChange={(json) => enter(json, "")}
+            />
           ) : (
             <input
               id={id}
@@ -456,14 +461,15 @@ function PropertyRow({
               value={text}
               disabled={isReadOnly}
               onChange={(event) => edit(event.target.value)}
-              aria-invalid={isWrong}
+              aria-invalid={checked.isInvalid}
+              aria-describedby={checked.describedBy}
               className="field block w-full"
             />
           )}
         </div>
       )}
       {isWrong && <Mistake text={isJson(json) ? texts.properties.doesNotFit : texts.properties.unfinished} />}
-      <RowProblems problems={problems} schema={schema} />
+      <RowProblems id={`${id}-problems`} problems={problems} schema={schema} />
     </div>
   );
 }
@@ -472,11 +478,15 @@ function ListField({
   name,
   json,
   isReadOnly,
+  isInvalid,
+  describedBy,
   onChange,
 }: {
   name: string;
   json: string;
   isReadOnly: boolean;
+  isInvalid: boolean;
+  describedBy: string | undefined;
   onChange: (json: string) => void;
 }) {
   const texts = useTexts();
@@ -490,6 +500,7 @@ function ListField({
       onChange={change}
       label={(position) => texts.properties.item(name, position)}
       newLabel={texts.properties.newItem}
+      field={(props) => <PlainField {...props} isInvalid={isInvalid} describedBy={describedBy} />}
     />
   );
 }

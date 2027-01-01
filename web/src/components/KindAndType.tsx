@@ -67,12 +67,21 @@ export function TypeSelect({
   schema,
   kind,
   type,
+  only = [],
   onChange,
   ...props
-}: SelectProps & { schema: Schema | null; kind: string; type: string; onChange: (type: string) => void }) {
+}: SelectProps & {
+  schema: Schema | null;
+  kind: string;
+  type: string;
+  /** If there are any, only these types can be chosen. */
+  only?: string[];
+  onChange: (type: string) => void;
+}) {
   const texts = useTexts();
   const shownName = useShownName();
-  const types = schema ? typesOf(schema, kind) : [];
+  const ofKind = schema ? typesOf(schema, kind) : [];
+  const types = only.length > 0 ? ofKind.filter((one) => only.includes(one.type)) : ofKind;
   const isRequired = schema !== null && rulesFor(schema, kind, "").requires.includes(typeProperty);
   const isOther = type !== "" && !types.some((one) => one.type === type);
   return (
@@ -85,7 +94,7 @@ export function TypeSelect({
       onChange={(event) => onChange(event.target.value)}
       className="field w-full"
     >
-      <option value="">{isRequired ? texts.note.choose : texts.note.noType}</option>
+      <option value="">{isRequired || only.length > 0 ? texts.note.choose : texts.note.noType}</option>
       {types.map((one) => (
         <option key={one.type} value={one.type} title={shownName(one.meant_for)}>
           {shownName(one.type)}

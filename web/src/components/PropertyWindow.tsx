@@ -13,7 +13,7 @@ import {
 } from "../schema/rules";
 import { Name } from "./Name";
 import {
-  type EntryDone,
+  type EntryActions,
   EntryField,
   NameChoice,
   NameField,
@@ -28,35 +28,39 @@ const newProperty: SchemaProperty = { form: "text", several: false, to: null, fi
 export function PropertyWindow({
   schema: seen,
   name: seenName,
-  onDone,
-  onClose,
-}: {
+  ...actions
+}: EntryActions & {
   schema: Schema;
   /** Null for a new property. */
   name: string | null;
-  onDone: EntryDone;
-  onClose: () => void;
 }) {
   const texts = useTexts();
   const id = useId();
   const [typedName, setTypedName] = useState(seenName ?? "");
-  const [draft, setDraft] = useState(
-    () => (seenName === null ? undefined : propertyNamed(seen, seenName)) ?? newProperty,
-  );
+  const [start] = useState(() => (seenName === null ? undefined : propertyNamed(seen, seenName)) ?? newProperty);
+  const [draft, setDraft] = useState(start);
+  const [wantedType, setWantedType] = useState("");
   const newName = typedName.trim();
-  const change = (schema: Schema, name: string | null) => withProperty(schema, name, name ?? newName, draft);
-  const state = useSchemaEntry({ schema: seen, name: seenName }, { entry: "property", newName, change }, onDone);
+  const { to } = draft;
+  const othersOf = (schema: Schema) =>
+    to ? typesOf(schema, to.kind).flatMap(({ type }) => (to.types.includes(type) ? [] : [type])) : [];
+  const change = (schema: Schema, name: string | null) => {
+    const isWanted = to !== null && othersOf(schema).includes(wantedType);
+    const entered = isWanted ? { ...draft, to: { ...to, types: [...to.types, wantedType] } } : draft;
+    return withProperty(schema, name, name ?? newName, entered);
+  };
+  const state = useSchemaEntry({ schema: seen, name: seenName }, { entry: "property", newName, change }, actions);
   const { schema, name } = state.place;
   const edit = (part: Partial<SchemaProperty>) => setDraft({ ...draft, ...part });
   const users = name === null ? [] : typesWith(schema, name).map(({ type }) => type);
   const shownForms = forms.some((form) => form === draft.form) ? forms : [...forms, draft.form];
-  const { to } = draft;
 
   return (
     <SchemaEntryWindow
       label={name === null ? texts.schema.newProperty : <Name name={name} className="min-w-0 overflow-hidden" />}
       description={name === null ? texts.schema.newProperty : texts.schema.property}
       state={state}
+      isEdited={draft !== start || typedName !== (seenName ?? "") || wantedType !== ""}
       removal={
         name !== null && users.length === 0
           ? { label: texts.schema.removeProperty, without: (schema) => withoutProperty(schema, name) }
@@ -66,8 +70,9 @@ export function PropertyWindow({
         const theirs = name === null ? undefined : propertyNamed(schema, name);
         if (theirs) setDraft(theirs);
         if (name !== null) setTypedName(name);
+        setWantedType("");
       }}
-      onClose={onClose}
+      onClose={actions.onClose}
     >
       <NameField name={typedName} isTaken={state.isTaken} onChange={setTypedName} />
       <EntryField label={texts.schema.holds} id={`${id}-form`}>
@@ -100,7 +105,10 @@ export function PropertyWindow({
             <select
               id={`${id}-to`}
               value={to?.kind ?? ""}
-              onChange={({ target: { value: kind } }) => edit({ to: kind === "" ? null : { kind, types: [] } })}
+              onChange={({ target: { value: kind } }) => {
+                edit({ to: kind === "" ? null : { kind, types: [] } });
+                setWantedType("");
+              }}
               className="field w-full"
             >
               <option value="">{texts.schema.anyNote}</option>
@@ -115,11 +123,15 @@ export function PropertyWindow({
                 label={texts.schema.leadsTo}
                 isStrong
                 chosen={to.types}
-                others={typesOf(schema, to.kind).flatMap(({ type }) => (to.types.includes(type) ? [] : [type]))}
+                others={othersOf(schema)}
+                wanted={wantedType}
+                onWant={setWantedType}
                 onChange={(types) => edit({ to: { kind: to.kind, types } })}
               />
             )}
-            {to?.types.length === 0 && <p className="text-xs text-muted-foreground">{texts.schema.anyType}</p>}
+            {to?.types.length === 0 && wantedType === "" && (
+              <p className="text-xs text-muted-foreground">{texts.schema.anyType}</p>
+            )}
           </div>
         </EntryField>
       )}

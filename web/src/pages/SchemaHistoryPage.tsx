@@ -12,6 +12,7 @@ import { fullDate } from "../dates";
 import { usePreferences, useTexts } from "../preferences";
 import { schemaAsText } from "../schema/describe";
 import { isSameSchema } from "../schema/rules";
+import { readSchema } from "../schema/useSchema";
 
 const views = ["changes", "toNow"] as const;
 type View = (typeof views)[number];
@@ -26,21 +27,21 @@ export function SchemaHistoryPage() {
   const chosen = parameters.get("revision");
   const view = views.find((name) => name === parameters.get("view")) ?? "changes";
   const [isDone, setIsDone] = useState(false);
-  const [failed, setFailed] = useState<{ created: string; failure: unknown } | null>(null);
+  const [failed, setFailed] = useState<{ version: SchemaRevision; failure: unknown } | null>(null);
   const { answer, error, askAgain } = useAnswer("", async (signal) => {
-    const [schema, revisions] = await Promise.all([api.schema({ signal }), api.schemaRevisions(0)]);
+    const [schema, revisions] = await Promise.all([readSchema({ signal }), api.schemaRevisions(0)]);
     return { schema, revisions };
   });
   usePageTitle(texts.schema.historyTitle);
 
-  const takeBack = async ({ created, schema }: SchemaRevision, now: Schema) => {
+  const takeBack = async (version: SchemaRevision, now: Schema) => {
     setIsDone(false);
     setFailed(null);
     try {
-      await api.saveSchema(now.revision, schema);
+      await api.saveSchema(now.revision, version.schema);
       setIsDone(true);
     } catch (failure) {
-      setFailed({ created, failure });
+      setFailed({ version, failure });
     }
     askAgain(); // After a failure too: the schema may have changed since this page was opened.
   };
@@ -59,7 +60,11 @@ export function SchemaHistoryPage() {
       {error !== null && <Failure error={error} onRetry={askAgain} />}
       {failed && (
         <>
-          <p className="mb-1 text-sm">{texts.schema.takeBackFailed(fullDate(failed.created, language))}</p>
+          <p className="mb-1 text-sm">
+            {failed.version.parent === null
+              ? texts.schema.takeBackFirstFailed
+              : texts.schema.takeBackFailed(fullDate(failed.version.created, language))}
+          </p>
           <SchemaFailure error={failed.failure} />
         </>
       )}
@@ -74,10 +79,18 @@ export function SchemaHistoryPage() {
             chosen={chosen}
             addressOf={(revision) => addressOf(revision, view)}
             hasTitles={false}
+            nameOfFirst={texts.schema.firstVersion}
           />
           <div className="min-w-0 flex-1">
             {chosen ? (
-              <Version key={chosen} revision={chosen} view={view} now={answer.schema} onTakeBack={takeBack} />
+              <Version
+                key={chosen}
+                revision={chosen}
+                view={view}
+                now={answer.schema}
+                onTakeBack={takeBack}
+                onOutdated={askAgain}
+              />
             ) : (
               <p className="text-sm text-muted-foreground">{texts.history.choose}</p>
             )}
@@ -93,11 +106,14 @@ function Version({
   view,
   now,
   onTakeBack,
+  onOutdated,
 }: {
   revision: string;
   view: View;
   now: Schema;
   onTakeBack: (version: SchemaRevision, now: Schema) => Promise<void>;
+  /** The schema has changed since it was read. */
+  onOutdated: () => void;
 }) {
   const texts = useTexts();
   const { language } = usePreferences();
@@ -112,7 +128,9 @@ function Version({
   return (
     <>
       <h2 className="mb-2 overflow-hidden text-sm break-words">
-        {fullDate(version.created, language)} · {describeAuthor(version.author, texts, shownName)}
+        {version.parent === null
+          ? texts.schema.firstVersion
+          : `${fullDate(version.created, language)} · ${describeAuthor(version.author, texts, shownName)}`}
       </h2>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {views.map((name) => (
@@ -127,7 +145,7 @@ function Version({
           </Link>
         ))}
       </div>
-      <TakeBack version={version} now={now} onTakeBack={() => onTakeBack(version, now)} />
+      <TakeBack version={version} now={now} onTakeBack={() => onTakeBack(version, now)} onOutdated={onOutdated} />
       {view === "changes" && (
         <TextDifferences
           before={before ? schemaAsText(texts, before) : ""}
@@ -146,14 +164,16 @@ function TakeBack({
   version: { revision, schema },
   now,
   onTakeBack,
+  onOutdated,
 }: {
   version: SchemaRevision;
   now: Schema;
   onTakeBack: () => Promise<void>;
+  onOutdated: () => void;
 }) {
   const texts = useTexts();
   const isOther = revision !== now.revision && !isSameSchema(schema, now);
-  const preview = useSchemaPreview(isOther ? schema : null);
+  const preview = useSchemaPreview(isOther ? schema : null, now.revision, onOutdated);
   if (!isOther) return null;
   const isInUse = preview.check?.problems.some(({ reason }) => reason === "in_use");
   return (

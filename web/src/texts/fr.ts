@@ -145,6 +145,8 @@ export const fr: Texts = {
     editTypes: "Modifier les types",
     toInbox: "Mettre à trier",
     toInboxHelp: "Aucune règle du schéma ne s’y applique.",
+    forLink: "Cette note est d’abord créée, puis liée là où vous étiez.",
+    uploading: "Un fichier est encore en cours d’envoi.",
     todayRequires: (type) => `Une note du type « ${named(type)} » demande plus que sa date.`,
     missingValues: (names) => `Il manque encore : ${names}.`,
     aliases: "Autres titres",
@@ -228,6 +230,7 @@ export const fr: Texts = {
     findOrCreate: "Chercher ou créer une note",
     found: "Notes qui conviennent",
     createAs: (type) => `Créer avec le type ${named(type)} :`,
+    createWithMore: "Créer, et remplir ce qui est exigé :",
     createdAs: (title) => `La note « ${named(title)} » est créée.`,
     attach: "Joindre un fichier",
     datePlaceholder: "2023-05-14, 2023-05 ou 2023",
@@ -303,7 +306,10 @@ export const fr: Texts = {
         : `${count} notes auraient un problème. Elles restent telles quelles, et apparaissent alors dans « À réparer ».`,
     showMisfits: "Les afficher",
     cannotBeSaved: "Cela ne peut pas être enregistré :",
-    changed: "Le schéma a été modifié ailleurs entre-temps. Votre saisie est toujours là, et pas encore enregistrée.",
+    changed: "Le schéma a été modifié ailleurs entre-temps.",
+    notSavedYet: "Votre saisie est toujours là, et pas encore enregistrée.",
+    nameSaved: (name) =>
+      `Le nouveau nom « ${named(name)} » est enregistré, et les notes le portent. Le reste est toujours là, et pas encore enregistré.`,
     entryChanged:
       "Ce que vous modifiez a changé aussi. En rouge : ce que vous aviez vu. En vert : ce qu’il y a maintenant. Si vous enregistrez, votre version prend sa place.",
     entryGone: "Ce que vous modifiez y a été retiré ou renommé. Si vous enregistrez, cela est ajouté de nouveau.",
@@ -316,7 +322,9 @@ export const fr: Texts = {
     back: "Vers le schéma",
     takeBackQuestion:
       "Le schéma reprend le contenu de cette version, comme une nouvelle version. Aucune note ne change.",
+    firstVersion: "Le schéma de départ de knoten",
     takeBackFailed: (date) => `Le schéma du ${date} n’a pas été rétabli.`,
+    takeBackFirstFailed: "Le schéma de départ de knoten n’a pas été rétabli.",
     takeBackInUse:
       "Si un type a été renommé depuis, ses notes portent le nouveau nom. Redonnez alors plutôt son ancien nom au type.",
     takenBack: "Le schéma a maintenant le contenu de la version antérieure.",
@@ -339,16 +347,22 @@ export const fr: Texts = {
     save: (count) => `Reprendre ${plural(count, "élément", "éléments")}`,
 
     changed: "Le schéma a été modifié entre-temps. Rien n’est encore enregistré, et vos choix sont toujours là.",
+    saved: "Le schéma est enregistré.",
+    notRemoved: "L’autre version n’a pas pu être supprimée, le conflit est donc toujours là.",
     done: "Le conflit est réglé. Le schéma précédent est dans l’historique.",
     open: "Ouvrir le schéma",
   },
   problems: {
     title: "À réparer",
     help: "Ces notes ne correspondent pas au schéma. Elles restent telles quelles, et vous pouvez toujours les modifier. Elles peuvent venir de la synchronisation ou d’un changement du schéma.",
+    afterUpdate:
+      "Après la mise à jour depuis knoten 1, les anciennes notes sont là aussi : la commande `knoten convert` leur donne les genres et les types de knoten 2.",
     empty: "Toutes les notes correspondent au schéma.",
     more: (count) => `Et ${count} de plus.`,
     unknown: (reason, message) => `Le serveur ne le permet pas (${reason}) : ${message}`,
     allowed: (destination) => `Est permis : ${destination}.`,
+    dateAsNumber:
+      "Cette date est enregistrée comme un nombre. À votre prochaine modification de la note sur sa page, elle sera enregistrée comme un texte.",
     type: (name) => `Type « ${named(name)} »`,
     property: (name) => `Propriété « ${named(name)} »`,
     reasons: {

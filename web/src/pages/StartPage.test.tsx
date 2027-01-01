@@ -18,8 +18,9 @@ vi.hoisted(() => {
 });
 
 vi.mock("../components/LeftBehind", () => ({ TextsLeftElsewhere: () => null }));
+const left = vi.hoisted(() => [] as unknown[]);
 vi.mock("../session", () => ({
-  openNotes: { left: [], subscribe: () => () => {} },
+  openNotes: { left, subscribe: () => () => {} },
   conflicts: { choices: 0, subscribe: () => () => {} },
   unsaved: { isThere: () => false, subscribe: () => () => {} },
 }));
@@ -432,6 +433,11 @@ describe("the note of the day", () => {
 
 it("opens the note that has the title already, and stays open after a failure", async () => {
   const create = vi.spyOn(api, "create");
+  const content = { title: "Oak", kind: "note", body: "", aliases: [], hidden: false };
+  const properties: [string, string][] = [["type", '"idea"']];
+  vi.spyOn(api, "read").mockResolvedValue({
+    ...{ summary: note("oak"), revision: "R1", content: { ...content, properties } },
+  });
   const refused = (error: string, more = {}) => new ApiError(409, { error, message: "", ...more }, 0);
   create.mockRejectedValueOnce(refused("invalid"));
   create.mockRejectedValueOnce(refused("title_taken", { taken_by: "oak" }));
@@ -444,6 +450,33 @@ it("opens the note that has the title already, and stays open after a failure", 
   expect(dialog()?.querySelector("input")?.value).toBe("Oak");
   await submit(dialog()?.querySelector("input"));
   expect(addressOf(router)).toBe("/notes/oak?focus=end");
+});
+
+describe("a note that was left and could not be saved", () => {
+  const show = async (error: unknown) => {
+    const save = vi.fn();
+    left.push({ id: "oak", save, view: { draft: { title: "Oak" }, activity: { step: "failed", error } } });
+    await open(["/notes/elm"], <Layout />);
+    return save;
+  };
+  afterEach(() => void left.splice(0));
+  const again = () => buttonNamed(en.common.tryAgain);
+
+  it("says what the schema refuses, and offers only to open it", async () => {
+    const wrong = { property: "authors", reason: "wrong_type", value: "[[Elm]]", message: "" };
+    await show(new ApiError(400, { error: "invalid", message: "", problems: [wrong] }, 0));
+    expect(place.textContent).toContain(en.problems.reasons.wrong_type);
+    expect(place.textContent).toContain(en.problems.allowed("entity: person"));
+    expect(linkTo("oak")).not.toBeNull();
+    expect(again()).toBeUndefined();
+  });
+
+  it("can be saved again after any other failure", async () => {
+    const save = await show(new NoAnswer("cut"));
+    expect(place.textContent).toContain(en.errors.noAnswer);
+    await act(async () => again()?.click());
+    expect(save).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("a window that was closed while it made a note", () => {

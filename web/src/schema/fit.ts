@@ -3,16 +3,19 @@ import { readNoteLink } from "../editor/inlineReader";
 import { isJson, type Property } from "../notes/content";
 import { isForm, kindsWithTypes, propertyNamed, rulesFor, typeNamed, typeProperty } from "./rules";
 
-const webAddress = /^https?:\/\/[^\s/?#]\S*$/;
+// Only the spaces that count as such for the server: the page must not refuse more than it does.
+const webAddress = /^https?:\/\/[^ \t\n\f\r/?#][^ \t\n\f\r]*$/;
 const file = /^attachment:[0-9a-f]{64}$/;
 const date = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/;
 /** A field of one line can show such a text without changing it. */
 const isOneLine = (text: string) => !/\p{Cc}/u.test(text);
+/** Such as a tab from a table. */
+export const asOneLine = (text: string) => text.replace(/\p{Cc}/gu, " ");
 
 export const isWebAddress = (text: string) => webAddress.test(text);
 
 /** A date can also be a month or a year. */
-function isDate(text: string): boolean {
+export function isDate(text: string): boolean {
   const [whole, year, month = "01", day = "01"] = date.exec(text) ?? [];
   return whole !== undefined && new Date(`${year}-${month}-${day}T00:00:00Z`).toJSON()?.slice(8, 10) === day;
 }
@@ -70,9 +73,11 @@ interface Judged {
   properties: Property[];
 }
 
+const mostProblemsOfProperty = 10;
+
 /**
  * Finds what the server would refuse in a note, as far as the page can know it: it does not know the notes that links lead to. So it only
- * helps the user before a save, and what the server says counts.
+ * helps the user before a save, and what the server says counts. Of each property it names the first few.
  */
 export function problemsOf(schema: Schema, { kind, properties }: Judged): Problem[] {
   if (kind === "inbox") return [];
@@ -92,12 +97,15 @@ export function problemsOf(schema: Schema, { kind, properties }: Judged): Proble
   }
   for (const [name, value] of values) {
     const rule = propertyNamed(schema, name);
-    if (!rule || isBlank(value)) continue;
+    if (!rule || !isForm(rule.form) || isBlank(value)) continue;
     if (Array.isArray(value) && !rule.several) found.push(problem(name, "several_values"));
     else {
+      let count = 0;
       for (const one of Array.isArray(value) ? value : [value]) {
         const reason = isBlank(one) ? "" : reasonFor(rule.form, one);
-        if (reason !== "") found.push(problem(name, reason, one));
+        if (reason === "") continue;
+        found.push(problem(name, reason, one));
+        if (++count === mostProblemsOfProperty) break;
       }
     }
   }
@@ -126,12 +134,30 @@ export function textsIn({ form, several }: Pick<SchemaProperty, "form" | "severa
   if (isBlank(value) && !Array.isArray(value)) return [];
   if (Array.isArray(value) && !several) return null;
   const values: unknown[] = Array.isArray(value) ? value : [value];
+  if (values.length > mostTexts) return null;
   const written = json.match(entryInList) ?? [];
   const texts = values.flatMap((one, position) => {
     if (typeof one === "number") return [written[position] ?? ""];
     return typeof one === "string" && isOneLine(one) ? [one] : [];
   });
-  return texts.length === values.length && texts.length <= mostTexts ? texts : null;
+  return texts.length === values.length ? texts : null;
+}
+
+/** Makes texts of the dates that are numbers, such as 2023, and returns the same list if there are none. */
+export function withDatesAsTexts(schema: Schema, properties: Property[]): Property[] {
+  let isChanged = false;
+  const changed = properties.map(([name, json]): Property => {
+    const rule = propertyNamed(schema, name);
+    const texts = rule?.form === "date" ? textsIn(rule, json) : null;
+    if (!texts) return [name, json];
+    const value: unknown = JSON.parse(json);
+    const isNumber = (position: number) => typeof (Array.isArray(value) ? value[position] : value) === "number";
+    if (!texts.some((text, position) => isNumber(position) && isDate(text))) return [name, json];
+    isChanged = true;
+    const written = texts.map((text, position) => (isNumber(position) && !isDate(text) ? text : JSON.stringify(text)));
+    return [name, Array.isArray(value) ? `[${written.join(",")}]` : (written[0] ?? json)];
+  });
+  return isChanged ? changed : properties;
 }
 
 const numberText = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;

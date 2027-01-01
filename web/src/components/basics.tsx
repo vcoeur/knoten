@@ -77,13 +77,30 @@ export function focusIfLost(place: Focusable | null): boolean {
   return isLost && place !== null;
 }
 
-/** Returns `focusIfLost` for the code that waits for an answer: it runs once the page shows what has changed. */
+/**
+ * Returns `focusIfLost` for the code that waits for an answer: it runs once the page shows what has changed. The first of the places
+ * that can have the focus gets it.
+ */
 export function useFocusBack() {
-  const [wanted, setWanted] = useState<{ place: RefObject<Focusable | null> } | null>(null);
+  const [wanted, setWanted] = useState<RefObject<Focusable | null>[]>([]);
   useEffect(() => {
-    if (wanted) focusIfLost(wanted.place.current);
+    for (const place of wanted) focusIfLost(place.current);
   }, [wanted]);
-  return useCallback((place: RefObject<Focusable | null>) => setWanted({ place }), []);
+  return useCallback((...places: RefObject<Focusable | null>[]) => setWanted(places), []);
+}
+
+/**
+ * For a window that stays after an action: what had the focus is disabled meanwhile. It gets the focus back, or else `place`. That must not
+ * be before the first field of the window, or it would have the focus from the start.
+ */
+export function useFocusKept(place: RefObject<Focusable | null>) {
+  const before = useRef<HTMLElement>(null);
+  const giveFocusBack = useFocusBack();
+  return async (action: () => Promise<unknown>) => {
+    before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    await action();
+    giveFocusBack(before, place);
+  };
 }
 
 /**
@@ -186,16 +203,25 @@ export function ConfirmButton({
   );
 }
 
+/** The border of a window and the space inside it belong to the window, although the browser reports them like what is beside it. */
+function isBeside(window: HTMLElement, { clientX, clientY }: { clientX: number; clientY: number }): boolean {
+  const { left, right, top, bottom } = window.getBoundingClientRect();
+  return clientX < left || clientX > right || clientY < top || clientY > bottom;
+}
+
 /** A window over the page. The browser keeps the focus in it, and it then goes back to where it was. */
 export function Dialog({
   label,
   onClose,
+  isEdited = false,
   className = "max-w-md p-5",
   children,
 }: {
   label: string;
   /** Without it, the window cannot be closed. */
   onClose?: () => void;
+  /** The user has entered something that would be lost, so a click beside the window does not close it. */
+  isEdited?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -226,7 +252,9 @@ export function Dialog({
       // Chrome closes a window at the second Escape whatever the page says.
       onKeyDown={(event) => event.key === "Escape" && event.preventDefault()}
       onKeyUp={(event) => event.key === "Escape" && onClose?.()}
-      onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}
+      onMouseDown={(event) => {
+        if (!isEdited && event.target === event.currentTarget && isBeside(event.currentTarget, event)) onClose?.();
+      }}
     >
       {children}
     </dialog>

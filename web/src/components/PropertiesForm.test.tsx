@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, NoAnswer } from "../api/client";
-import type { NoteLink, NoteSummary, Schema } from "../api/documents";
+import type { NoteLink, NoteSummary, Problem, Schema } from "../api/documents";
 import { NoteLinks } from "../noteLinks";
 import type { Property } from "../notes/content";
 import type { EditingView, NoteEditing } from "../notes/editing";
@@ -15,6 +15,11 @@ vi.hoisted(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
 });
+
+import { problemsOf } from "../schema/fit";
+import { testSchema } from "../schema/testing/schema";
+
+vi.mock("../schema/fit", { spy: true });
 
 import { typeIn } from "./KindAndType";
 import { NoteDetails } from "./NoteDetails";
@@ -38,6 +43,7 @@ let properties: Property[];
 let isReadOnly: boolean;
 let schema: Schema | null;
 let kind: string;
+let problems: Problem[];
 const attachFile = vi.fn<AttachFile>();
 const resolve = vi.fn<(title: string) => Promise<NoteSummary | null>>();
 const openLink = vi.fn();
@@ -47,9 +53,11 @@ let listed: NoteLink[];
 const link = (target: string, note: NoteSummary | null = null): NoteLink => ({ target, heading: "", text: "", note });
 
 beforeEach(() => {
+  vi.mocked(problemsOf).mockClear();
   isReadOnly = false;
   schema = null;
   kind = "note";
+  problems = [];
   keepSchema(null);
   attachFile.mockReset();
   vi.spyOn(api, "schema").mockImplementation(async () => schema ?? Promise.reject(new NoAnswer("")));
@@ -82,7 +90,7 @@ function draw() {
         schema={schema}
         kind={kind}
         type={typeIn(properties)}
-        problems={[]}
+        problems={problems}
         isReadOnly={isReadOnly}
         onChange={(next) => {
           properties = next;
@@ -336,6 +344,77 @@ describe("a note in the trash", () => {
     const controls = [...place.querySelectorAll("input, select, textarea, button")];
     expect(controls.length).toBeGreaterThan(400);
     expect(controls.filter((one) => !one.matches(":disabled"))).toEqual([]);
+  });
+});
+
+describe("the details of a note that is edited", () => {
+  let view: EditingView;
+  const edit = vi.fn<NoteEditing["edit"]>();
+  const draw = () =>
+    act(async () =>
+      root.render(
+        <MemoryRouter>
+          <NoteDetails
+            editing={{ id: "note", edit } as unknown as NoteEditing}
+            view={view}
+            isReadOnly={false}
+            links={links}
+            openLink={openLink}
+            attachFile={attachFile}
+          />
+        </MemoryRouter>,
+      ),
+    );
+  const open = async (...properties: Property[]) => {
+    schema = testSchema();
+    links = new NoteLinks("note");
+    const draft = { title: "Oak", kind: "note", body: "", aliases: [], hidden: false, properties };
+    view = {
+      ...{ base: { summary: summary("note", "Oak"), revision: "R1", content: draft }, draft, isDirty: false },
+      ...{ canAgentsRead: false, activity: { step: "idle" }, decision: null, comparedWith: null },
+      browserKeepsText: true,
+    };
+    vi.spyOn(api, "backlinks").mockResolvedValue({ data: [], total: 0 });
+    edit.mockReset();
+    await draw();
+  };
+  const type = async (body: string) => {
+    view = { ...view, isDirty: true, draft: { ...view.draft, body } };
+    await draw();
+  };
+
+  it("make a text of a year that is a number, but only with a change of the user", async () => {
+    await open(["type", '"idea"'], ["date", "2023"]);
+    expect(place.textContent).toContain(en.problems.dateAsNumber);
+    expect(edit).not.toHaveBeenCalled();
+    await type("One letter");
+    expect(edit.mock.calls).toEqual([[{ properties: [["type", '"idea"'], ["date", '"2023"']] }]]); // biome-ignore format: short
+  });
+
+  it("do not judge the properties again for a letter in the text", async () => {
+    await open(["type", '"idea"'], ["date", '"2023"']);
+    const count = () => vi.mocked(problemsOf).mock.calls.length;
+    const before = count();
+    await type("One letter");
+    expect([before, count()]).toEqual([1, 1]);
+  });
+});
+
+describe("a property with a field for any value", () => {
+  it("ties what is wrong to its field", async () => {
+    schema = testSchema();
+    properties = [["type", '"idea"'], ["location", '["a","b"]'], ["rating", '{"a":1}']]; // biome-ignore format: short
+    problems = [
+      { property: "location", reason: "several_values", value: "", message: "" },
+      { property: "rating", reason: "not_a_number", value: "", message: "" },
+    ];
+    await show(...properties);
+    const described = (field: Element | null) => {
+      expect(field?.getAttribute("aria-invalid")).toBe("true");
+      return document.getElementById(field?.getAttribute("aria-describedby") ?? "")?.textContent;
+    };
+    expect(described(labelled(en.properties.item("location", 1)))).toBe(en.problems.reasons.several_values);
+    expect(described(place.querySelector("textarea"))).toBe(en.problems.reasons.not_a_number);
   });
 });
 
